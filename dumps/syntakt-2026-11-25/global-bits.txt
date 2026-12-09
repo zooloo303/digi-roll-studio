@@ -1,0 +1,40 @@
+### st T2
+  req64 (1024 bytes): 1 byte(s) moved
+    +13     0x00 -> 0x02  (00000000 -> 00000010)
+  req64 (1024 bytes): unchanged
+RESULT CC 94: moved the working dumps (kept in the pattern?) · back to baseline: yes
+### st T8
+  req64 (1024 bytes): 2 byte(s) moved
+    +5      0xe1 -> 0xf3  (11100001 -> 11110011)
+    +13     0x00 -> 0x80  (00000000 -> 10000000)
+  req64 (1024 bytes): unchanged
+RESULT CC 94: moved the working dumps (kept in the pattern?) · back to baseline: yes
+### st T9
+  req64 (1024 bytes): 2 byte(s) moved
+    +5      0xf0 -> 0xe3  (11110000 -> 11100011)
+    +12     0x00 -> 0x01  (00000000 -> 00000001)
+  req64 (1024 bytes): 1 byte(s) moved
+    +5      0xf0 -> 0xe1  (11110000 -> 11100001)
+RESULT CC 94: moved the working dumps (kept in the pattern?) · back to baseline: NO — check the box
+### st T12
+  req64 (1024 bytes): 2 byte(s) moved
+    +5      0xf2 -> 0xe1  (11110010 -> 11100001)
+    +12     0x00 -> 0x08  (00000000 -> 00001000)
+  req64 (1024 bytes): 1 byte(s) moved
+    +5      0xf2 -> 0xf3  (11110010 -> 11110011)
+RESULT CC 94: moved the working dumps (kept in the pattern?) · back to baseline: NO — check the box
+### dn2 T2
+  req64 (1024 bytes): 1 byte(s) moved
+    +13     0x00 -> 0x02  (00000000 -> 00000010)
+  req64 (1024 bytes): unchanged
+RESULT CC 94: moved the working dumps (kept in the pattern?) · back to baseline: yes
+### dn2 T9
+  req64 (1024 bytes): 1 byte(s) moved
+    +12     0x00 -> 0x01  (00000000 -> 00000001)
+  req64 (1024 bytes): unchanged
+RESULT CC 94: moved the working dumps (kept in the pattern?) · back to baseline: yes
+### dn2 T16
+  req64 (1024 bytes): 1 byte(s) moved
+    +12     0x00 -> 0x80  (00000000 -> 10000000)
+  req64 (1024 bytes): unchanged
+RESULT CC 94: moved the working dumps (kept in the pattern?) · back to baseline: yes

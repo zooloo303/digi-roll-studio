@@ -1,0 +1,24 @@
+Digitone II — build 0059, family 0x15
+baseline read: 3 dump(s)
+
+== CH1 CC 94 = 127 (mute)
+  req68 (99840 bytes): unchanged
+  req69 (89088 bytes): unchanged
+  req6a (10752 bytes): unchanged
+== CH1 CC 94 = 0 (unmute)
+  req68 (99840 bytes): unchanged
+  req69 (89088 bytes): unchanged
+  req6a (10752 bytes): unchanged
+RESULT CC 94: moved nothing in the working dumps · back to baseline: yes
+
+== CH1 CC 110 = 127 (mute)
+  req68 (99840 bytes): 1 byte(s) moved
+    +88805  0x00 -> 0x01  (00000000 -> 00000001)
+  req69 (89088 bytes): 1 byte(s) moved
+    +88805  0x00 -> 0x01  (00000000 -> 00000001)
+  req6a (10752 bytes): unchanged
+== CH1 CC 110 = 0 (unmute)
+  req68 (99840 bytes): unchanged
+  req69 (89088 bytes): unchanged
+  req6a (10752 bytes): unchanged
+RESULT CC 110: moved the working dumps (kept in the pattern?) · back to baseline: yes

@@ -1,0 +1,12 @@
+### T8
+    +88805  0x00 -> 0x80  (00000000 -> 10000000)
+    +88805  0x00 -> 0x80  (00000000 -> 10000000)
+RESULT CC 110: moved the working dumps (kept in the pattern?) · back to baseline: yes
+### T9
+    +88804  0x00 -> 0x01  (00000000 -> 00000001)
+    +88804  0x00 -> 0x01  (00000000 -> 00000001)
+RESULT CC 110: moved the working dumps (kept in the pattern?) · back to baseline: yes
+### T16
+    +88804  0x00 -> 0x80  (00000000 -> 10000000)
+    +88804  0x00 -> 0x80  (00000000 -> 10000000)
+RESULT CC 110: moved the working dumps (kept in the pattern?) · back to baseline: yes
