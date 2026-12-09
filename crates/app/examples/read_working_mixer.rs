@@ -1,11 +1,13 @@
 // read_working_mixer — what a Digitone II or a Syntakt says its mixer is right
-// now: each track's LEVEL, PAN and PATTERN mute, unsaved edits included.
+// now: each track's LEVEL, PAN, PATTERN mute and GLOBAL mute, unsaved edits
+// included.
 //
 //   cargo run -p digi_roll_studio --example read_working_mixer -- "Syntakt" [dir]
 //
 // **Read-only.** One identity request, one `0x6b` per track (its sound, for
 // the pan), the working kit (`0x6a`, for the levels) and the working pattern
-// (`0x69`, for the pattern mutes). Every request goes through
+// (`0x69`, for the pattern mutes) and the project settings (`0x64`, for the
+// global mutes). Every request goes through
 // `fetch_dump_matching`, whose `assert_request_opcode` refuses an opcode that
 // stores. With a `dir`, the raw replies are written there, to compare a read
 // before and after turning one thing on the box.
@@ -14,8 +16,8 @@ use std::path::PathBuf;
 
 use digi_midi::{list_inputs, list_outputs, ElektronDevice, PortBinding};
 use digi_protocol::params::{sound_pan, sound_pan_tracks};
-use digi_protocol::protocol::{DUMP_WORKING_KIT_REQUEST, DUMP_WORKING_PATTERN_REQUEST};
-use digi_protocol::working::{kit_levels, pattern_mutes};
+use digi_protocol::protocol::{DUMP_PROJECT_SETTINGS_REQUEST, DUMP_WORKING_KIT_REQUEST, DUMP_WORKING_PATTERN_REQUEST};
+use digi_protocol::working::{global_mutes, kit_levels, pattern_mutes};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -67,12 +69,16 @@ fn main() {
         }
         Err(_) => (None, None),
     };
+    let global = device.fetch_dump(family, DUMP_PROJECT_SETTINGS_REQUEST, 0).ok().and_then(|reply| {
+        save("0x64-settings.bin", &reply.payload);
+        global_mutes(kind, &reply.payload)
+    });
 
     if let Some(slot) = slot {
         println!("working pattern: slot index {slot}");
     }
     let tracks = levels.as_ref().map_or(0, Vec::len).max(mutes.as_ref().map_or(0, Vec::len)).max(pans.len());
-    println!("track  level  pan   pattern mute");
+    println!("track  level  pan   pattern  global");
     for t in 0..tracks {
         let level = levels.as_ref().and_then(|l| l.get(t)).map_or("?".to_owned(), u8::to_string);
         let pan = pans.get(t).copied().flatten().map_or("—".to_owned(), |p| match p {
@@ -80,7 +86,7 @@ fn main() {
             p if p < 64 => format!("L{}", 64 - p),
             p => format!("R{}", p - 64),
         });
-        let mute = mutes.as_ref().and_then(|m| m.get(t)).map_or("?", |&m| if m { "MUTED" } else { "" });
-        println!("T{:<5} {level:>5}  {pan:<4}  {mute}", t + 1);
+        let mute = |m: &Option<Vec<bool>>| m.as_ref().and_then(|m| m.get(t)).map_or("?", |&m| if m { "MUTED" } else { "" });
+        println!("T{:<5} {level:>5}  {pan:<4}  {:<7}  {}", t + 1, mute(&mutes), mute(&global));
     }
 }
