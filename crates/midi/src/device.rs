@@ -414,7 +414,7 @@ enum ReplyIndex {
     /// stray and is skipped. Every stored-slot fetch.
     Echoed,
     /// The reply's index is the box's own information and is taken as it
-    /// comes. The A4's working-state requests, which name no slot.
+    /// comes. The working-state requests, which name no slot.
     TheBoxs,
 }
 
@@ -729,6 +729,23 @@ impl ElektronDevice {
             &[],
             ReplyIndex::TheBoxs,
         )?;
+        Ok((reply.index, reply.payload))
+    }
+
+    /// Any box's answer to a **working-state** request (`0x68`-`0x6e`), such
+    /// as the Digitone II's and the Syntakt's working pattern (`0x69`) and kit
+    /// (`0x6a`): matched on family and type only, the way
+    /// [`Self::fetch_a4_working_kit`] is, because the reply's index is the
+    /// box's (the slot it has loaded) rather than an echo. Returns that index
+    /// and the payload.
+    ///
+    /// Read-only: the range is checked here and the opcode again by
+    /// `assert_request_opcode`.
+    pub fn fetch_working_state(&mut self, family: u8, request: u8) -> Result<(u8, Vec<u8>), MidiError> {
+        if !(0x68..=0x6e).contains(&request) {
+            return Err(MidiError::Timeout);
+        }
+        let reply = self.fetch_dump_matching(family, request, 0, &[], ReplyIndex::TheBoxs)?;
         Ok((reply.index, reply.payload))
     }
 

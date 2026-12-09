@@ -55,6 +55,12 @@ pub const DUMP_PROJECT_SETTINGS_REQUEST: u8 = 0x64;
 /// existing fetch guard already admits it.
 pub const DUMP_KIT_TRACK_SOUND_REQUEST: u8 = 0x6b;
 pub const DUMP_WHOLE_PROJECT_REQUEST: u8 = 0x6f;
+/// The **working** pattern and kit: what the box has loaded, unsaved edits
+/// included. The reply's index is the loaded slot, not an echo
+/// (`ElektronDevice::fetch_working_state`). Answered by a Digitone II on
+/// OS 1.11 and a Syntakt on OS 1.42; read by `working::*`.
+pub const DUMP_WORKING_PATTERN_REQUEST: u8 = 0x69;
+pub const DUMP_WORKING_KIT_REQUEST: u8 = 0x6a;
 
 pub const FAMILY_DIGITAKT: u8 = 0x0a;
 pub const FAMILY_DIGITAKT_2: u8 = 0x14;

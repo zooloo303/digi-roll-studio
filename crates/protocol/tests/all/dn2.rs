@@ -274,7 +274,7 @@ fn describe_offset_names_the_regions_the_diffing_lab_proved_out() {
         "trig-record pool, record #1, note"
     );
     assert_eq!(describe_offset(&s, 88788), "pattern name");
-    assert_eq!(describe_offset(&s, 88804), "pattern tempo (u32, BPM × 120)");
+    assert_eq!(describe_offset(&s, 88804), "pattern tempo (BPM × 120; on a DN2 the high 16 bits are the mute bits)");
     assert_eq!(describe_offset(&s, 88816), "kit index");
     assert_eq!(describe_offset(&s, 89088 + 8), "kit +8");
 }

@@ -100,6 +100,20 @@ pub fn micro_steps_to_byte(micro: f64) -> u8 {
     let ticks = (micro * 24.0 + 0.5).floor();
     (ticks.max(-23.0).min(23.0) as i16 as i8) as u8
 }
+/// The tempo field, BPM × 120.
+///
+/// **On a Digitone II only its low 16 bits**: the high 16 are the pattern's
+/// mute bits — T3 muted on the box turned `00 00 35 e8` (115 BPM) into
+/// `00 04 35 e8`, which a 32-bit read took for ~2,300 BPM
+/// (`working::pattern_mutes`). 300 BPM × 120 is 36,000, well inside 16 bits.
+/// The Digitakt II is left reading 32 bits: no box here to measure it on.
+pub fn tempo_raw(device: &str, payload: &[u8], offset: usize) -> u32 {
+    match device {
+        "DN2" => u32::from(u16::from_be_bytes([payload[offset + 2], payload[offset + 3]])),
+        _ => u32_be(payload, offset),
+    }
+}
+
 pub fn bank_name(index: usize) -> String {
     let a = b'A' + ((index >> 4) % 8) as u8;
     let n = index % 16 + 1;
@@ -411,7 +425,7 @@ pub fn decode_pattern_kit(spec: &Spec, payload: &[u8]) -> Result<PatternKit, Str
     })?;
 
     let name = chars16(payload, pattern_spec.name_offset);
-    let tempo_bpm = u32_be(payload, pattern_spec.tempo_offset) as f64 / 120.0;
+    let tempo_bpm = tempo_raw(spec.device, payload, pattern_spec.tempo_offset) as f64 / 120.0;
     let kit_index = payload[pattern_spec.kit_index_offset];
 
     let kit_name = chars16(payload, kit_base + 8);
@@ -833,7 +847,7 @@ pub fn describe_offset(spec: &Spec, offset: usize) -> String {
         return "pattern name".to_string();
     }
     if offset < p.tempo_offset + 4 {
-        return "pattern tempo (u32, BPM × 120)".to_string();
+        return "pattern tempo (BPM × 120; on a DN2 the high 16 bits are the mute bits)".to_string();
     }
     if offset == p.kit_index_offset {
         return "kit index".to_string();

@@ -811,6 +811,45 @@ pub fn track_level_midi(device_kind: &str) -> Option<MidiMap> {
 /// sending.
 pub const TRACK_LEVEL_LABEL: &str = "TRACK LEVEL";
 
+/// The pan held in a `0x6b` reply (one track's sound in the box's active
+/// kit), 0-127 with 64 the centre, or `None` when the reply is not a sound
+/// this knows the layout of.
+///
+/// **Measured, not read off a manual**: a pan turned on the box and not
+/// saved moved exactly one byte of the reply, L10 → R20 reading 54 → 84 —
+/// the same 0-127 the pan's CC carries (`tests/fixtures/*-0x6b-t1-pan-*`).
+///
+/// * Digitone II (OS 1.11): 364 bytes = a 5-byte wrapper, then the sound
+///   (`BEEFBACE`, struct version 3); the pan is the sound's +218, the reply's +223.
+/// * Syntakt (OS 1.40 and 1.42): 263 bytes, the sound with no wrapper
+///   (`BEEFBACE`, version 7); the pan is +120.
+///
+/// The magic and the version are checked, so an OS that moves the struct
+/// reads as unknown rather than as some other byte.
+pub fn sound_pan(device_kind: &str, payload: &[u8]) -> Option<u8> {
+    const MAGIC: [u8; 4] = [0xbe, 0xef, 0xba, 0xce];
+    let (start, version, len, at) = match device_kind {
+        "DN2" => (5usize, 3u32, 364usize, 223usize),
+        "ST" => (0, 7, 263, 120),
+        _ => return None,
+    };
+    if payload.len() != len || payload[start..start + 4] != MAGIC {
+        return None;
+    }
+    let v = u32::from_be_bytes(payload[start + 4..start + 8].try_into().ok()?);
+    (v == version).then(|| payload[at]).filter(|&p| p <= 127)
+}
+
+/// How many tracks [`sound_pan`] reads on a box: the ones with a sound. The
+/// Syntakt's FX track (its thirteenth) has none.
+pub fn sound_pan_tracks(device_kind: &str) -> usize {
+    match device_kind {
+        "DN2" => 16,
+        "ST" => 12,
+        _ => 0,
+    }
+}
+
 // --- Table lookup -------------------------------------------------------------
 //
 // Every lookup goes through these, so a table with nothing in it behaves like a
