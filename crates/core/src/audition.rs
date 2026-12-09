@@ -20,7 +20,10 @@
 // authored and auditioned before anyone knows what its uint16 would be. The
 // stored word only appears at the pattern's lane pool, which is unported.
 
-use digi_protocol::params::{curated_param, param_table_for, track_level_midi, TRACK_LEVEL_LABEL};
+use digi_protocol::params::{
+    curated_param, param_table_for, track_level_midi, track_mute_midi, track_pattern_mute_midi, TRACK_LEVEL_LABEL,
+    TRACK_MUTE_LABEL, TRACK_PATTERN_MUTE_LABEL,
+};
 
 use crate::model::PLockLane;
 
@@ -117,6 +120,25 @@ pub fn track_level_message(device_kind: &str, level: u8) -> Option<ParamMessage>
     })
 }
 
+/// The box's **GLOBAL** mute on a track (green), on or off: CC 94, 127 or 0.
+/// `None` for a box with no measured mute. **CC only**: that is the form
+/// measured on both boxes; 127 as NRPN data is untested (the boxes themselves
+/// send 1 and 0 there).
+pub fn track_mute_message(device_kind: &str, muted: bool) -> Option<ParamMessage> {
+    mute_message(track_mute_midi(device_kind)?.cc, TRACK_MUTE_LABEL, muted)
+}
+
+/// The box's **PATTERN** mute on a track (purple), on or off: CC 110, 127 or
+/// 0. CC only, for the reason [`track_mute_message`] gives.
+pub fn track_pattern_mute_message(device_kind: &str, muted: bool) -> Option<ParamMessage> {
+    mute_message(track_pattern_mute_midi(device_kind)?.cc, TRACK_PATTERN_MUTE_LABEL, muted)
+}
+
+fn mute_message(cc: Option<u8>, label: &'static str, muted: bool) -> Option<ParamMessage> {
+    let value: u8 = if muted { 127 } else { 0 };
+    Some(ParamMessage { label, nrpn: None, cc: Some(cc?), value7: value, value14: u16::from(value) << 7 })
+}
+
 /// Would playing this pattern move anything on the box?
 ///
 /// The UI asks so it can warn — and only when it actually would. Auditioning a
@@ -163,6 +185,27 @@ mod tests {
 
     fn shape(ms: &[ParamMessage]) -> Vec<(&'static str, Option<(u8, u8)>, Option<u8>, u8, u16)> {
         ms.iter().map(|m| (m.label, m.nrpn, m.cc, m.value7, m.value14)).collect()
+    }
+
+    #[test]
+    fn the_two_mutes_are_cc_94_and_cc_110_on_both_boxes_and_nothing_elsewhere() {
+        for kind in ["DN2", "ST"] {
+            let global = track_mute_message(kind, true).unwrap();
+            assert_eq!((global.label, global.cc, global.nrpn, global.value7), ("GLOBAL MUTE", Some(94), None, 127));
+            assert_eq!(track_mute_message(kind, false).unwrap().value7, 0);
+            let pattern = track_pattern_mute_message(kind, true).unwrap();
+            assert_eq!((pattern.label, pattern.cc, pattern.nrpn, pattern.value7), ("PATTERN MUTE", Some(110), None, 127));
+            assert_eq!(track_pattern_mute_message(kind, false).unwrap().value7, 0);
+        }
+        for kind in ["DT2", "A4", "XX"] {
+            assert!(track_mute_message(kind, true).is_none(), "{kind}: no measured mute");
+            assert!(track_pattern_mute_message(kind, true).is_none(), "{kind}");
+        }
+        // What the boxes send when a mute is pressed on them, for listening.
+        assert_eq!(track_mute_midi("DN2").unwrap().nrpn, Some((1, 108)));
+        assert_eq!(track_pattern_mute_midi("DN2").unwrap().nrpn, Some((1, 109)));
+        assert_eq!(track_mute_midi("ST").unwrap().nrpn, Some((1, 101)));
+        assert_eq!(track_pattern_mute_midi("ST").unwrap().nrpn, None, "not known");
     }
 
     #[test]
