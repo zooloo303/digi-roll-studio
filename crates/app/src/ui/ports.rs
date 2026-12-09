@@ -122,11 +122,13 @@ impl PortsPanel {
         self.bind = None;
     }
 
-    /// Take a landed handshake. Returns whether one landed on this call — a
-    /// binding gives a device its ports, and the device strip above this section
-    /// has already been drawn for the frame, so the caller owes the window one
-    /// more repaint before the two agree.
-    fn poll(&mut self, session: &mut Session, ctx: &egui::Context) -> bool {
+    pub fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Take a landed handshake even while the panel is closed. Returns
+    /// whether one landed so the shell can refresh its routing snapshot.
+    pub fn poll(&mut self, session: &mut Session, ctx: &egui::Context) -> bool {
         let Some(rx) = &self.pending else { return false };
         let Ok(result) = rx.try_recv() else { return false };
         self.pending = None;

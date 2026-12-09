@@ -109,6 +109,33 @@ features each owe a hardware pass (`PLAN.md` §11.8 and §12.7).
 
 ---
 
+## Working mixer
+
+Open **Mix** in the left rail (or press **M**), select a Digitone II or
+Syntakt, and click **Read from box**. Each track card shows its patch name when
+available, a level slider, a centre-marked pan slider and a highlighted **M**
+for pattern mute. Centre pan reads `-`; `L10` / `R10` are ten steps left / right.
+The panel also shows its reported pattern slot and the age of the last
+successful read. Syntakt includes the FX track's level and mute.
+
+For Digitone II, expand **MIDI channels** and match the box's dedicated track,
+Auto and FX receive channels. Assign only unique track channels; OFF, shared,
+Auto and FX channels cannot edit tracks. Assignments are remembered for that
+MIDI port pair, separately from session note channels. RECEIVE CC/NRPN must be
+enabled on the box. Update the assignments if its MIDI configuration changes.
+
+Release a level or pan slider to apply it; **M** toggles pattern mute immediately.
+The app first checks that the working mixer still matches the displayed read,
+sends one CC, then verifies all tracks by reading them back. If the box changed,
+refresh and try again. A failed verification clears the old snapshot and reports
+the failure; it never retries the write automatically. These are working-state
+CC edits (level 95, pan 89, pattern mute 110), not pattern/kit dump stores.
+
+Syntakt remains read-only. Refresh after changing the box; global mutes are not
+included. Mixer controls do not replace session notes or change the app's M/S
+playback controls. Unknown values appear as `?`, and disconnected or rebound
+devices lose their cached snapshot.
+
 ## Build
 
 Requires Rust 1.95+ (the MSRV `egui`/`eframe` 0.36 set, and enforced by `rust-version`). Linux additionally wants `libasound2-dev` for ALSA; macOS

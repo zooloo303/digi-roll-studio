@@ -21,6 +21,7 @@ pub enum Tool {
     Generate,
     Song,
     Presets,
+    Mixer,
     Session,
 }
 
@@ -30,12 +31,13 @@ impl Tool {
     // has been the last row since banks were cut. A browser you pick sounds
     // from belongs with the things you compose with, not below the thing you
     // close the session with.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Edit,
         Self::Harmony,
         Self::Generate,
         Self::Song,
         Self::Presets,
+        Self::Mixer,
         Self::Session,
     ];
 
@@ -46,6 +48,7 @@ impl Tool {
             Self::Generate => "Generate",
             Self::Song => "Song",
             Self::Presets => "Kit builder",
+            Self::Mixer => "Mix",
             Self::Session => "Session",
         }
     }
@@ -58,6 +61,7 @@ impl Tool {
             Self::Generate => "Bass, chords, lead and a kick/snare/hat kit, generated to agree with each other",
             Self::Song => "The arrangement: rows of scenes, played in order",
             Self::Presets => "Build a kit by loading presets onto selected tracks",
+            Self::Mixer => "Read the working mixer; adjust Digitone II levels, pans and pattern mutes",
             Self::Session => "Save and open the session file — Cmd+S saves it from anywhere",
         }
     }
@@ -84,6 +88,7 @@ impl Tool {
             Self::Generate => Some(egui::Key::G),
             Self::Song => Some(egui::Key::S),
             Self::Presets => Some(egui::Key::K),
+            Self::Mixer => Some(egui::Key::M),
             Self::Session => None,
         }
     }
@@ -453,7 +458,7 @@ mod tests {
     /// Presets, Session.
     /// One number rather than a literal in each test, so the next tool added
     /// moves it once and both assertions below keep meaning what they say.
-    const PANEL_TOOLS: usize = 6;
+    const PANEL_TOOLS: usize = 7;
 
     use super::*;
 

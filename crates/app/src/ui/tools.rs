@@ -1,6 +1,7 @@
 // The left panel: one body per rail tool.
 //
-// **All six are real panels now.** Song took a fifth position on 2026-08-22
+// Mix reads working-state snapshots and controls DN2 mixer CCs with readback.
+// Song took a fifth position on 2026-08-22
 // with PLAN.md §6 phase 12 and is drawn by `ui::song` — the arrangement, and the
 // one panel here that reads the engine as well as the session, because a row is
 // only meaningful beside the pointer walking it.
@@ -85,6 +86,7 @@ pub fn ui(
     generate_panel: &mut GeneratePanel,
     song_panel: &mut SongPanel,
     presets_panel: &mut PresetsPanel,
+    mixer_panel: &mut super::mixer::MixerPanel,
     // Whether the Setup panel has a box busy — see `PresetsPanel::ui`.
     transfers_busy: bool,
     session: &mut Session,
@@ -96,6 +98,14 @@ pub fn ui(
     available_out: &[PortRef],
 ) -> Outcome {
     match tool {
+        Tool::Mixer => mixer_panel.ui(
+            ui,
+            session,
+            selection,
+            transfers_busy || presets_panel.busy(),
+            available_in,
+            available_out,
+        ),
         Tool::Session => {
             let out = session_panel.ui(ui, session, available_in, available_out);
             Outcome {
@@ -170,7 +180,7 @@ pub fn ui(
             let out = egui::ScrollArea::vertical()
                 .id_salt("kit-workspace")
                 .show(ui, |ui| {
-                    presets_panel.ui(ui, session, selection, transfers_busy)
+                    presets_panel.ui(ui, session, selection, transfers_busy || mixer_panel.busy())
                 })
                 .inner;
             Outcome {

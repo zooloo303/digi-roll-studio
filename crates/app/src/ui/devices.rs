@@ -527,6 +527,25 @@ struct PatchReadOutcome {
 static PATCH_READS: LazyLock<Mutex<HashMap<DeviceId, PatchRead>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+pub fn patch_reads_busy() -> bool {
+    PATCH_READS
+        .lock()
+        .unwrap()
+        .values()
+        .any(|r| r.pending.is_some())
+}
+
+/// Poll even while Setup is closed, so a completed read releases its busy
+/// state and its result does not depend on the panel being visible.
+pub fn poll_patch_reads(session: &mut Session, ctx: &egui::Context) -> bool {
+    let ids: Vec<_> = PATCH_READS.lock().unwrap().keys().copied().collect();
+    let mut changed = false;
+    for id in ids {
+        changed |= poll_patch_read(session, id, ctx);
+    }
+    changed
+}
+
 /// Real hardware's route into [`read_patch_kit`]: identify, then let that
 /// function make the one dump request. Mirrors `ui::sync::worker`'s own
 /// opening closure exactly — the same two round trips, the same

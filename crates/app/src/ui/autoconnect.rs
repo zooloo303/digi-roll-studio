@@ -487,6 +487,10 @@ impl AutoConnect {
         );
     }
 
+    pub fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// Whether the scan is on — for `ui::setup`'s empty-desk copy, which says
     /// "watching for boxes" and must not say it while this is off.
     pub fn enabled(&self) -> bool {
