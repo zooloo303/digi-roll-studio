@@ -501,6 +501,16 @@ impl ElektronDevice {
         self.conn_out.send(bytes).map_err(|e| MidiError::Send(e.to_string()))
     }
 
+    /// A channel controller for the currently connected device. Unlike dump
+    /// stores, this changes a working parameter, as a hardware knob would.
+    /// Channel is zero-based; callers own device/routing and readback checks.
+    pub fn send_control_change(&mut self, channel: u8, controller: u8, value: u8) -> Result<(), MidiError> {
+        if channel > 15 || controller > 127 || value > 127 {
+            return Err(MidiError::WriteRefused("invalid MIDI control change".into()));
+        }
+        self.send(&[0xb0 | channel, controller, value])
+    }
+
     /// Drop anything already queued, so a reply to an abandoned request cannot
     /// be mistaken for the answer to the next one.
     fn drain(&self) {

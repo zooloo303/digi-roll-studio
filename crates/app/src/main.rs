@@ -95,6 +95,7 @@ struct App {
     /// mode it shares with the transport bar.
     song: SongPanel,
     presets: PresetsPanel,
+    mixer: digi_roll_studio::ui::mixer::MixerPanel,
     /// Undo and redo, over the music only. `core::history` has the argument for
     /// where that line is; the shell's job is the two calls below that decide
     /// where one step ends.
@@ -235,11 +236,20 @@ impl eframe::App for App {
         // as its own flag rather than folded in, because it is the one change in
         // this app that no person made, and `session_file` below is the one
         // place that difference matters.
-        let talking =
-            self.transfer.busy() || self.write.busy() || self.restore.busy() || self.sync.busy();
+        edited |= digi_roll_studio::ui::devices::poll_patch_reads(&mut self.session, ui.ctx());
+        let identified = self.ports.poll(&mut self.session, ui.ctx());
+        let talking = self.transfer.busy()
+            || self.write.busy()
+            || self.restore.busy()
+            || self.sync.busy()
+            || self.mixer.busy()
+            || self.presets.busy()
+            || digi_roll_studio::ui::devices::patch_reads_busy()
+            || self.ports.busy();
         let reconnected =
             self.autoconnect
-                .tick(&mut self.session, &mut self.ports, talking, ui.ctx());
+                .tick(&mut self.session, &mut self.ports, talking, ui.ctx())
+                || identified;
 
         // The ports as of the last enumeration, for rebinding a session off
         // disk. The cached list rather than a fresh one: it is what every other
@@ -266,6 +276,9 @@ impl eframe::App for App {
                 name: p.name.clone(),
             })
             .collect();
+
+        self.mixer
+            .tick(&self.session, &available_in, &available_out, ui.ctx());
 
         // **Both of these panels get an explicit frame, and it is a zero-margin
         // one.** `egui::Panel`'s default frame carries `Margin::symmetric(8, 2)`
@@ -349,6 +362,11 @@ impl eframe::App for App {
             .exact_size(if tool == digi_roll_studio::ui::rail::Tool::Presets {
                 (ui.available_width() - 100.0 - if self.bars.setup_open { 320.0 } else { 0.0 })
                     .clamp(330.0, 1100.0)
+            } else if tool == digi_roll_studio::ui::rail::Tool::Mixer {
+                // Give patch names and graphical readouts room while keeping
+                // the centre usable on smaller windows.
+                (ui.available_width() - 300.0 - if self.bars.setup_open { 320.0 } else { 0.0 })
+                    .clamp(330.0, 420.0)
             } else {
                 330.0
             })
@@ -362,12 +380,16 @@ impl eframe::App for App {
                     &mut self.generate,
                     &mut self.song,
                     &mut self.presets,
+                    &mut self.mixer,
                     // One desk, one person: the +Drive browser joins the rule
                     // the four Setup groups already hold over each other.
                     self.transfer.busy()
                         || self.write.busy()
                         || self.sync.busy()
-                        || self.restore.busy(),
+                        || self.restore.busy()
+                        || self.autoconnect.busy()
+                        || self.ports.busy()
+                        || digi_roll_studio::ui::devices::patch_reads_busy(),
                     &mut self.session,
                     &mut self.engine,
                     self.selection,
@@ -409,7 +431,7 @@ impl eframe::App for App {
                     &mut self.write,
                     &mut self.sync,
                     &mut self.restore,
-                    self.presets.busy(),
+                    self.presets.busy() || self.mixer.busy(),
                     self.selection,
                 )
             });
@@ -491,6 +513,7 @@ impl eframe::App for App {
         // A load or a history move abandons any open step rather than committing
         // it: it would be measured against music no longer in the window.
         if reloaded {
+            self.mixer.reset();
             self.history.clear();
             // The session on screen is a different one, so the Generate panel's
             // rows are too: it takes the settings that came with the file, or

@@ -160,6 +160,8 @@ pub mod edit;
 pub mod generate;
 pub mod harmony;
 pub mod midi_import;
+pub mod mixer;
+pub mod mixer_control;
 pub mod pianoroll;
 pub mod plocklane;
 pub mod ports;

@@ -197,7 +197,9 @@ pub fn ui(
                 changed |= devices::add_box_row(ui, session);
             } else if panel.devices_expanded {
                 ui.add_space(4.0);
-                let outcome = devices::ui(ui, session, engine, ports.inputs(), ports.outputs());
+                let outcome = ui.add_enabled_ui(!browsing, |ui| {
+                    devices::ui(ui, session, engine, ports.inputs(), ports.outputs())
+                }).inner;
                 changed |= outcome.changed;
                 // A removed box must not boomerang back on discovery's next
                 // scan while its cable is still in — see `AutoConnect::decline`.
@@ -308,7 +310,7 @@ pub fn ui(
                 restore.ui(ui, session, present, browsing || write.busy() || sync.busy() || transfer.busy(), engine.is_playing());
             });
             super::disclosure_row(ui, &mut panel.ports_open, "BOXES & MIDI PORTS", "auto-detected", |ui| {
-                ports.ui(ui, session);
+                ui.add_enabled_ui(!browsing, |ui| ports.ui(ui, session));
             });
         });
 
