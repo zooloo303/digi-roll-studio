@@ -30,3 +30,4 @@ mod syntakt_safe_write;
 mod trig_cond;
 mod trig_write;
 mod working;
+mod tonverk_instrument;

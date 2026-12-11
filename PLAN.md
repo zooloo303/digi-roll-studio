@@ -20,6 +20,12 @@ The approved track-grid kit builder UI and its implementation checklist are in
 [KIT-BUILDER-PLAN.md](KIT-BUILDER-PLAN.md). It builds on §10's existing
 browse/load paths; complete-kit saving remains a separate phase.
 
+Tonverk's layered Kit Builder and MIDI-only connection are implemented on
+`codex/tonverk-kit-builder`; current evidence, limits and the next-session
+handoff are in [TONVERK-STATUS.md](TONVERK-STATUS.md). The wider pattern-import,
+Piano Roll/Subtracks and live-access roadmap remains in
+[TONVERK-INTEGRATION-PLAN.md](TONVERK-INTEGRATION-PLAN.md).
+
 > **On what this file used to be, and what it became.** Through development this
 > was a 4,000-line working document carrying every phase in full, plus a session
 > log beside it. Both were trimmed for the public repo — the blow-by-blow went,

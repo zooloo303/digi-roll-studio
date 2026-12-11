@@ -929,6 +929,7 @@ fn a_box_with_no_load_route_is_still_refused_in_words() {
         display: "Test Box",
         slug: Some("digitone2"),
         num_tracks: 16,
+        note_tracks: 16,
         max_steps: 128,
         notes_per_trig: 4,
         default_track_kind: TrackKind::Audio,

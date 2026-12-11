@@ -1,0 +1,55 @@
+# Synthetic mapping, independently authored for codec tests; not a hardware capture.
+# The filenames deliberately exercise quoting and Unicode.
+version = 0
+name = 'Soft "and" Hard'
+future-instrument = { enabled = true, count = 7 }
+
+[[key-zones]]
+pitch = 60
+key-center = 60.0
+future-zone = 'keep me'
+
+[[key-zones.velocity-layers]]
+velocity = 0.24705882
+strategy = 'Forward'
+future-layer = [1, 2, 3]
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'soft.wav'
+trim-start = 0
+trim-end = 8
+loop-mode = 'Off'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'café "two".wav'
+future-sample = { amount = 0.25 }
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'shared.wav'
+trim-start = 8
+trim-end = 16
+
+[[key-zones.velocity-layers]]
+velocity = 0.74509805
+strategy = 'FutureStrategy'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'shared.wav'
+trim-start = 0
+trim-end = 8
+loop-mode = 'Forward'
+loop-start = 1
+loop-end = 7
+loop-crossfade = 1
+keep-looping-on-release = true
+
+[[key-zones]]
+pitch = 72
+key-center = 71.75
+
+[[key-zones.velocity-layers]]
+velocity = 1.0
+strategy = 'Random'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'soft.wav'

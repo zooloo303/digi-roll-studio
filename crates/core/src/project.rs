@@ -11,7 +11,7 @@ use crate::session::Session;
 
 /// Bumped only for a change a previous build could not read correctly. Adding a
 /// field with `#[serde(default)]` does not need it.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,7 +23,9 @@ pub struct Project {
 impl Project {
     pub fn new(session: Session) -> Self {
         Self {
-            format: FORMAT_VERSION,
+            // Older builds would silently drop an instrument draft. Keep
+            // legacy-only sessions interoperable, but gate kit-bearing files.
+            format: if session.tonverk_kit.is_some() { 2 } else { 1 },
             session,
         }
     }
@@ -51,6 +53,9 @@ impl Project {
             });
         }
         project.session.validate().map_err(ProjectError::Model)?;
+        if let Some(kit) = &project.session.tonverk_kit {
+            kit.validate().map_err(ProjectError::Instrument)?;
+        }
         // Device ids came off disk, so the in-process counter must not hand out
         // one of them again to a device added later.
         DeviceId::reserve_past(project.session.highest_device_id());
@@ -74,6 +79,7 @@ impl Project {
 
 #[derive(Debug)]
 pub enum ProjectError {
+    Instrument(String),
     Json(serde_json::Error),
     Model(ModelError),
     /// Written by a newer build than this one.
@@ -83,6 +89,7 @@ pub enum ProjectError {
 impl std::fmt::Display for ProjectError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Instrument(e) => write!(f, "invalid Tonverk kit draft: {e}"),
             Self::Json(e) => write!(f, "project file is not readable: {e}"),
             Self::Model(e) => write!(f, "project file is inconsistent: {e}"),
             Self::FromTheFuture { found, supported } => write!(
@@ -99,6 +106,7 @@ impl std::error::Error for ProjectError {
             Self::Json(e) => Some(e),
             Self::Model(e) => Some(e),
             Self::FromTheFuture { .. } => None,
+            Self::Instrument(_) => None,
         }
     }
 }

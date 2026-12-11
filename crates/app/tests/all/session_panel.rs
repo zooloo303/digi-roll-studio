@@ -320,7 +320,7 @@ fn a_file_from_a_newer_build_is_refused_and_the_session_in_hand_survives() {
     // Actionable, not a stack trace: it has to name both formats and say what to
     // do about it.
     assert!(why.contains("99"), "{why}");
-    assert!(why.contains('1'), "{why}");
+    assert!(why.contains(&digi_core::FORMAT_VERSION.to_string()), "{why}");
     assert!(
         why.contains("Update") || why.contains("save the file again"),
         "the message must say what to do next, got {why:?}"

@@ -88,6 +88,16 @@ impl Workspace {
         );
         ui.separator();
 
+        if let Some(device) = session.devices.get(selection.device) {
+            if selection.track >= device.model.note_tracks {
+                ui.label("Bus, send and mix-track editing is not available for this device yet. Select an audio track (1–8).");
+                return edited;
+            }
+            if device.model.key == "TV" {
+                ui.weak("Tonverk MIDI · DRS notes only (up to 128 steps). Hardware patterns and subtrack lanes have not been imported. For a loaded Subtracks kit, trigger notes are C4, D4, E4, F4, G4, A4, B4, C5 (60, 62, 64, 65, 67, 69, 71, 72). Drum Steps currently shows parent tracks.");
+            }
+        }
+
         let old_view = self.view;
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.view, EditorView::PianoRoll, "PIANO ROLL");

@@ -104,6 +104,12 @@ pub fn product_from_port_name(port_name: &str) -> Option<&'static Product> {
 }
 
 pub fn slug_from_port_name(port_name: &str) -> Option<&'static str> {
+    // Tonverk's named MIDI ports were observed on OS 1.5.1, 2026-12-11.
+    // It did not answer the legacy API_DEVICE request. Do not invent a
+    // product id/family or imply that a port name is a hardware identity reply.
+    if port_name.to_ascii_lowercase().contains("tonverk") {
+        return Some("tonverk");
+    }
     product_from_port_name(port_name).map(|p| p.slug)
 }
 
@@ -348,6 +354,14 @@ mod tests {
         assert_eq!(slug_from_port_name("digitakt ii"), Some("digitakt2"));
         assert_eq!(slug_from_port_name("Scarlett 2i2"), None);
         assert_eq!(slug_from_port_name(""), None);
+    }
+
+    #[test]
+    fn tonverk_port_name_does_not_invent_a_product_or_dump_family() {
+        assert_eq!(slug_from_port_name("Elektron Tonverk"), Some("tonverk"));
+        assert_eq!(slug_from_port_name("Tonverk: MIDI 1"), Some("tonverk"));
+        assert!(product_from_port_name("Elektron Tonverk").is_none());
+        assert!(product_for_slug("tonverk").is_none());
     }
 
     #[test]

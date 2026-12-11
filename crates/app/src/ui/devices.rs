@@ -127,6 +127,9 @@ pub fn ui(
         let build = device.io.build.clone();
         let name = device.name.clone();
         let ports_pair = device.io.input.clone().zip(device.io.output.clone());
+        if device.model.key == "TV" {
+            ui.weak("Tonverk: MIDI ports only; identity/OS not read. Audio tracks 1–8 are available; buses/sends/mix and pattern transfer are not yet supported.");
+        }
 
         let mut remove = false;
         ui.horizontal(|ui| {

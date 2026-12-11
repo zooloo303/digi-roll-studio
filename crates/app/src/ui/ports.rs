@@ -186,7 +186,14 @@ impl PortsPanel {
 
         let busy = self.pending.is_some();
         let ready = self.selected_input.is_some() && self.selected_output.is_some();
-        ui.add_enabled_ui(ready && !busy, |ui| {
+        let tonverk = self.selected_input.and_then(|i| self.inputs.get(i))
+            .is_some_and(|p| p.slug == Some("tonverk"))
+            || self.selected_output.and_then(|i| self.outputs.get(i))
+            .is_some_and(|p| p.slug == Some("tonverk"));
+        if tonverk {
+            ui.weak("Tonverk uses a MIDI-only connection. Enable Auto-connect or add Tonverk in Setup and choose its ports. Identity and OS reading are not available yet.");
+        }
+        ui.add_enabled_ui(ready && !busy && !tonverk, |ui| {
             if ui.button("Identify").on_hover_text("Read-only: asks the box who it is").clicked() {
                 self.start_identify();
             }

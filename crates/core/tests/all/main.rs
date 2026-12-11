@@ -18,3 +18,5 @@ mod midifile;
 mod record;
 mod session;
 mod syntakt_write;
+mod tonverk_kit;
+mod tonverk_connection;

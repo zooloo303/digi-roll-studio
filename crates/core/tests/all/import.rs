@@ -1042,6 +1042,7 @@ fn a_live_only_model_has_nothing_to_import_into() {
         display: "A live-only box",
         slug: None,
         num_tracks: 4,
+        note_tracks: 4,
         max_steps: 64,
         notes_per_trig: 4,
         default_track_kind: TrackKind::Audio,

@@ -17,6 +17,7 @@ digi_midi = { path = "../midi" }
 # tree by way of digi_core, so this line costs a name and no build time.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 rfd = "0.17.2"
 
 # Windows-only, and a *build* dependency: it runs the Windows SDK's resource

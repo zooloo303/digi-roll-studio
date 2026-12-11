@@ -266,6 +266,7 @@ impl Recorder {
 /// index left over from a removed box.
 fn resolve_target(session: &Session, selection: Selection) -> Option<(DeviceId, usize)> {
     let device = session.devices.get(selection.device)?;
+    if selection.track >= device.model.note_tracks { return None; }
     // Resolved through the pattern rather than through the model's track count,
     // so a selection naming a track the sounding scene does not have is `None`
     // here and not a panic later.

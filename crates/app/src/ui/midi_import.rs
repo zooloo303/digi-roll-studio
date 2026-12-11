@@ -255,7 +255,7 @@ impl FreeMap {
     /// The first free track on `device`, in track order.
     fn first_on(&self, session: &Session, device: DeviceId) -> Option<usize> {
         let model = session.device(device)?.model;
-        (0..model.num_tracks).find(|t| !self.taken.contains(&(device, *t)))
+        (0..model.note_tracks).find(|t| !self.taken.contains(&(device, *t)))
     }
 
     /// How many tracks are still free on `device` — §5.3 rule 1's cap.
@@ -263,7 +263,7 @@ impl FreeMap {
         session
             .device(device)
             .map(|d| {
-                (0..d.model.num_tracks)
+                (0..d.model.note_tracks)
                     .filter(|t| !self.taken.contains(&(device, *t)))
                     .count()
             })
@@ -728,7 +728,7 @@ fn part_row(ui: &mut Ui, session: &Session, import: &mut SongImport, index: usiz
                 state.fan_out = None;
             }
             for device in &session.devices {
-                for t in 0..device.model.num_tracks {
+                for t in 0..device.model.note_tracks {
                     let label = track_label(session, device.id, t);
                     let is = matches!(
                         &state.mapping,
@@ -798,7 +798,7 @@ fn part_row(ui: &mut Ui, session: &Session, import: &mut SongImport, index: usiz
                     ui.selectable_value(overflow, Overflow::KeepLowest, "keep lowest");
                     ui.selectable_value(overflow, Overflow::KeepHighest, "keep highest");
                     for device in &session.devices {
-                        for t in 0..device.model.num_tracks {
+                        for t in 0..device.model.note_tracks {
                             if device.id == this_device && t == this_track {
                                 continue;
                             }
@@ -834,7 +834,7 @@ fn part_row(ui: &mut Ui, session: &Session, import: &mut SongImport, index: usiz
                         .show_ui(ui, |ui| {
                             let tracks = session
                                 .device(row.device)
-                                .map(|d| d.model.num_tracks)
+                                .map(|d| d.model.note_tracks)
                                 .unwrap_or(0);
                             for t in 0..tracks {
                                 ui.selectable_value(&mut track, t, format!("T{}", t + 1));
@@ -862,7 +862,7 @@ fn default_fan_out(part: &Part, device: DeviceId, session: &Session) -> Vec<Drum
     ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     let cap = session
         .device(device)
-        .map(|d| d.model.num_tracks)
+        .map(|d| d.model.note_tracks)
         .unwrap_or(0);
     ranked
         .into_iter()

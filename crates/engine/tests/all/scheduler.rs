@@ -21,6 +21,23 @@ const BPM: f64 = 120.0;
 /// A 16th at 120 bpm.
 const STEP: f64 = 0.125;
 
+#[test]
+fn tonverk_plays_only_eight_audio_tracks_and_emits_no_default_clock_or_transport() {
+    let mut session = Session::default();
+    let id = session.connect_tonverk_ports(port("Elektron Tonverk"), port("Elektron Tonverk")).unwrap();
+    for track in 0..16 {
+        set_track(&mut session, id, track, 16, vec![note_at(0.0, 60 + track as u8)]);
+    }
+    let (mut scheduler, _) = prepared(&session);
+    let mut events = Vec::new();
+    scheduler.start_messages(0.0, &mut events);
+    events.extend(run(&mut scheduler, &session, STEP * 2.0));
+    scheduler.stop(STEP * 2.0, &mut events);
+    assert_eq!(note_ons(&events).iter().map(|(_, _, pitch)| *pitch).collect::<Vec<_>>(), (60..68).collect::<Vec<_>>());
+    assert_eq!(note_offs(&events).len(), 8);
+    assert!(!events.iter().any(|e| matches!(e.msg, MidiMsg::Clock | MidiMsg::Start | MidiMsg::Stop)));
+}
+
 fn port(name: &str) -> PortRef {
     PortRef { id: format!("id-{name}"), name: name.to_string() }
 }

@@ -1,5 +1,11 @@
 // Auto-connect: doing the obvious thing without being asked.
 //
+// Tonverk exception (2026-12-11): its named USB MIDI pair opens but neither
+// identity protocol answered. It is bound explicitly as MIDI-only after the
+// port-open check, without a fabricated identity or OS and with clock off for
+// new devices. Captured port names and destination ownership are checked again
+// before landing. The legacy identity rules below still apply to other models.
+//
 // Identify has matched a reply to a device since Phase 3, and the manual pickers
 // landed 2026-08-17. What was missing is nobody having to press anything: plug a
 // DT2 in, and the DT2 row in this session should have its ports.
@@ -279,7 +285,8 @@ impl Attempt {
 /// What one handshake came back with.
 struct Reply {
     candidate: Candidate,
-    identity: Result<DeviceIdentity, String>,
+    /// None means a named Tonverk port pair opened; no identity was claimed.
+    identity: Result<Option<DeviceIdentity>, String>,
 }
 
 pub struct AutoConnect {
@@ -403,7 +410,9 @@ impl AutoConnect {
         let (tx, rx) = channel();
         std::thread::spawn(move || {
             let identity = ElektronDevice::open(&input, &output)
-                .and_then(|mut d| d.identify())
+                .and_then(|mut d| {
+                    if candidate.slug == "tonverk" { Ok(None) } else { d.identify().map(Some) }
+                })
                 .map_err(|e| e.to_string());
             let _ = tx.send(Reply { candidate, identity });
         });
@@ -428,6 +437,9 @@ impl AutoConnect {
             let key = (reply.candidate.input.id.clone(), reply.candidate.output.id.clone());
             self.tried.entry(key).or_insert_with(Attempt::started).failed(Instant::now());
             return false;
+        };
+        let Some(identity) = identity else {
+            return self.land_tonverk_ports(session, reply.candidate, ctx);
         };
         let (device, added) = match placement(session, reply.candidate.slug, &identity) {
             Placement::Bind(device) => (device, false),
@@ -468,6 +480,19 @@ impl AutoConnect {
                 self.said = Some(said);
                 false
             }
+        }
+    }
+
+    fn land_tonverk_ports(&mut self, session: &mut Session, candidate: Candidate, ctx: &egui::Context) -> bool {
+        if candidate.slug != "tonverk" { return false; }
+        match session.connect_tonverk_ports(candidate.input, candidate.output) {
+            Ok(_) => {
+                let said = "Connected Tonverk MIDI ports — identity and OS were not read".to_string();
+                console::post(ctx, &said);
+                self.said = Some(said);
+                true
+            }
+            Err(reason) => { self.said = Some(reason); false }
         }
     }
 
@@ -786,6 +811,22 @@ mod tests {
     }
 
     #[test]
+    fn tonverk_opened_ports_land_without_identity_and_stale_claims_are_refused() {
+        let mut session = Session::default();
+        let mut ac = AutoConnect::default();
+        let candidate = Candidate {
+            slug: "tonverk", input: port("tv-in", "Elektron Tonverk"), output: port("tv-out", "Elektron Tonverk"),
+        };
+        assert!(ac.land(&mut session, Reply { candidate: candidate.clone(), identity: Ok(None) }, &egui::Context::default()));
+        let before = session.clone();
+        assert_eq!(session.devices[0].model.key, "TV");
+        assert!(session.devices[0].io.build.is_none());
+        assert!(!session.devices[0].io.takes_clock);
+        assert!(!ac.land(&mut session, Reply { candidate, identity: Ok(None) }, &egui::Context::default()));
+        assert_eq!(session, before);
+    }
+
+    #[test]
     fn a_reply_with_no_free_row_grows_the_desk_instead_of_declining() {
         // Every DT2 in the session already has ports — so whatever just
         // answered is a *second* physical DT2, and a second box deserves a
@@ -816,7 +857,7 @@ mod tests {
         };
         let changed = ac.land(
             &mut session,
-            Reply { candidate, identity: Ok(identity(42)) },
+            Reply { candidate, identity: Ok(Some(identity(42))) },
             &egui::Context::default(),
         );
 
@@ -855,7 +896,7 @@ mod tests {
         };
         let changed = ac.land(
             &mut session,
-            Reply { candidate, identity: Ok(identity(42)) },
+            Reply { candidate, identity: Ok(Some(identity(42))) },
             &egui::Context::default(),
         );
 

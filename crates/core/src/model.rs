@@ -487,7 +487,17 @@ impl Pattern {
     /// is enforced rather than merely documented.
     pub fn for_model(model: &DeviceModel) -> Self {
         let tracks = (0..model.num_tracks)
-            .map(|i| Arc::new(Track::new(i, model.default_track_kind)))
+            .map(|i| {
+                let mut track = Track::new(i, model.default_track_kind);
+                if model.key == crate::device::TONVERK.key && i >= 8 {
+                    track.name = match i {
+                        8..=11 => format!("Bus {}", i + 1),
+                        12..=14 => format!("Send {}", i + 1),
+                        _ => "Mix 16".into(),
+                    };
+                }
+                Arc::new(track)
+            })
             .collect();
         Self {
             name: String::from("Pattern"),

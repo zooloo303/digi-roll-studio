@@ -161,21 +161,8 @@ pub fn ui(
                 settings: false,
             }
         }
-        // The one panel here that reports nothing but its own `×`, and since
-        // §10.6 step 6 that is true for a more interesting reason than it was.
-        //
-        // This panel now *writes* — a load puts a sound on a track of the kit
-        // the box is playing. It still reports `edited: false`, because the
-        // thing it changed is the box's working buffer and **the session has no
-        // field that honestly records one.** `Track::patch` is the nearest
-        // candidate and its own doc rules it out: it is a record of the last
-        // *fetch* from a stored slot, not a claim about what the box is playing
-        // now, and writing a +Drive preset into it would make a saved session
-        // assert a fetch that never happened.
-        //
-        // This comment used to predict the opposite — that the `edited` flag
-        // would be the sign step 6 had landed. It was written before the
-        // distinction between the two was worth this much.
+        // Device preset loads change hardware, not session music. Offline
+        // Tonverk edits do change the session and enter its normal undo/recovery.
         Tool::Presets => {
             let out = egui::ScrollArea::vertical()
                 .id_salt("kit-workspace")
@@ -183,11 +170,15 @@ pub fn ui(
                     presets_panel.ui(ui, session, selection, transfers_busy || mixer_panel.busy())
                 })
                 .inner;
+            let edited = out.tonverk_kit.is_some();
+            if let Some(kit) = out.tonverk_kit {
+                session.tonverk_kit = Some(kit);
+            }
             Outcome {
                 close: out.close,
                 selection: out.selection,
                 reloaded: false,
-                edited: false,
+                edited,
                 stepped: false,
                 settings: false,
             }

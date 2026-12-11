@@ -26,6 +26,9 @@ impl eframe::App for Preview {
         });
         egui::ScrollArea::vertical().show(ui, |ui| {
             let out = self.panel.ui(ui, &self.session, self.selection, false);
+            if let Some(kit) = out.tonverk_kit {
+                self.session.tonverk_kit = Some(kit);
+            }
             if let Some(selection) = out.selection {
                 self.selection = selection;
             }
@@ -35,6 +38,23 @@ impl eframe::App for Preview {
 fn main() -> eframe::Result {
     let store = PresetIndex::at(std::env::temp_dir().join("digi-kit-builder-preview"));
     let mut session = Session::default();
+    let tonverk = std::env::args().any(|arg| arg == "--tonverk");
+    if tonverk {
+        session.tonverk_kit = Some(std::sync::Arc::new(digi_core::tonverk_kit::KitDraft {
+            instrument: digi_protocol::tonverk_instrument::Instrument::parse(
+                include_str!("../../protocol/tests/fixtures/tonverk-synthetic-layered.eldrum"),
+                digi_protocol::tonverk_instrument::InstrumentKind::Drum,
+            )
+            .expect("synthetic kit"),
+            ..Default::default()
+        }));
+    }
+    if let Some(path) = std::env::args().skip_while(|arg| arg != "--kit").nth(1) {
+        session.tonverk_kit = Some(std::sync::Arc::new(
+            digi_roll_studio::ui::tonverk_files::import_kit(std::path::Path::new(&path))
+                .expect("preview kit"),
+        ));
+    }
     for model in [&DN2, &A4, &DT2] {
         let id = session.add_device(Device::new(model.key, model, 16));
         session
@@ -89,7 +109,11 @@ fn main() -> eframe::Result {
             digi_roll_studio::ui::install_style(&cc.egui_ctx);
             Ok(Box::new(Preview {
                 session,
-                panel: PresetsPanel::with_store(store),
+                panel: {
+                    let mut panel = PresetsPanel::with_store(store);
+                    panel.tonverk_visible = tonverk;
+                    panel
+                },
                 selection: Selection::default(),
             }))
         }),
