@@ -18,7 +18,8 @@
 //!   2,410 bytes, the reply to a 0x62 (stored) or 0x68 (working) request:
 //!     +0     u32be    struct version — 11 in every capture
 //!     +4     16 × u8  the kit's name, NUL-padded
-//!     +20    12 × u8  unidentified; six u16be, plausibly the six track levels
+//!     +20     8 × u8  synth levels: coarse byte every two, SYN1–SYN4
+//!     +28     4 × u8  FX/CV words, not exposed by the mixer
 //!     +32             sound 1  ┐  350 bytes each, back to back: the same
 //!     +382            sound 2  │  0xBEEFBABA container the 0x53 pool-sound
 //!     +732            sound 3  │  dump returns whole, and the same one
@@ -217,6 +218,32 @@ pub fn read_kit(index: u8, payload: &[u8]) -> Result<A4Kit, String> {
         sounds.push(sound);
     }
     Ok(A4Kit { index, version, name: chars16(payload, NAME_OFFSET), sounds })
+}
+
+/// Synth mixer layout, verified with unsaved CC changes on A4 OS 1.56.
+/// Synth tracks only: the meaning of FX/CV level words is not established.
+/// Levels are the coarse byte of a two-byte word at +20, not a u16be integer.
+/// Pan is +124 within each 350-byte sound (CC10, centre 64).
+/// Source: kimasendorf/elektron-analog-four-sound-sysex, PAN wire address 150
+/// in the older 8-byte header: 17 complete seven-bit groups plus five bytes
+/// gives decoded offset 124. Controlled captures on 2026-12-11 confirm that
+/// CC95 on channel 12 changes kit +20 only, and CC10 changes sound +124 only.
+/// Full kit/pattern readbacks match baseline after restoring each parameter.
+pub fn mixer_values(payload: &[u8]) -> Option<[(u8, u8); NUM_SOUNDS]> {
+    let kit = read_kit(0, payload).ok()?;
+    let mut values = [(0, 0); NUM_SOUNDS];
+    for (t, sound) in kit.sounds.iter().enumerate() {
+        if sound.version != KIT_SOUND_VERSION {
+            return None;
+        }
+        let level = payload[20 + 2 * t];
+        let pan = sound.bytes[124];
+        if level > 127 || pan > 127 {
+            return None;
+        }
+        values[t] = (level, pan);
+    }
+    Some(values)
 }
 
 // --- Putting a sound on a track ----------------------------------------------

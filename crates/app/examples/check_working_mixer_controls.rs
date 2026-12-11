@@ -27,6 +27,19 @@ impl Capture {
     }
 }
 impl MixerIo for Capture {
+    fn project_settings(&mut self, family: u8) -> Result<Vec<u8>, String> {
+        let result = self
+            .device
+            .fetch_dump(
+                family,
+                digi_protocol::protocol::DUMP_PROJECT_SETTINGS_REQUEST,
+                0,
+            )
+            .map_err(|e| e.to_string())?
+            .payload;
+        self.save("project-settings", &result)?;
+        Ok(result)
+    }
     fn identify(&mut self) -> Result<DeviceIdentity, String> {
         self.device.identify().map_err(|e| e.to_string())
     }
@@ -129,7 +142,9 @@ fn run() -> Result<(), String> {
                     64
                 }
             }
-            MixerField::PatternMute => 1 - original,
+            MixerField::PatternMute | MixerField::TrackMute | MixerField::GlobalMute => {
+                1 - original
+            }
         };
         let edit = MixerEdit {
             track: track - 1,

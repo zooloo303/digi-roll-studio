@@ -1,6 +1,6 @@
 // The left panel: one body per rail tool.
 //
-// Mix reads working-state snapshots and controls DN2 mixer CCs with readback.
+// Mix reads working-state snapshots and verifies supported mixer CCs by readback.
 // Song took a fifth position on 2026-08-22
 // with PLAN.md §6 phase 12 and is drawn by `ui::song` — the arrangement, and the
 // one panel here that reads the engine as well as the session, because a row is
