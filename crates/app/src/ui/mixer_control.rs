@@ -5,7 +5,9 @@
 use super::mixer::{read_mixer, MixerIo, MixerSnapshot, MixerTrack, ReadJob};
 use digi_core::device::PortRef;
 use digi_midi::ElektronDevice;
-use digi_protocol::params::{param_by_name, param_table_for, track_level_midi};
+use digi_protocol::params::{
+    param_by_name, param_table_for, track_level_midi, track_mute_midi, track_pattern_mute_midi,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -14,6 +16,7 @@ pub enum MixerField {
     Level,
     Pan,
     PatternMute,
+    GlobalMute,
     TrackMute,
 }
 
@@ -23,6 +26,7 @@ impl MixerField {
             Self::Level => track.level,
             Self::Pan => track.pan,
             Self::PatternMute => track.pattern_muted.map(u8::from),
+            Self::GlobalMute => track.global_muted.map(u8::from),
             Self::TrackMute => track.track_muted.map(u8::from),
         }
     }
@@ -31,6 +35,7 @@ impl MixerField {
             Self::Level => track.level = Some(value),
             Self::Pan => track.pan = Some(value),
             Self::PatternMute => track.pattern_muted = Some(value != 0),
+            Self::GlobalMute => track.global_muted = Some(value != 0),
             Self::TrackMute => track.track_muted = Some(value != 0),
         }
     }
@@ -40,7 +45,8 @@ impl MixerField {
             ("DN2" | "A4", Self::Pan) => param_by_name(param_table_for(kind), "amp.pan")?.midi.cc,
             // DN2 manual Appendix C.12: CC110 / NRPN1:109, 0=off, 1=muted.
             // CC94 is GLOBAL mute and must never be used for this control.
-            ("DN2", Self::PatternMute) => Some(110),
+            ("DN2", Self::PatternMute) => track_pattern_mute_midi(kind)?.cc,
+            ("DN2" | "ST", Self::GlobalMute) => track_mute_midi(kind)?.cc,
             ("A4", Self::TrackMute) => Some(94),
             _ => None,
         }
@@ -83,6 +89,9 @@ impl MixerRouting {
             return Err(
                 "Confirm the A4 receive channels and USB CC input under MIDI channels.".into(),
             );
+        }
+        if kind == "ST" && track >= 12 {
+            return Err("Syntakt FX global mute is read-only.".into());
         }
         self.channel(track)
     }
@@ -130,7 +139,10 @@ pub fn apply_edit(
         .ok_or("This mixer control has no verified readback; nothing sent.")?;
     let channel = routing.channel_for(job.kind, edit.track)?;
     if edit.value > 127
-        || (matches!(edit.field, MixerField::PatternMute | MixerField::TrackMute) && edit.value > 1)
+        || (matches!(
+            edit.field,
+            MixerField::PatternMute | MixerField::TrackMute | MixerField::GlobalMute
+        ) && edit.value > 1)
     {
         return Err("Invalid mixer value; nothing sent.".into());
     }
@@ -140,14 +152,26 @@ pub fn apply_edit(
         .and_then(|t| edit.field.get(t))
         .ok_or("This value is unavailable; nothing sent.")?;
     let before = read_mixer(io, job)?;
-    if before.tracks.len() != if job.kind == "A4" { 4 } else { 16 }
-        || before.tracks.iter().any(|t| {
-            t.level.is_none() || t.pan.is_none() || (job.kind == "DN2" && t.pattern_muted.is_none())
+    if before.tracks.len()
+        != match job.kind {
+            "A4" => 4,
+            "ST" => 13,
+            _ => 16,
+        }
+        || before.tracks.iter().enumerate().any(|(i, t)| {
+            t.level.is_none()
+                || (t.pan.is_none() && !(job.kind == "ST" && i == 12))
+                || (matches!(job.kind, "DN2" | "ST") && t.pattern_muted.is_none())
+                || (edit.field == MixerField::GlobalMute && t.global_muted.is_none())
         })
     {
         return Err("A complete mixer read is required before editing; nothing sent.".into());
     }
-    if before.slot != expected.slot || before.tracks != expected.tracks || before.a4 != expected.a4
+    if before.slot != expected.slot
+        || before.tracks != expected.tracks
+        || before.a4 != expected.a4
+        || (edit.field == MixerField::GlobalMute
+            && (before.digi.is_none() || before.digi != expected.digi))
     {
         return Err(
             "The box changed since the last read. Nothing sent; Read from box and try again."
@@ -160,7 +184,14 @@ pub fn apply_edit(
     if original == edit.value {
         return Ok(before);
     }
-    io.control_change(channel, cc, edit.value)?;
+    // Global mute's measured wire encoding is 127/0 on both gen-2 devices.
+    // UI state stays boolean; DN2 pattern and A4 track mutes keep their verified 1/0.
+    let wire_value = if edit.field == MixerField::GlobalMute && edit.value != 0 {
+        127
+    } else {
+        edit.value
+    };
+    io.control_change(channel, cc, wire_value)?;
     std::thread::sleep(std::time::Duration::from_millis(40));
     let after = read_mixer(io, job).map_err(|e| {
         format!("Change sent, but readback failed: {e}. Read from box to check its state.")
@@ -185,7 +216,7 @@ pub fn apply_edit(
                         + edit.track * digi_protocol::a4_kit::SOUND_SIZE
                         + 124
                 }
-                MixerField::PatternMute | MixerField::TrackMute => {
+                MixerField::PatternMute | MixerField::TrackMute | MixerField::GlobalMute => {
                     unreachable!("mute is handled separately")
                 }
             };
@@ -194,7 +225,11 @@ pub fn apply_edit(
     }
     let mut wanted = before.tracks;
     edit.field.set(&mut wanted[edit.track], edit.value);
-    if after.slot != before.slot || after.tracks != wanted || after.a4 != wanted_a4 {
+    if after.slot != before.slot
+        || after.tracks != wanted
+        || after.a4 != wanted_a4
+        || (edit.field == MixerField::GlobalMute && after.digi != before.digi)
+    {
         return Err("Change sent, but the box did not match the requested result. Check RECEIVE CC/NRPN and MIDI channels, then Read from box. No retry was sent.".into());
     }
     Ok(after)
@@ -288,7 +323,11 @@ pub fn routing_ui(ui: &mut egui::Ui, routing: &mut MixerRouting, kind: &str) -> 
             });
         }
         egui::Grid::new("mixer-receive-channels").show(ui, |ui| {
-            for t in 0..if kind == "A4" { 4 } else { 16 } {
+            for t in 0..match kind {
+                "A4" => 4,
+                "ST" => 12,
+                _ => 16,
+            } {
                 ui.label(format!("T{}", t + 1));
                 channel_picker(ui, t, &mut routing.channels[t]);
                 if t % 2 == 1 {

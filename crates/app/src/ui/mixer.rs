@@ -16,10 +16,12 @@ use digi_midi::{ElektronDevice, PortBinding};
 use digi_protocol::device::DeviceIdentity;
 use digi_protocol::params::{sound_pan, sound_pan_tracks};
 use digi_protocol::pattern::bank_name;
-use digi_protocol::protocol::{DUMP_WORKING_KIT_REQUEST, DUMP_WORKING_PATTERN_REQUEST};
+use digi_protocol::protocol::{
+    DUMP_PROJECT_SETTINGS_REQUEST, DUMP_WORKING_KIT_REQUEST, DUMP_WORKING_PATTERN_REQUEST,
+};
 use digi_protocol::sound::{decode_sound_dump, SOUND_WRAPPER};
 use digi_protocol::working::{
-    a4_track_mute_mask, kit_levels, pattern_mutes, DUMP_A4_SETTINGS_WORKING_REQUEST,
+    a4_track_mute_mask, global_mutes, kit_levels, pattern_mutes, DUMP_A4_SETTINGS_WORKING_REQUEST,
 };
 use egui::{self, Ui};
 
@@ -85,6 +87,7 @@ pub struct MixerTrack {
     pub level: Option<u8>,
     pub pan: Option<u8>,
     pub pattern_muted: Option<bool>,
+    pub global_muted: Option<bool>,
     /// A4 sequencer-track mute, persistent across patterns.
     pub track_muted: Option<bool>,
 }
@@ -97,6 +100,14 @@ pub struct A4MixerState {
     pub pattern: Vec<u8>,
 }
 
+/// Preserve the full objects when verifying a global mute: neither may change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DigiMixerState {
+    pub kit_slot: u8,
+    pub kit: Vec<u8>,
+    pub pattern: Vec<u8>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MixerSnapshot {
     pub slot: u8,
@@ -104,6 +115,7 @@ pub struct MixerSnapshot {
     pub tracks: Vec<MixerTrack>,
     pub warnings: Vec<String>,
     pub a4: Option<A4MixerState>,
+    pub digi: Option<DigiMixerState>,
 }
 
 /// The test seam exposes reads only. Production uses the guarded transport
@@ -112,9 +124,18 @@ pub trait MixerIo {
     fn identify(&mut self) -> Result<DeviceIdentity, String>;
     fn working(&mut self, family: u8, request: u8) -> Result<(u8, Vec<u8>), String>;
     fn track_sound(&mut self, track: u8) -> Result<Vec<u8>, String>;
+    /// Gen-2 project settings, with an echoed index of zero. Never used for A4.
+    fn project_settings(&mut self, _family: u8) -> Result<Vec<u8>, String> {
+        Err("Project settings unavailable".into())
+    }
 }
 
 impl MixerIo for ElektronDevice {
+    fn project_settings(&mut self, family: u8) -> Result<Vec<u8>, String> {
+        self.fetch_dump(family, DUMP_PROJECT_SETTINGS_REQUEST, 0)
+            .map(|reply| reply.payload)
+            .map_err(|e| e.to_string())
+    }
     fn identify(&mut self) -> Result<DeviceIdentity, String> {
         ElektronDevice::identify(self).map_err(|e| e.to_string())
     }
@@ -141,6 +162,11 @@ pub fn read_mixer(device: &mut impl MixerIo, job: &ReadJob) -> Result<MixerSnaps
     if job.kind == "A4" {
         return read_a4_mixer(device, family, identity.version);
     }
+    let settings = device.project_settings(family);
+    let global = settings
+        .as_ref()
+        .ok()
+        .and_then(|s| global_mutes(job.kind, s));
     let (slot, pattern) = device.working(family, DUMP_WORKING_PATTERN_REQUEST)?;
     if slot >= 128 {
         return Err("The box returned an unknown pattern slot.".into());
@@ -150,6 +176,12 @@ pub fn read_mixer(device: &mut impl MixerIo, job: &ReadJob) -> Result<MixerSnaps
     let mutes = pattern_mutes(job.kind, &pattern);
     let sounds = sound_pan_tracks(job.kind);
     let mut warnings = Vec::new();
+    if global.is_none() {
+        warnings.push(match settings {
+            Err(error) => format!("Global mutes unavailable: {error}"),
+            Ok(_) => "Global mutes unavailable on this settings layout.".into(),
+        });
+    }
     if levels.is_none() {
         warnings.push("Levels unavailable on this firmware.".into());
     }
@@ -180,6 +212,7 @@ pub fn read_mixer(device: &mut impl MixerIo, job: &ReadJob) -> Result<MixerSnaps
             level: levels.as_ref().and_then(|v| v.get(t)).copied(),
             pan,
             pattern_muted: mutes.as_ref().and_then(|v| v.get(t)).copied(),
+            global_muted: global.as_ref().and_then(|v| v.get(t)).copied(),
             track_muted: None,
         });
     }
@@ -188,9 +221,17 @@ pub fn read_mixer(device: &mut impl MixerIo, job: &ReadJob) -> Result<MixerSnaps
     // one coherent mixer. A change away and back cannot be detected by this.
     let after_kit = device.working(family, DUMP_WORKING_KIT_REQUEST)?;
     let after_pattern = device.working(family, DUMP_WORKING_PATTERN_REQUEST)?;
-    if kit != after_kit || (slot, pattern) != after_pattern {
+    let after_global = device
+        .project_settings(family)
+        .ok()
+        .and_then(|s| global_mutes(job.kind, &s));
+    if kit != after_kit
+        || slot != after_pattern.0
+        || pattern != after_pattern.1
+        || global != after_global
+    {
         return Err(
-            "The pattern or kit changed during the read. Keep the box steady and read again."
+            "The pattern, kit or global mutes changed during the read. Keep the box steady and read again."
                 .into(),
         );
     }
@@ -200,6 +241,11 @@ pub fn read_mixer(device: &mut impl MixerIo, job: &ReadJob) -> Result<MixerSnaps
         tracks,
         warnings,
         a4: None,
+        digi: Some(DigiMixerState {
+            kit_slot: kit.0,
+            kit: kit.1,
+            pattern,
+        }),
     })
 }
 
@@ -227,6 +273,7 @@ fn read_a4_mixer(
             level: values.map(|v| v[t].0),
             pan: values.map(|v| v[t].1),
             pattern_muted: None,
+            global_muted: None,
             track_muted: mute_mask.map(|mask| mask & (1 << t) != 0),
         })
         .collect();
@@ -255,6 +302,7 @@ fn read_a4_mixer(
         version,
         tracks,
         warnings,
+        digi: None,
         a4: Some(A4MixerState {
             track_mute_mask: mute_mask,
             kit_slot: kit.0,
@@ -493,9 +541,9 @@ impl MixerPanel {
         let can_edit = !shared_output
             && reason.is_none()
             && !self.busy()
-            && matches!(device.model.key, "DN2" | "A4");
+            && matches!(device.model.key, "DN2" | "A4" | "ST");
         let mut routing = job.as_ref().map(|j| self.routes.get(j)).unwrap_or_default();
-        if matches!(device.model.key, "DN2" | "A4")
+        if matches!(device.model.key, "DN2" | "A4" | "ST")
             && ui
                 .add_enabled_ui(reason.is_none() && !self.busy(), |ui| {
                     mixer_control::routing_ui(ui, &mut routing, device.model.key)
@@ -533,14 +581,14 @@ impl MixerPanel {
                 snapshot.version
             ));
             if reading.job.kind == "DN2" {
-                ui.label("Release a slider to apply; M toggles pattern mute.");
+                ui.label("Release a slider to apply; M = pattern mute, G = global mute.");
                 ui.weak("Unassigned tracks are read-only. Refresh after box changes.");
             } else if reading.job.kind == "A4" {
                 ui.label("Release a slider to apply; M toggles track mute.");
                 ui.weak("Track mutes carry across patterns; live notes still play.");
             } else {
-                ui.label("Read-only snapshot · refresh after changing the box.");
-                ui.weak("Pattern mutes only; global mutes are not included.");
+                ui.label("G toggles global mute; levels, pan and pattern mutes are read-only.");
+                ui.weak("Global mutes carry across patterns. FX global mute is read-only.");
             }
             ui.add_space(6.0);
             egui::ScrollArea::vertical()
@@ -552,6 +600,7 @@ impl MixerPanel {
                             if let Some(edit) = track_card(
                                 ui,
                                 t,
+                                reading.job.kind,
                                 reading.job.kind == "ST" && t == 12,
                                 values,
                                 can_edit && channel.is_ok(),
@@ -588,12 +637,15 @@ const MUTE_COLOR: egui::Color32 = egui::Color32::from_rgb(220, 145, 225);
 fn track_card(
     ui: &mut Ui,
     track: usize,
+    kind: &str,
     fx: bool,
     values: &MixerTrack,
     editable: bool,
     reason: Option<&str>,
 ) -> Option<MixerEdit> {
     let mut edit = None;
+    let controls = editable && matches!(kind, "DN2" | "A4");
+    let has_global = matches!(kind, "DN2" | "ST");
     egui::Frame::new()
         .fill(super::PANEL_BG_RAISED)
         .stroke(egui::Stroke::new(1.0, super::PANEL_BORDER))
@@ -620,9 +672,14 @@ fn track_card(
                     "No patch name"
                 });
                 let pan_width = 126.0;
-                let name_width =
-                    (ui.available_width() - pan_width - 32.0 - 2.0 * ui.spacing().item_spacing.x)
-                        .max(1.0);
+                let name_width = (ui.available_width()
+                    - pan_width
+                    - if has_global {
+                        64.0 + 3.0 * ui.spacing().item_spacing.x
+                    } else {
+                        32.0 + 2.0 * ui.spacing().item_spacing.x
+                    })
+                .max(1.0);
                 ui.allocate_ui_with_layout(
                     egui::vec2(name_width, 26.0),
                     egui::Layout::left_to_right(egui::Align::Center),
@@ -638,7 +695,7 @@ fn track_card(
                     |ui| {
                         ui.set_min_width(pan_width);
                         if let Some(value) =
-                            snapshot_slider(ui, "Pan", values.pan, true, fx, editable)
+                            snapshot_slider(ui, "Pan", values.pan, true, fx, controls)
                         {
                             edit = Some(MixerEdit {
                                 track,
@@ -667,21 +724,21 @@ fn track_card(
                                 super::PANEL_BORDER
                             },
                         ))
-                        .sense(if editable && mute.is_some() {
+                        .sense(if controls && mute.is_some() {
                             egui::Sense::click()
                         } else {
                             egui::Sense::hover()
                         }),
                 )
                 .on_hover_text(match mute {
-                    Some(true) if editable && values.track_muted.is_some() => {
+                    Some(true) if controls && values.track_muted.is_some() => {
                         "Unmute this track across patterns (sequencer trigs only)"
                     }
-                    Some(false) if editable && values.track_muted.is_some() => {
+                    Some(false) if controls && values.track_muted.is_some() => {
                         "Mute this track across patterns (sequencer trigs only)"
                     }
-                    Some(true) if editable => "Unmute this pattern's track on the box",
-                    Some(false) if editable => "Mute this pattern's track on the box",
+                    Some(true) if controls => "Unmute this pattern's track on the box",
+                    Some(false) if controls => "Mute this pattern's track on the box",
                     Some(_) => reason.unwrap_or("Read-only while another operation is running"),
                     None => "Mute readback unavailable; control disabled",
                 })
@@ -697,9 +754,53 @@ fn track_card(
                         value: u8::from(!muted),
                     });
                 });
+                if has_global {
+                    let muted = values.global_muted == Some(true);
+                    let known = values.global_muted.is_some();
+                    let enabled = editable && !fx && known;
+                    let color = egui::Color32::from_rgb(125, 205, 150);
+                    if ui
+                        .add_sized(
+                            [32.0, 26.0],
+                            egui::Button::new(
+                                egui::RichText::new(if known { "G" } else { "?" })
+                                    .strong()
+                                    .color(if muted {
+                                        super::PANEL_BG
+                                    } else {
+                                        super::TEXT_SECONDARY
+                                    }),
+                            )
+                            .fill(if muted { color } else { super::PANEL_BG })
+                            .sense(if enabled {
+                                egui::Sense::click()
+                            } else {
+                                egui::Sense::hover()
+                            }),
+                        )
+                        .on_hover_text(if !known {
+                            "Global mute readback unavailable; control disabled"
+                        } else if fx {
+                            "FX global mute is read-only"
+                        } else if !enabled {
+                            reason.unwrap_or("Read-only while another operation is running")
+                        } else if muted {
+                            "Unmute this track globally (across patterns)"
+                        } else {
+                            "Mute this track globally (across patterns)"
+                        })
+                        .clicked()
+                    {
+                        edit = Some(MixerEdit {
+                            track,
+                            field: MixerField::GlobalMute,
+                            value: u8::from(!muted),
+                        });
+                    }
+                }
             });
             ui.add_space(2.0);
-            if let Some(value) = snapshot_slider(ui, "Level", values.level, false, false, editable)
+            if let Some(value) = snapshot_slider(ui, "Level", values.level, false, false, controls)
             {
                 edit = Some(MixerEdit {
                     track,
@@ -857,10 +958,14 @@ mod tests {
         ignore: bool,
         wrong_track: bool,
         fail_after_send: bool,
+        unrelated: u8,
     }
     impl ControlledFake {
         fn new() -> Self {
-            let reader = Fake::new("DN2");
+            Self::for_kind("DN2")
+        }
+        fn for_kind(kind: &str) -> Self {
+            let reader = Fake::new(kind);
             Self {
                 sounds: vec![reader.sound.clone(); 16],
                 reader,
@@ -868,10 +973,14 @@ mod tests {
                 ignore: false,
                 wrong_track: false,
                 fail_after_send: false,
+                unrelated: 0,
             }
         }
     }
     impl MixerIo for ControlledFake {
+        fn project_settings(&mut self, family: u8) -> Result<Vec<u8>, String> {
+            self.reader.project_settings(family)
+        }
         fn identify(&mut self) -> Result<DeviceIdentity, String> {
             if self.fail_after_send && !self.sent.is_empty() {
                 return Err("unplugged".into());
@@ -893,6 +1002,22 @@ mod tests {
             }
             let t = usize::from(channel) + usize::from(self.wrong_track);
             match cc {
+                94 => {
+                    let bytes = &mut self.reader.settings[12..14];
+                    let old = u16::from_be_bytes([bytes[0], bytes[1]]);
+                    let new = if value == 0 {
+                        old & !(1 << t)
+                    } else {
+                        old | (1 << t)
+                    };
+                    bytes.copy_from_slice(&new.to_be_bytes());
+                    match self.unrelated {
+                        1 => self.reader.kit[1500] ^= 1,
+                        2 => self.reader.pattern[1500] ^= 1,
+                        3 => self.reader.settings[13] ^= 1 << 7,
+                        _ => {}
+                    }
+                }
                 95 => self.reader.kit[28 + t * 2] = value,
                 89 => self.sounds[t][223] = value,
                 110 => {
@@ -908,6 +1033,255 @@ mod tests {
                 _ => panic!("unexpected CC {cc}"),
             }
             Ok(())
+        }
+    }
+
+    #[test]
+    fn global_mute_round_trips_use_cc94_127_and_preserve_pattern_mute_and_raw_objects() {
+        for model in [&DN2, &SYNTAKT] {
+            let (_, job, _, _) = desk(model);
+            for track in [0, 7, 8, if model.key == "DN2" { 15 } else { 11 }] {
+                let mut io = ControlledFake::for_kind(model.key);
+                let before = read_mixer(&mut io, &job).unwrap();
+                let mut route = MixerRouting::default();
+                route.channels[track] = Some(track as u8 + 1);
+                let edit = MixerEdit {
+                    track,
+                    field: MixerField::GlobalMute,
+                    value: 1,
+                };
+                let after = mixer_control::apply_edit(
+                    &mut io,
+                    &job,
+                    &before,
+                    &route,
+                    edit,
+                    &AtomicBool::new(false),
+                )
+                .unwrap();
+                let mut wanted = before.clone();
+                wanted.tracks[track].global_muted = Some(true);
+                assert_eq!(after, wanted);
+                assert_eq!(io.sent, [[0xb0 | track as u8, 94, 127]]);
+                let restored = mixer_control::apply_edit(
+                    &mut io,
+                    &job,
+                    &after,
+                    &route,
+                    MixerEdit { value: 0, ..edit },
+                    &AtomicBool::new(false),
+                )
+                .unwrap();
+                assert_eq!(restored, before);
+                assert_eq!(io.sent[1], [0xb0 | track as u8, 94, 0]);
+            }
+        }
+    }
+
+    #[test]
+    fn global_read_brackets_mutes_ignores_clock_and_keeps_missing_state_unknown() {
+        for model in [&DN2, &SYNTAKT] {
+            let (_, job, _, _) = desk(model);
+            let mut io = Fake::new(model.key);
+            io.tempo_drift = true;
+            assert!(read_mixer(&mut io, &job).is_ok());
+            assert_eq!(io.settings_reads, 2);
+            io.mute_drift = true;
+            assert!(read_mixer(&mut io, &job)
+                .unwrap_err()
+                .contains("changed during"));
+            for failure in 0..3 {
+                let mut io = Fake::new(model.key);
+                match failure {
+                    0 => io.settings[3] = 99,
+                    1 => io.settings.truncate(10),
+                    _ => io.fail_settings = true,
+                }
+                let snapshot = read_mixer(&mut io, &job).unwrap();
+                assert!(snapshot.tracks.iter().all(|t| t.global_muted.is_none()));
+                assert!(snapshot.tracks[0].pattern_muted.is_some());
+                assert!(snapshot
+                    .warnings
+                    .iter()
+                    .any(|w| w.contains("Global mutes unavailable")));
+            }
+        }
+    }
+
+    #[test]
+    fn global_write_refuses_stale_unknown_cancelled_invalid_and_unconfigured_before_sending() {
+        for model in [&DN2, &SYNTAKT] {
+            let (_, job, _, _) = desk(model);
+            for mode in 0..9 {
+                let mut io = ControlledFake::for_kind(model.key);
+                let mut before = read_mixer(&mut io, &job).unwrap();
+                let mut route = test_routing();
+                let mut edit = MixerEdit {
+                    track: 0,
+                    field: MixerField::GlobalMute,
+                    value: 1,
+                };
+                match mode {
+                    0 => io.reader.settings[13] ^= 2,
+                    1 => io.reader.settings[3] = 99,
+                    2 => before.tracks[0].global_muted = None,
+                    3 => io.reader.kit[1500] ^= 1,
+                    4 => io.reader.pattern[1500] ^= 1,
+                    5 => route.channels[0] = Some(11),
+                    6 => route.channels[0] = Some(2),
+                    7 => edit.value = 127,
+                    _ => {}
+                }
+                assert!(
+                    mixer_control::apply_edit(
+                        &mut io,
+                        &job,
+                        &before,
+                        &route,
+                        edit,
+                        &AtomicBool::new(mode == 8)
+                    )
+                    .is_err(),
+                    "{} mode {mode}",
+                    model.key
+                );
+                assert!(io.sent.is_empty());
+            }
+        }
+        assert_eq!(MixerField::GlobalMute.cc("A4"), None);
+        assert_eq!(MixerField::PatternMute.cc("ST"), None);
+        assert_eq!(MixerField::Level.cc("ST"), None);
+        let (_, job, _, _) = desk(&SYNTAKT);
+        let mut io = ControlledFake::for_kind("ST");
+        let before = read_mixer(&mut io, &job).unwrap();
+        let mut route = MixerRouting::default();
+        route.channels[12] = Some(13);
+        assert!(mixer_control::apply_edit(
+            &mut io,
+            &job,
+            &before,
+            &route,
+            MixerEdit {
+                track: 12,
+                field: MixerField::GlobalMute,
+                value: 1
+            },
+            &AtomicBool::new(false)
+        )
+        .is_err());
+        assert!(io.sent.is_empty());
+    }
+
+    #[test]
+    fn global_write_never_reports_success_or_retries_a_wrong_or_unverified_result() {
+        for model in [&DN2, &SYNTAKT] {
+            let (_, job, _, _) = desk(model);
+            for mode in 0..6 {
+                let mut io = ControlledFake::for_kind(model.key);
+                let before = read_mixer(&mut io, &job).unwrap();
+                match mode {
+                    0 => io.ignore = true,
+                    1 => io.wrong_track = true,
+                    2 => io.fail_after_send = true,
+                    _ => io.unrelated = mode - 2,
+                }
+                assert!(mixer_control::apply_edit(
+                    &mut io,
+                    &job,
+                    &before,
+                    &test_routing(),
+                    MixerEdit {
+                        track: 0,
+                        field: MixerField::GlobalMute,
+                        value: 1
+                    },
+                    &AtomicBool::new(false)
+                )
+                .is_err());
+                assert_eq!(io.sent, [[0xb0, 94, 127]], "no automatic retry");
+            }
+        }
+    }
+
+    #[test]
+    fn global_button_is_distinct_and_syntakt_other_controls_remain_read_only() {
+        for kind in ["DN2", "ST"] {
+            for (available, fx, enabled) in [
+                (true, false, true),
+                (false, false, true),
+                (true, true, true),
+                (true, false, false),
+            ] {
+                let ctx = egui::Context::default();
+                let values = MixerTrack {
+                    patch_name: Some("A long patch name".into()),
+                    level: Some(60),
+                    pan: Some(64),
+                    pattern_muted: Some(true),
+                    global_muted: available.then_some(false),
+                    track_muted: None,
+                };
+                let frame = |events| {
+                    let mut edit = None;
+                    let mut out = ctx.run_ui(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(360.0, 150.0),
+                            )),
+                            events,
+                            ..Default::default()
+                        },
+                        |ui| {
+                            edit = track_card(ui, 0, kind, fx, &values, enabled, None);
+                        },
+                    );
+                    out.textures_delta.clear();
+                    (edit, out)
+                };
+                let (_, out) = frame(vec![]);
+                let locate = |label: &str| {
+                    out.shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::epaint::Shape::Text(t) if t.galley.text() == label => {
+                                Some(t.pos + t.galley.size() * 0.5)
+                            }
+                            _ => None,
+                        })
+                        .unwrap()
+                };
+                let click = |pos| {
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed: true,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed: false,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ]
+                };
+                let global = locate(if available { "G" } else { "?" });
+                assert!(global.x < 360.0, "controls fit narrow panel");
+                assert_eq!(
+                    frame(click(global)).0,
+                    (available && !fx && enabled).then_some(MixerEdit {
+                        track: 0,
+                        field: MixerField::GlobalMute,
+                        value: 1
+                    })
+                );
+                if kind == "ST" {
+                    assert!(frame(click(locate("M"))).0.is_none());
+                }
+            }
         }
     }
 
@@ -947,6 +1321,7 @@ mod tests {
             assert_eq!(io.sent, vec![[0xb1, cc, value]]);
             let mut wanted = before.clone();
             field.set(&mut wanted.tracks[1], value);
+            wanted.digi = after.digi.clone();
             assert_eq!(after, wanted);
             let restored = mixer_control::apply_edit(
                 &mut io,
@@ -1084,6 +1459,7 @@ mod tests {
                 level: Some(60),
                 pan: Some(64),
                 pattern_muted: (!a4).then_some(false),
+                global_muted: (!a4).then_some(false),
                 track_muted: a4.then_some(false),
             };
             let frame = |events, enabled| {
@@ -1098,7 +1474,15 @@ mod tests {
                         ..Default::default()
                     },
                     |ui| {
-                        result = track_card(ui, 0, false, &values, enabled, None);
+                        result = track_card(
+                            ui,
+                            0,
+                            if a4 { "A4" } else { "DN2" },
+                            false,
+                            &values,
+                            enabled,
+                            None,
+                        );
                     },
                 );
                 output.textures_delta.clear();
@@ -1201,6 +1585,11 @@ mod tests {
         pattern: Vec<u8>,
         kit: Vec<u8>,
         sound: Vec<u8>,
+        settings: Vec<u8>,
+        settings_reads: usize,
+        mute_drift: bool,
+        tempo_drift: bool,
+        fail_settings: bool,
         calls: Vec<String>,
         change_slot: bool,
         change_kit: bool,
@@ -1233,6 +1622,21 @@ mod tests {
                 pattern: pattern.to_vec(),
                 kit: kit.to_vec(),
                 sound: sound.to_vec(),
+                settings: if kind == "ST" {
+                    include_bytes!(
+                        "../../../protocol/tests/fixtures/syntakt-os142-0x64-settings.bin"
+                    )
+                    .to_vec()
+                } else {
+                    include_bytes!(
+                        "../../../protocol/tests/fixtures/digitone2-os111-0x64-settings.bin"
+                    )
+                    .to_vec()
+                },
+                settings_reads: 0,
+                mute_drift: false,
+                tempo_drift: false,
+                fail_settings: false,
                 calls: vec![],
                 change_slot: false,
                 change_kit: false,
@@ -1242,6 +1646,21 @@ mod tests {
     }
 
     impl MixerIo for Fake {
+        fn project_settings(&mut self, family: u8) -> Result<Vec<u8>, String> {
+            assert_eq!(Some(family), self.identity.family);
+            self.settings_reads += 1;
+            if self.fail_settings {
+                return Err("settings timed out".into());
+            }
+            let mut settings = self.settings.clone();
+            if self.mute_drift && self.settings_reads % 2 == 0 {
+                settings[13] ^= 1;
+            }
+            if self.tempo_drift {
+                settings[5] = settings[5].wrapping_add(self.settings_reads as u8);
+            }
+            Ok(settings)
+        }
         fn identify(&mut self) -> Result<DeviceIdentity, String> {
             Ok(self.identity.clone())
         }
@@ -1566,7 +1985,7 @@ mod tests {
             "L10",
             "M",
             "OH ICE",
-            "Release a slider to apply; M toggles pattern mute.",
+            "Release a slider to apply; M = pattern mute, G = global mute.",
         ] {
             assert!(
                 text.iter().any(|s| s == value),
@@ -1623,6 +2042,9 @@ mod tests {
         }
     }
     impl MixerIo for A4Fake {
+        fn project_settings(&mut self, _: u8) -> Result<Vec<u8>, String> {
+            panic!("A4 must never receive the gen-2 0x64 settings request")
+        }
         fn identify(&mut self) -> Result<DeviceIdentity, String> {
             if self.disconnect && !self.sent.is_empty() {
                 return Err("unplugged".into());
