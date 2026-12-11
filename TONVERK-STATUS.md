@@ -1,9 +1,36 @@
 # Tonverk checkpoint — 2026-12-11
 
-Branch: `codex/tonverk-kit-builder`, based on `eb1e264` (PR #15).
-This is an implementation checkpoint, not a published release or a merge to master.
+Branch: `codex/tonverk-project-import`, based on `0785d03` (merged PR #16).
+The kit-builder milestone is merged; this branch starts the read-only saved-project
+decoder. No release has been published or installed by this continuation.
 
-## Completed
+## Saved-project decoder
+
+- Added `digi_protocol::tonverk_project::Snapshot`: immutable original records,
+  explicit ProjectV19/object-version gates, bounded compact decoding and
+  reference-integrity diagnostics. Unsupported fields and modifiers stay raw.
+- Added a text/JSON inventory example and a development-only RocksDB extraction
+  helper. The helper opens a private copy read-only, checks source/database
+  hashes, and records its temporary configuration sidecar. No new shipping
+  dependency, MIDI action, app-session edit or native project write.
+- Re-extracted **1,723 records** exactly; the inventory retains all **51 events**
+  and **32 tick records**, including the event at tick 15,360. Parent/machine/kit
+  associations are labelled candidates. Effective child-pitch/modifier rules
+  are still unresolved; no playable DRS import or 256-step editor is exposed.
+- Added a native 455-record structural fixture, 10 Rust tests and four Python
+  refusal tests. Workspace validation: **2,356 passed, 0 failed**; all-target
+  Clippy with warnings denied, new-file formatting and whitespace checks passed.
+- Original app, captured project/assets, multisample proposal and unrelated
+  uncommitted work remain preserved. The last device operation was safe ejection
+  in the previous capture session; recheck its current state before hardware use.
+
+Usage: [read-only project tools](tools/TONVERK-PROJECT-READER.md).
+Evidence and model audit: [import notes](TONVERK-PROJECT-IMPORT-NOTES.md).
+Next gate: controlled captures for a second pattern, mapping change, pitch
+override, non-default duration/velocity and late-page events. Keep multisample
+authoring as an independent follow-up.
+
+## Completed kit-builder milestone
 
 - Tonverk Kit Builder imports `.eldrum` and portable DRS kit drafts; exports a
   new folder with the mapping, unchanged WAVs, draft and hash manifest.
@@ -146,22 +173,44 @@ PartIds using the existing helper, without changing production generation.
 
 ## Recommended next session
 
-1. Preserve any unsaved edits in the active app before any session/build switch.
-   The review pass leaves the active app untouched.
-2. Review this branch in a draft PR and run the four-platform branch build
-   rehearsal before merge/release. The review URL and remote results belong
-   in the PR; no release or merge is part of this checkpoint.
-3. Then start the saved-project import milestone: inspect a copied Tonverk
-   project read-only, identify pattern/machine/subtrack associations, and plan
-   the 256-step and parent-scoped lane model before implementing editors. Live
-   pattern access remains a separate research gate.
+Review/import continuation, 2026-12-11:
+
+- Merged [PR #16](https://github.com/zooloo303/digi-roll-studio/pull/16) contains
+  the kit-builder commit, acceptance commit `d1b4f99`, and portable filesystem
+  fixture fix `98e9c8e`. The first CI run found a Windows-invalid quoted WAV
+  filename in test setup; protocol quoted-string coverage remains intact.
+  Local tests after the fix: 2,346 passed; Clippy and formatting passed.
+  Four-platform rehearsal at the revised commit:
+  [run 48886071066](https://github.com/zooloo303/digi-roll-studio/actions/runs/48886071066).
+  **macOS, Windows, Linux and Arch all passed**, all four artifacts uploaded,
+  and release creation was skipped. PR #16 merged as `0785d03`; nothing was
+  installed over the running app.
+- The user confirmed stopped/not recording, saved **DRS Import Snapshot**,
+  and entered USB Disk Mode. Its complete database and 25 assets were copied
+  and hash-verified under `local/tonverk-project-import-20261211/`; the card
+  was safely ejected. No MIDI was sent and the active DRS app was untouched.
+- Read-only inspection found **ProjectV19**, newer compact records, one
+  stored pattern, 16 sequences and 51 events. All captured database bytes
+  remain unchanged. See [saved-project inspection](TONVERK-PROJECT-IMPORT-NOTES.md)
+  for candidate parent/machine/mapping links, the sequence-boundary event,
+  and the 256-step model audit. These notes are a separate decoder follow-up,
+  not an implemented importer or part of PR #16.
+
+1. Preserve any unsaved edits before any app-session/build switch. The decoder
+   and database bridge operate offline and leave the active app untouched.
+2. Review the decoder foundation independently from kit building and multisamples.
+   The review URL and remote build results belong in its PR.
+3. Recheck device state, then capture controlled changes to verify candidate
+   associations and timing. Extend the 256-step/parent-scoped model only after
+   those read-only comparisons. Live pattern access remains a separate gate.
 
 Suggested opening prompt:
 
-> Continue Tonverk from TONVERK-STATUS.md on codex/tonverk-kit-builder. Preserve
-> the current app edits and prepare the branch for review using the recorded
-> focused hardware acceptance. Do not infer a general tie/reset law from the
-> measured cases. Recheck track/device state before any further hardware work.
+> Continue Tonverk from TONVERK-STATUS.md on codex/tonverk-project-import.
+> Preserve app/local work. Use the read-only V19 decoder and obtain controlled
+> captures for unresolved pattern/machine/mapping/pitch/timing associations.
+> Recheck current device state before any hardware action. Keep multisample
+> authoring separate; do not infer hardware laws from synthetic boundary tests.
 
 Details: [kit evidence](TONVERK-KIT-VALIDATION.md),
 [MIDI connection evidence](TONVERK-CONNECTION-VALIDATION.md),

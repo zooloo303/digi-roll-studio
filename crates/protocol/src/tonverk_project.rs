@@ -1,0 +1,629 @@
+//! Read-only inspection of extracted Tonverk ProjectV19 key/value records.
+//!
+//! Evidence: the OS 1.5.1 capture described in TONVERK-PROJECT-IMPORT-NOTES.md.
+//! This is an observed subset, not a native database reader or editable DRS
+//! import. Compact event semantics and pattern/machine associations are still
+//! candidates. Unknown bytes remain in Snapshot; no hardware writer exists.
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_RECORDS: usize = 250_000;
+const MAX_VALUE_BYTES: usize = 4 * 1024 * 1024;
+const BASE: &str = "/project/data";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RawRecord {
+    pub key: String,
+    pub value_hex: String,
+}
+
+/// Immutable raw records. Inspection never changes or replaces these bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    records: BTreeMap<String, Vec<u8>>,
+}
+
+impl Snapshot {
+    pub fn from_json(text: &str) -> Result<Self, String> {
+        if text.len() > MAX_SNAPSHOT_BYTES {
+            return Err("Snapshot exceeds 64 MiB".into());
+        }
+        let records: Vec<RawRecord> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        Self::from_records(records)
+    }
+
+    pub fn from_records(records: Vec<RawRecord>) -> Result<Self, String> {
+        if records.len() > MAX_RECORDS {
+            return Err("Snapshot has too many records".into());
+        }
+        let mut out = BTreeMap::new();
+        let mut total = 0usize;
+        for r in records {
+            if !r.key.starts_with('/') || r.key.len() > 4096 || r.key.contains('\0') {
+                return Err("Invalid snapshot key".into());
+            }
+            if r.value_hex.len() > MAX_VALUE_BYTES * 2 {
+                return Err(format!("{}: record exceeds 4 MiB", r.key));
+            }
+            total = total.saturating_add(r.key.len() + r.value_hex.len());
+            if total > MAX_SNAPSHOT_BYTES {
+                return Err("Snapshot exceeds 64 MiB".into());
+            }
+            let value = decode_hex(&r.value_hex).map_err(|e| format!("{}: {e}", r.key))?;
+            if out.insert(r.key.clone(), value).is_some() {
+                return Err(format!("Duplicate key: {}", r.key));
+            }
+        }
+        Ok(Self { records: out })
+    }
+
+    pub fn records(&self) -> &BTreeMap<String, Vec<u8>> {
+        &self.records
+    }
+
+    /// Export the exact keys/value bytes, including unknown versions and fields.
+    /// JSON whitespace, ordering and hex-letter case are not source semantics.
+    pub fn to_json(&self) -> Result<String, String> {
+        let records: Vec<_> = self
+            .records
+            .iter()
+            .map(|(k, v)| RawRecord {
+                key: k.clone(),
+                value_hex: v.iter().map(|b| format!("{b:02x}")).collect(),
+            })
+            .collect();
+        serde_json::to_string_pretty(&records).map_err(|e| e.to_string())
+    }
+
+    pub fn inspect(&self) -> Inventory {
+        let schema = self.text("/project/tag");
+        let mut out = Inventory {
+            record_count: self.records.len(),
+            schema: schema.clone(),
+            observed_v19_subset: schema.as_deref() == Some("ProjectV19"),
+            patterns: Vec::new(),
+            sequences: Vec::new(),
+            kits: Vec::new(),
+            samples: Vec::new(),
+            mapping_ids: self.ids(&format!("{BASE}/sample_mappings"), 10),
+            diagnostics: Vec::new(),
+        };
+        if !out.observed_v19_subset {
+            out.warn(
+                "/project/tag",
+                "unsupported_schema",
+                "Only the observed ProjectV19 subset is inspected; all raw records are retained",
+            );
+            return out;
+        }
+        let sequence_ids = self.ids(&format!("{BASE}/sequences"), 5);
+        let kit_ids = self.ids(&format!("{BASE}/kits"), 5);
+        for id in self.ids(&format!("{BASE}/patterns"), 5) {
+            let p = format!("{BASE}/patterns/{id:05}");
+            let mut pattern = PatternInfo {
+                id,
+                name: None,
+                length_ticks: None,
+                kit_candidate: None,
+                tracks: Vec::new(),
+            };
+            if self.tag_is(&p, "PatternV2", &mut out) {
+                let meta = format!("{p}/data/metadata");
+                if self.tag_is(&meta, "PatternMetadataV2", &mut out) {
+                    pattern.name = self.text(&format!("{meta}/data/name"));
+                    pattern.length_ticks =
+                        self.scalar_u32(&format!("{meta}/data/pattern_length"), &mut out);
+                }
+                // Positional kit binding is a hypothesis until multi-pattern captures.
+                pattern.kit_candidate = kit_ids.contains(&id).then_some(id);
+                for track in self.ids(&format!("{p}/data/tracks"), 5) {
+                    let key = format!("{p}/data/tracks/{track:05}");
+                    let value = self.records.get(&key);
+                    let candidate = value.and_then(|v| track_sequence_candidate(v));
+                    if candidate.is_none() {
+                        out.warn(
+                            &key,
+                            "opaque_track",
+                            "Unrecognized compact track layout; sequence association unresolved",
+                        );
+                    } else if candidate.is_some_and(|id| !sequence_ids.contains(&u32::from(id))) {
+                        out.warn(
+                            &key,
+                            "missing_sequence_candidate",
+                            "Candidate sequence is not materialized; no empty sequence is invented",
+                        );
+                    }
+                    pattern.tracks.push(PatternTrackInfo {
+                        physical_index: track,
+                        sequence_candidate: candidate,
+                    });
+                }
+            }
+            out.patterns.push(pattern);
+        }
+        for id in sequence_ids {
+            out.sequences.push(self.sequence(id, &mut out.diagnostics));
+        }
+        for id in kit_ids {
+            let p = format!("{BASE}/kits/{id:05}");
+            let mut kit = KitInfo {
+                id,
+                src_nodes: Vec::new(),
+            };
+            if self.tag_is(&p, "KitV2", &mut out) {
+                for node in self.ids(&format!("{p}/data/presets"), 5) {
+                    if !(104..=804).contains(&node) || node % 100 != 4 {
+                        continue;
+                    }
+                    let np = format!("{p}/data/presets/{node:05}");
+                    if !self.tag_is(&np, "NodePresetV3", &mut out) {
+                        continue;
+                    }
+                    let selector =
+                        self.scalar_f32(&format!("{np}/data/parameters/00000"), &mut out);
+                    let mapping = self.scalar_f32(&format!("{np}/data/parameters/00168"), &mut out);
+                    let mapping_candidate = if selector == Some(2.0) {
+                        mapping
+                            .filter(|v| *v >= 0.0 && *v < u32::MAX as f32 && v.fract() == 0.0)
+                            .map(|v| v as u32)
+                    } else {
+                        None
+                    };
+                    if mapping_candidate.is_some_and(|m| !out.mapping_ids.contains(&m)) {
+                        out.warn(
+                            &np,
+                            "missing_mapping_candidate",
+                            "Candidate mapping id is absent; association remains unresolved",
+                        );
+                    }
+                    kit.src_nodes.push(SrcNodeInfo {
+                        node_id: node,
+                        physical_track_candidate: node / 100,
+                        machine_selector_raw: selector,
+                        subtracks_candidate: selector == Some(2.0),
+                        mapping_candidate,
+                    });
+                }
+            }
+            out.kits.push(kit);
+        }
+        for id in self.ids(&format!("{BASE}/samples"), 10) {
+            let key = format!("{BASE}/samples/{id:010}");
+            let path = self
+                .records
+                .get(&key)
+                .and_then(|v| compact_sample_path(v).ok());
+            if path.is_none() {
+                out.warn(
+                    &key,
+                    "opaque_sample",
+                    "Unsupported sample record; no path resolved or opened",
+                );
+            }
+            out.samples.push(SampleInfo { id, path });
+        }
+        out.warn("/project", "partial_decoder", "Association and event-layout interpretations are candidates from one capture; modifiers and mappings stay opaque. This inventory is not editable or playable");
+        out
+    }
+
+    fn text(&self, key: &str) -> Option<String> {
+        String::from_utf8(self.records.get(key)?.clone()).ok()
+    }
+
+    fn ids(&self, prefix: &str, width: usize) -> Vec<u32> {
+        let prefix = format!("{prefix}/");
+        self.records
+            .range(prefix.clone()..)
+            .take_while(|(k, _)| k.starts_with(&prefix))
+            .filter_map(|(k, _)| {
+                let part = k.strip_prefix(&prefix)?.split('/').next()?;
+                if part.len() != width || !part.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                part.parse().ok()
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    fn tag_is(&self, prefix: &str, expected: &str, out: &mut Inventory) -> bool {
+        let key = format!("{prefix}/tag");
+        if self.records.get(&key).map(Vec::as_slice) == Some(expected.as_bytes()) {
+            return true;
+        }
+        out.warn(
+            &key,
+            "unsupported_tag",
+            &format!("Expected {expected}; object remains opaque"),
+        );
+        false
+    }
+
+    fn scalar_u32(&self, key: &str, out: &mut Inventory) -> Option<u32> {
+        let value = self.records.get(key)?;
+        let bytes: [u8; 4] = match value.as_slice().try_into() {
+            Ok(v) => v,
+            Err(_) => {
+                out.warn(key, "invalid_scalar", "Expected a four-byte integer");
+                return None;
+            }
+        };
+        Some(u32::from_le_bytes(bytes))
+    }
+
+    fn scalar_f32(&self, key: &str, out: &mut Inventory) -> Option<f32> {
+        let raw = self.scalar_u32(key, out)?;
+        let value = f32::from_bits(raw);
+        if !value.is_finite() {
+            out.warn(
+                key,
+                "invalid_scalar",
+                "Non-finite parameter retained as raw bytes",
+            );
+            return None;
+        }
+        Some(value)
+    }
+
+    fn sequence(&self, id: u32, diagnostics: &mut Vec<Diagnostic>) -> SequenceInfo {
+        let p = format!("{BASE}/sequences/{id:05}");
+        let mut seq = SequenceInfo {
+            id,
+            length_ticks: None,
+            default_velocity_raw: None,
+            events: Vec::new(),
+            ticks: Vec::new(),
+        };
+        if self.text(&format!("{p}/tag")).as_deref() != Some("SequenceV3") {
+            diagnostics.push(Diagnostic::new(
+                &p,
+                "unsupported_tag",
+                "Expected SequenceV3; sequence remains opaque",
+            ));
+            return seq;
+        }
+        let len_key = format!("{p}/data/length");
+        seq.length_ticks = self
+            .records
+            .get(&len_key)
+            .and_then(|v| v.as_slice().try_into().ok())
+            .map(u32::from_le_bytes);
+        if seq.length_ticks.is_none() {
+            diagnostics.push(Diagnostic::new(
+                &len_key,
+                "invalid_length",
+                "Missing or invalid sequence length; no default substituted",
+            ));
+        }
+        seq.default_velocity_raw = self
+            .records
+            .get(&format!("{p}/data/default_velocity"))
+            .filter(|v| v.len() == 1)
+            .map(|v| v[0]);
+        for eid in self.ids(&format!("{p}/data/events"), 10) {
+            let key = format!("{p}/data/events/{eid:010}");
+            let decoded = self
+                .records
+                .get(&key)
+                .ok_or("Missing compact event")
+                .and_then(|v| compact_event(v));
+            let candidate = match decoded {
+                Ok(e) => Some(e),
+                Err(e) => {
+                    diagnostics.push(Diagnostic::new(&key, "opaque_event", e));
+                    None
+                }
+            };
+            seq.events.push(EventInfo { id: eid, candidate });
+        }
+        let events: BTreeMap<_, _> = seq.events.iter().map(|e| (e.id, e)).collect();
+        let mut references = BTreeMap::<u32, usize>::new();
+        for position in self.ids(&format!("{p}/data/ticks"), 10) {
+            let key = format!("{p}/data/ticks/{position:010}");
+            let decoded = self
+                .records
+                .get(&key)
+                .ok_or("Missing compact tick")
+                .and_then(|v| compact_tick(v));
+            let ids = match decoded {
+                Ok(ids) => Some(ids),
+                Err(e) => {
+                    diagnostics.push(Diagnostic::new(&key, "opaque_tick", e));
+                    None
+                }
+            };
+            if let Some(ids) = &ids {
+                if !ids.is_empty() && seq.length_ticks.is_some_and(|length| position >= length) {
+                    diagnostics.push(Diagnostic::new(&key, "outside_sequence_length", "Event position is at or beyond stored length; retained without wrapping or truncation"));
+                }
+                for id in ids {
+                    *references.entry(*id).or_default() += 1;
+                    match events.get(id) {
+                        None => diagnostics.push(Diagnostic::new(&key, "missing_event", "Tick references an absent event")),
+                        Some(event) if event.candidate.as_ref().is_some_and(|e| e.schedule_ticks != position) =>
+                            diagnostics.push(Diagnostic::new(&key, "schedule_mismatch", "Event candidate schedule differs from tick key; both are preserved")),
+                        _ => {}
+                    }
+                }
+            }
+            seq.ticks.push(TickInfo {
+                position_ticks: position,
+                event_ids: ids,
+            });
+        }
+        for event in &seq.events {
+            if references.get(&event.id) != Some(&1) {
+                diagnostics.push(Diagnostic::new(
+                    &format!("{p}/data/events/{:010}", event.id),
+                    "event_reference_count",
+                    "Event does not have exactly one decoded tick reference",
+                ));
+            }
+        }
+        seq
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Inventory {
+    pub schema: Option<String>,
+    pub observed_v19_subset: bool,
+    pub record_count: usize,
+    pub patterns: Vec<PatternInfo>,
+    pub sequences: Vec<SequenceInfo>,
+    pub kits: Vec<KitInfo>,
+    pub samples: Vec<SampleInfo>,
+    pub mapping_ids: Vec<u32>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+impl Inventory {
+    fn warn(&mut self, key: &str, code: &str, message: &str) {
+        self.diagnostics.push(Diagnostic::new(key, code, message));
+    }
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct Diagnostic {
+    pub key: String,
+    pub code: String,
+    pub message: String,
+}
+impl Diagnostic {
+    fn new(key: &str, code: &str, message: &str) -> Self {
+        Self {
+            key: key.into(),
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct PatternInfo {
+    pub id: u32,
+    pub name: Option<String>,
+    pub length_ticks: Option<u32>,
+    pub kit_candidate: Option<u32>,
+    pub tracks: Vec<PatternTrackInfo>,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct PatternTrackInfo {
+    pub physical_index: u32,
+    pub sequence_candidate: Option<u16>,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct KitInfo {
+    pub id: u32,
+    pub src_nodes: Vec<SrcNodeInfo>,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct SrcNodeInfo {
+    pub node_id: u32,
+    pub physical_track_candidate: u32,
+    pub machine_selector_raw: Option<f32>,
+    pub subtracks_candidate: bool,
+    pub mapping_candidate: Option<u32>,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct SampleInfo {
+    pub id: u32,
+    pub path: Option<String>,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct SequenceInfo {
+    pub id: u32,
+    pub length_ticks: Option<u32>,
+    pub default_velocity_raw: Option<u8>,
+    pub events: Vec<EventInfo>,
+    pub ticks: Vec<TickInfo>,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct EventInfo {
+    pub id: u32,
+    pub candidate: Option<EventCandidate>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EventCandidate {
+    pub shape: EventShape,
+    pub group_candidate: Option<u32>,
+    pub schedule_ticks: u32,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EventShape {
+    NoteCandidate {
+        explicit_pitch: Option<u8>,
+        velocity_raw: Option<u8>,
+    },
+    LockOnlyCandidate,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct TickInfo {
+    pub position_ticks: u32,
+    pub event_ids: Option<Vec<u32>>,
+}
+
+/// Display conversion is explicit, never part of decoding. Keep the source
+/// ticks; 120 ticks/step is a hypothesis pending a controlled V19 capture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GridPosition {
+    pub step_index: u32,
+    pub remainder_ticks: u32,
+}
+impl GridPosition {
+    pub fn from_ticks(ticks: u32, ticks_per_step: u32) -> Result<Self, &'static str> {
+        if ticks_per_step == 0 {
+            return Err("Ticks per step must be positive");
+        }
+        Ok(Self {
+            step_index: ticks / ticks_per_step,
+            remainder_ticks: ticks % ticks_per_step,
+        })
+    }
+}
+
+fn decode_hex(text: &str) -> Result<Vec<u8>, &'static str> {
+    if !text.len().is_multiple_of(2) {
+        return Err("Odd hex length");
+    }
+    fn digit(b: u8) -> Result<u8, &'static str> {
+        match b {
+            b'0'..=b'9' => Ok(b - b'0'),
+            b'a'..=b'f' => Ok(b - b'a' + 10),
+            b'A'..=b'F' => Ok(b - b'A' + 10),
+            _ => Err("Invalid hex digit"),
+        }
+    }
+    text.as_bytes()
+        .chunks_exact(2)
+        .map(|p| Ok(digit(p[0])? * 16 + digit(p[1])?))
+        .collect()
+}
+
+struct Cursor<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+impl<'a> Cursor<'a> {
+    fn new(data: &'a [u8]) -> Result<Self, &'static str> {
+        if data.first() != Some(&2) {
+            return Err("Unsupported compact record prefix");
+        }
+        Ok(Self { data, pos: 1 })
+    }
+    fn byte(&mut self) -> Result<u8, &'static str> {
+        let byte = *self.data.get(self.pos).ok_or("Truncated compact record")?;
+        self.pos += 1;
+        Ok(byte)
+    }
+    fn uint(&mut self) -> Result<u32, &'static str> {
+        let mut value = 0u32;
+        for shift in (0..35).step_by(7) {
+            let byte = self.byte()?;
+            if shift == 28 && byte > 15 {
+                return Err("Compact integer overflow");
+            }
+            value |= u32::from(byte & 127) << shift;
+            if byte < 128 {
+                if shift > 0 && byte == 0 {
+                    return Err("Noncanonical compact integer");
+                }
+                return Ok(value);
+            }
+        }
+        Err("Compact integer overflow")
+    }
+    fn optional<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, &'static str>,
+    ) -> Result<Option<T>, &'static str> {
+        match self.byte()? {
+            0 => Ok(None),
+            1 => f(self).map(Some),
+            _ => Err("Unknown compact option"),
+        }
+    }
+    fn finish(&self) -> Result<(), &'static str> {
+        if self.pos == self.data.len() {
+            Ok(())
+        } else {
+            Err("Unconsumed compact record bytes")
+        }
+    }
+}
+
+fn compact_tick(data: &[u8]) -> Result<Vec<u32>, &'static str> {
+    let mut c = Cursor::new(data)?;
+    let count = c.uint()? as usize;
+    if count > data.len().saturating_sub(c.pos) {
+        return Err("Tick count exceeds available bytes");
+    }
+    let ids = (0..count).map(|_| c.uint()).collect::<Result<_, _>>()?;
+    c.finish()?;
+    Ok(ids)
+}
+
+fn compact_event(data: &[u8]) -> Result<EventCandidate, &'static str> {
+    let mut c = Cursor::new(data)?;
+    let shape = match c.byte()? {
+        1 => EventShape::LockOnlyCandidate,
+        2 => {
+            // Every observed note has zero here. Its semantic meaning and
+            // nonzero layouts are not established, so do not skip them blindly.
+            if c.byte()? != 0 {
+                return Err("Unsupported note layout");
+            }
+            let explicit_pitch = c.optional(Cursor::byte)?;
+            if explicit_pitch.is_some_and(|p| p > 127) {
+                return Err("Unsupported explicit pitch");
+            }
+            let velocity_raw = c.optional(Cursor::byte)?;
+            EventShape::NoteCandidate {
+                explicit_pitch,
+                velocity_raw,
+            }
+        }
+        _ => return Err("Unsupported event variant"),
+    };
+    let group_candidate = c.optional(Cursor::uint)?;
+    let schedule_ticks = c.uint()?;
+    c.finish()?;
+    Ok(EventCandidate {
+        shape,
+        group_candidate,
+        schedule_ticks,
+    })
+}
+
+fn compact_sample_path(data: &[u8]) -> Result<String, &'static str> {
+    let mut c = Cursor::new(data)?;
+    let len = c.uint()? as usize;
+    if len != data.len() - c.pos {
+        return Err("Sample path length mismatch");
+    }
+    let path = std::str::from_utf8(&data[c.pos..]).map_err(|_| "Invalid sample path UTF-8")?;
+    if path.is_empty() || path.contains('\0') {
+        return Err("Invalid sample path");
+    }
+    // Merely a stored string: never resolves, opens or authorizes a filesystem path.
+    Ok(path.into())
+}
+
+fn track_sequence_candidate(data: &[u8]) -> Option<u16> {
+    // A deliberately narrow shape match, not a last-byte heuristic for arbitrary
+    // future records. The 32 mask bytes and observed direct-mute bit can vary.
+    if data.len() != 66
+        || data[..5] != [2, 1, 1, 1, 0]
+        || data[5] != 19
+        || &data[6..25] != b"bitvec::order::Lsb0"
+        || data[25..29] != [8, 0, 128, 2]
+        || data[61] > 1
+        || data[62..65] != [1, 0, 120]
+        || data[65] >= 128
+    {
+        return None;
+    }
+    Some(u16::from(data[65]))
+}

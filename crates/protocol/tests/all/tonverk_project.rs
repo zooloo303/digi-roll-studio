@@ -1,0 +1,383 @@
+//! Native structural oracle: OS 1.5.1 capture, not an encoder round trip.
+//! Synthetic corruption and late-page cases are explicitly separate below.
+use digi_protocol::tonverk_project::{EventShape, GridPosition, RawRecord, Snapshot};
+
+const FIXTURE: &str = include_str!("../fixtures/tonverk-os151-project-v19-structure.json");
+
+fn records() -> Vec<RawRecord> {
+    serde_json::from_str(FIXTURE).unwrap()
+}
+fn set(records: &mut Vec<RawRecord>, key: &str, value_hex: &str) {
+    records.retain(|r| r.key != key);
+    records.push(RawRecord {
+        key: key.into(),
+        value_hex: value_hex.into(),
+    });
+}
+fn text_hex(text: &str) -> String {
+    text.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+#[test]
+fn tonverk_project_native_capture_keeps_all_51_events_and_the_boundary_event() {
+    let snapshot = Snapshot::from_json(FIXTURE).unwrap();
+    let inventory = snapshot.inspect();
+    assert_eq!(inventory.record_count, 455);
+    assert_eq!(inventory.schema.as_deref(), Some("ProjectV19"));
+    assert_eq!(inventory.patterns.len(), 1);
+    assert_eq!(inventory.patterns[0].length_ticks, Some(3840));
+    assert_eq!(inventory.patterns[0].kit_candidate, Some(0));
+    assert_eq!(inventory.patterns[0].tracks.len(), 16);
+    for (i, t) in inventory.patterns[0].tracks.iter().enumerate() {
+        assert_eq!(t.physical_index, i as u32);
+        assert_eq!(t.sequence_candidate, Some(i as u16));
+    }
+    assert_eq!(inventory.sequences.len(), 16);
+    assert_eq!(
+        inventory
+            .sequences
+            .iter()
+            .map(|s| s.events.len())
+            .sum::<usize>(),
+        51
+    );
+    assert_eq!(
+        inventory
+            .sequences
+            .iter()
+            .map(|s| s.ticks.len())
+            .sum::<usize>(),
+        32
+    );
+    assert!(inventory
+        .sequences
+        .iter()
+        .flat_map(|s| &s.events)
+        .all(|e| e.candidate.is_some()));
+    assert!(inventory
+        .sequences
+        .iter()
+        .all(|s| s.default_velocity_raw == Some(201)));
+    let late = &inventory.sequences[1];
+    assert_eq!(late.length_ticks, Some(15360));
+    assert_eq!(
+        late.events[2].candidate.as_ref().unwrap().schedule_ticks,
+        15360
+    );
+    assert_eq!(
+        late.events[2].candidate.as_ref().unwrap().group_candidate,
+        Some(128)
+    );
+    assert_eq!(late.ticks[2].event_ids, Some(vec![2]));
+    assert_eq!(
+        inventory
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "outside_sequence_length")
+            .count(),
+        1
+    );
+    assert!(!inventory.diagnostics.iter().any(|d| matches!(
+        d.code.as_str(),
+        "opaque_event" | "opaque_tick" | "schedule_mismatch" | "event_reference_count"
+    )));
+}
+
+#[test]
+fn tonverk_project_event_candidates_do_not_invent_pitch_or_scale_velocity() {
+    let inv = Snapshot::from_json(FIXTURE).unwrap().inspect();
+    let e = inv.sequences[0]
+        .events
+        .iter()
+        .find(|e| e.id == 27)
+        .unwrap()
+        .candidate
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        e.shape,
+        EventShape::NoteCandidate {
+            explicit_pitch: Some(64),
+            velocity_raw: Some(172)
+        }
+    );
+    let lock = inv.sequences[0]
+        .events
+        .iter()
+        .find(|e| e.id == 77)
+        .unwrap()
+        .candidate
+        .as_ref()
+        .unwrap();
+    assert_eq!(lock.shape, EventShape::LockOnlyCandidate);
+    assert_eq!(lock.schedule_ticks, 720);
+    for e in &inv.sequences[2].events {
+        assert_eq!(
+            e.candidate.as_ref().unwrap().shape,
+            EventShape::NoteCandidate {
+                explicit_pitch: None,
+                velocity_raw: None
+            }
+        );
+    }
+    // The diagnostic kit is present but sequence 7 really has no events.
+    assert!(inv.sequences[7].events.is_empty());
+    let parent = &inv.kits[0].src_nodes[0];
+    assert_eq!(parent.physical_track_candidate, 8);
+    assert_eq!(parent.machine_selector_raw, Some(2.0));
+    assert_eq!(parent.mapping_candidate, Some(4));
+    assert!(parent.subtracks_candidate);
+    // The curated fixture deliberately omits personal mapping and asset data.
+    assert!(inv
+        .diagnostics
+        .iter()
+        .any(|d| d.code == "missing_mapping_candidate"));
+}
+
+#[test]
+fn tonverk_project_raw_roundtrip_retains_unknown_records_and_modifiers() {
+    let mut rs = records();
+    set(&mut rs, "/project/future/opaque", "00ff8000deadbeef");
+    let snapshot = Snapshot::from_records(rs).unwrap();
+    let before = snapshot.records().clone();
+    snapshot.inspect();
+    assert_eq!(&before, snapshot.records());
+    let reopened = Snapshot::from_json(&snapshot.to_json().unwrap()).unwrap();
+    assert_eq!(reopened, snapshot);
+    assert_eq!(
+        reopened.records()["/project/future/opaque"],
+        [0, 255, 128, 0, 222, 173, 190, 239]
+    );
+    assert!(reopened
+        .records()
+        .contains_key("/project/data/sequences/00002/data/event_modifiers/0000000002"));
+}
+
+#[test]
+fn tonverk_project_unknown_versions_are_preserved_without_decoding() {
+    let mut rs = records();
+    set(&mut rs, "/project/tag", &text_hex("ProjectV20"));
+    let snapshot = Snapshot::from_records(rs).unwrap();
+    let inv = snapshot.inspect();
+    assert!(!inv.observed_v19_subset);
+    assert!(inv.patterns.is_empty() && inv.sequences.is_empty() && inv.kits.is_empty());
+    assert_eq!(inv.diagnostics[0].code, "unsupported_schema");
+    assert_eq!(
+        Snapshot::from_json(&snapshot.to_json().unwrap()).unwrap(),
+        snapshot
+    );
+
+    let mut rs = records();
+    for (key, tag) in [
+        ("/project/data/patterns/00000/tag", "PatternV3"),
+        ("/project/data/sequences/00000/tag", "SequenceV4"),
+        (
+            "/project/data/kits/00000/data/presets/00804/tag",
+            "NodePresetV4",
+        ),
+    ] {
+        set(&mut rs, key, &text_hex(tag));
+    }
+    let inv = Snapshot::from_records(rs).unwrap().inspect();
+    assert!(inv.patterns[0].tracks.is_empty());
+    assert!(inv.sequences[0].events.is_empty());
+    assert!(inv.kits[0].src_nodes.is_empty());
+    assert_eq!(
+        inv.diagnostics
+            .iter()
+            .filter(|d| d.code == "unsupported_tag")
+            .count(),
+        3
+    );
+}
+
+#[test]
+fn tonverk_project_corrupt_tick_counts_varints_and_event_tails_stay_opaque() {
+    for bad in [
+        "",
+        "03",
+        "028000",
+        "02ffffffff0f",
+        "02018080808010",
+        "02010000",
+    ] {
+        let mut rs = records();
+        set(
+            &mut rs,
+            "/project/data/sequences/00001/data/ticks/0000000000",
+            bad,
+        );
+        let snapshot = Snapshot::from_records(rs).unwrap();
+        let inv = snapshot.inspect();
+        assert!(inv.sequences[1].ticks[0].event_ids.is_none(), "{bad}");
+        assert!(inv.diagnostics.iter().any(|d| d.code == "opaque_tick"));
+        assert_eq!(
+            Snapshot::from_json(&snapshot.to_json().unwrap()).unwrap(),
+            snapshot
+        );
+    }
+    let native = "020200013c00010000";
+    for bad in (0..native.len())
+        .step_by(2)
+        .map(|n| native[..n].to_owned())
+        .chain([
+            format!("{native}00"),
+            "020201013c00010000".into(),
+            "020200023c00010000".into(),
+            "02020001ff00010000".into(),
+            "02030000".into(),
+        ])
+    {
+        let mut rs = records();
+        set(
+            &mut rs,
+            "/project/data/sequences/00001/data/events/0000000000",
+            &bad,
+        );
+        let inv = Snapshot::from_records(rs).unwrap().inspect();
+        assert!(inv.sequences[1].events[0].candidate.is_none(), "{bad}");
+    }
+}
+
+#[test]
+fn tonverk_project_reference_errors_never_repair_or_drop_events() {
+    let mut rs = records();
+    // Two references to id 0, one dangling id 99, and a disagreeing schedule.
+    set(
+        &mut rs,
+        "/project/data/sequences/00001/data/ticks/0000000000",
+        "0203000063",
+    );
+    set(
+        &mut rs,
+        "/project/data/sequences/00001/data/events/0000000000",
+        "020200013c00010001",
+    );
+    let inv = Snapshot::from_records(rs).unwrap().inspect();
+    assert_eq!(inv.sequences[1].events.len(), 3);
+    assert_eq!(inv.sequences[1].ticks[0].event_ids, Some(vec![0, 0, 99]));
+    for code in [
+        "missing_event",
+        "event_reference_count",
+        "schedule_mismatch",
+    ] {
+        assert!(inv.diagnostics.iter().any(|d| d.code == code), "{code}");
+    }
+}
+
+#[test]
+fn tonverk_project_invalid_parameters_and_tracks_do_not_become_associations() {
+    let mut rs = records();
+    set(
+        &mut rs,
+        "/project/data/kits/00000/data/presets/00804/data/parameters/00000",
+        "0000c07f",
+    ); // NaN
+    set(
+        &mut rs,
+        "/project/data/patterns/00000/data/tracks/00007",
+        "0207",
+    );
+    let inv = Snapshot::from_records(rs).unwrap().inspect();
+    assert_eq!(inv.kits[0].src_nodes[0].machine_selector_raw, None);
+    assert_eq!(inv.kits[0].src_nodes[0].mapping_candidate, None);
+    assert!(!inv.kits[0].src_nodes[0].subtracks_candidate);
+    assert_eq!(inv.patterns[0].tracks[7].sequence_candidate, None);
+    assert!(inv.diagnostics.iter().any(|d| d.code == "opaque_track"));
+}
+
+#[test]
+fn tonverk_project_rejects_duplicate_keys_invalid_hex_and_unknown_json_fields() {
+    let mut rs = records();
+    rs.push(rs[0].clone());
+    assert!(Snapshot::from_records(rs)
+        .unwrap_err()
+        .contains("Duplicate"));
+    for value in ["0", "gg", "é", "00 1"] {
+        assert!(Snapshot::from_records(vec![RawRecord {
+            key: "/x".into(),
+            value_hex: value.into()
+        }])
+        .is_err());
+    }
+    assert!(
+        Snapshot::from_json(r#"[{"key":"/x","value_hex":"00","extra":"must not disappear"}]"#)
+            .is_err()
+    );
+}
+
+#[test]
+fn tonverk_project_synthetic_256_step_positions_keep_ticks_and_fractional_remainders() {
+    // Independently hand-constructed compact records, NOT hardware acceptance.
+    let mut rs = vec![
+        RawRecord {
+            key: "/project/tag".into(),
+            value_hex: text_hex("ProjectV19"),
+        },
+        RawRecord {
+            key: "/project/data/sequences/00000/tag".into(),
+            value_hex: text_hex("SequenceV3"),
+        },
+        RawRecord {
+            key: "/project/data/sequences/00000/data/length".into(),
+            value_hex: "00780000".into(),
+        },
+    ];
+    for (id, tick, schedule) in [
+        (0, 15240, "8877"),
+        (1, 15360, "8078"),
+        (2, 30480, "90ee01"),
+        (3, 30600, "88ef01"),
+        (4, 30601, "89ef01"),
+    ] {
+        set(
+            &mut rs,
+            &format!("/project/data/sequences/00000/data/events/{id:010}"),
+            &format!("020200013c000100{schedule}"),
+        );
+        set(
+            &mut rs,
+            &format!("/project/data/sequences/00000/data/ticks/{tick:010}"),
+            &format!("0201{id:02x}"),
+        );
+    }
+    let snapshot = Snapshot::from_records(rs).unwrap();
+    let inv = snapshot.inspect();
+    let seq = &inv.sequences[0];
+    assert_eq!(seq.length_ticks, Some(30720));
+    assert_eq!(seq.events.len(), 5);
+    let grid: Vec<_> = seq
+        .ticks
+        .iter()
+        .map(|t| GridPosition::from_ticks(t.position_ticks, 120).unwrap())
+        .collect();
+    assert_eq!(
+        grid.iter().map(|p| p.step_index).collect::<Vec<_>>(),
+        [127, 128, 254, 255, 255]
+    );
+    assert_eq!(grid[4].remainder_ticks, 1);
+    assert!(!inv
+        .diagnostics
+        .iter()
+        .any(|d| d.code == "outside_sequence_length" || d.code == "schedule_mismatch"));
+    assert!(GridPosition::from_ticks(120, 0).is_err());
+    assert_eq!(
+        Snapshot::from_json(&snapshot.to_json().unwrap()).unwrap(),
+        snapshot
+    );
+}
+
+#[test]
+fn tonverk_project_sample_paths_are_only_strings_never_filesystem_access() {
+    let mut rs = records();
+    set(
+        &mut rs,
+        "/project/data/samples/0000000001",
+        "02062e2e2f782e79",
+    ); // ../x.y
+    set(&mut rs, "/project/data/samples/0000000002", "02016100"); // trailing byte
+    let inv = Snapshot::from_records(rs).unwrap().inspect();
+    assert_eq!(inv.samples[0].path.as_deref(), Some("../x.y"));
+    assert_eq!(inv.samples[1].path, None);
+    assert!(inv.diagnostics.iter().any(|d| d.code == "opaque_sample"));
+}

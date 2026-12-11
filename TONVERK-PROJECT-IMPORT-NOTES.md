@@ -1,0 +1,147 @@
+# Tonverk saved-project inspection — 2026-12-11
+
+Research follow-up to merged PR #16, separate from its kit-builder implementation.
+A read-only record decoder and inventory command are now implemented; no app
+importer or 256-step editor has been added. Multisample authoring
+remains in the separate `TONVERK-MULTISAMPLE-PLAN.md` proposal.
+
+## Decoder milestone
+
+Branch `codex/tonverk-project-import` starts from PR #16's merge `0785d03`.
+`digi_protocol::tonverk_project::Snapshot` retains complete raw records while
+producing a version-gated partial inventory with explicit candidate associations.
+The command-line inspector shows raw ticks, event/sequence references and
+diagnostics without creating a DRS session or touching MIDI. The isolated Python
+database bridge reads only a temporary copy and records source hashes. See
+[reader usage and limits](tools/TONVERK-PROJECT-READER.md).
+
+The new extraction independently reproduced all 1,723 original records. The
+Rust inventory finds all 51 events, all 32 tick records, and the boundary event
+without loss; its candidate schedules agree with the tick keys. Original raw
+values and unknown modifiers remain intact. A curated native fixture and
+separately labelled synthetic corruption/256-step cases cover this foundation.
+Full native project import, reliable effective child assignment, editing and
+hardware-equivalent playback remain later gates.
+
+## Capture and preservation
+
+The user confirmed Tonverk stopped/not recording, saved the loaded work as a
+new **DRS Import Snapshot** project, and confirmed USB Disk Mode. Captured the
+complete `User/Projects/DRS Import Snapshot` directory: **8 files / 167,874 bytes**,
+including CURRENT, MANIFEST, OPTIONS, SST and the empty WAL. Each destination
+hash matched a second source read. Copied **25 referenced assets / 4,706,133
+bytes** (23 samples and two `.eldrum` definitions); none was missing. Rechecked
+all source project hashes, then safely ejected the volume. No MIDI was sent,
+no card file was written, and the running DRS app was left untouched.
+
+Local-only evidence is under `local/tonverk-project-import-20261211/`:
+
+- `capture/DRS Import Snapshot/`: original complete capture, unchanged.
+- `capture-receipt.json` and `asset-capture-receipt.json`: paths and SHA-256s.
+- `card-assets/`: copied assets at their card-relative paths.
+- `inspection-copy/`: disposable database copy used for inspection.
+- `records.json`: all 1,723 keys and exact value bytes, encoded as hex.
+- `read_snapshot.py`, `read-receipt.json`, `inspect_associations.py`, and
+  `association-report.json`: reproducible bounded inspection and findings.
+
+Used **rocksdict 0.3.29** in an isolated local virtual environment, raw-byte mode,
+`AccessType.read_only()`, and checksum-verifying iteration. All eight database
+files remained byte-identical. The wrapper nevertheless creates
+`rocksdict-config.json` in the disposable copy; the first preservation assertion
+caught this, and the receipt explicitly records that sidecar. The capture and
+card were never opened by the database reader. No repair, recovery write,
+compaction, or shipping dependency was introduced.
+
+## Schema gate: this is ProjectV19
+
+Observed root tag **ProjectV19**, with **PatternV2**, **SequenceV3**,
+**NodePresetV3**, and **GlobalTrackV1**. The captured OPTIONS file says RocksDB
+10.4.2, table format 5, Snappy, XXH3 and BytewiseComparator.
+
+The pinned [Tonverk Merger schema](https://github.com/romainguerif/tonverk-merger/blob/ab56be858897cd053b1e018e8b1b944803dc759e/SCHEMA_SPEC.md)
+is useful prior research, but documents ProjectV12 with older object versions.
+Its expanded field paths cannot decode this capture directly: pattern-track,
+event, tick, sample, mapping and modifier values are now compact blobs, while
+sequence metadata remains expanded. Numeric preset values are directly under
+`parameters/<id>`, without the old `/data/data` suffix. Preserve opaque values
+and reject unsupported interpretations instead of treating missing old paths
+as defaults. No third-party implementation code was copied.
+
+## Observed associations and remaining hypotheses
+
+- Exactly one stored pattern, slot **0**, unnamed; active pattern id is 0.
+  It contains 16 compact track records. All 128 kit shells exist, but only
+  kit 0 has populated presets (219 nodes). This supports a slot-0 association;
+  a one-pattern capture cannot establish the rule for other slots.
+- Sequences **0–15** exist. Their track records end in the matching 0–15 byte;
+  that is a candidate sequence reference, not a decoded/generalized contract.
+- SRC node candidates **104, 304, 804** each have parameter 0 as f32 **2.0**,
+  consistent with Subtracks in the older reference and the known track-8 kit.
+  Missing selectors on other tracks do not prove their machine type.
+- On those three nodes, parameter **168** is respectively **1.0, 2.0, 4.0**.
+  Mapping ids 1, 2 and 4 exist; id 4 embeds `DRS Spoken Acceptance` and its
+  known `.eldrum` path, id 2 embeds `Chirp`. This is strong candidate mapping
+  linkage, still requiring an isolated change/capture to verify parameter 168.
+- Track-8 repeated parameter groups are spaced **66** ids apart in this
+  capture (171, 237, …, 633), not the older research's 54-id voice spacing.
+  Do not reuse the old voice offset table on OS 1.5.1.
+- There are **51 event records**: 45 in sequence 0, three each in sequences
+  1 and 2. Compact tick records were fully consumed as a leading byte `02`,
+  unsigned variable-length count and event ids. Every event resolves exactly
+  once, across 32 tick records including empty ticks. This is a structural
+  cross-check within this capture, not a complete codec specification.
+- Sequence 0's explicit-pitch candidate records contain seven drum pitches
+  (60, 62, 64, 65, 67, 69, 72), in one shared parent sequence. Sequence 7 has
+  no events despite its loaded diagnostic kit. Kit slots and sequenced lanes
+  must remain separate concepts; do not manufacture eight persisted child
+  sequences per Subtracks parent.
+- Sequence 2's three note-shaped records omit the explicit-pitch byte. Their
+  event modifiers contain f32 values 67, 71 and 72. Effective child/pitch
+  assignment needs modifier/default precedence, not just the event prefix.
+  Keep those events unresolved until that precedence is verified.
+- Note-shaped and shorter, possible lock-only records coexist. Preserve both
+  event- and group-modifier collections, event identity, raw velocity and
+  unsupported fields; the default velocity byte is **201**, not MIDI 0–127.
+
+## 256-step model implications
+
+Pattern length is **3,840 ticks**; sequence 1 is **15,360 ticks**, while the
+other 15 sequences are 3,840. Using the prior research's 120 ticks per step
+gives 32 and 128 steps, but the units still need a controlled V19 capture.
+Sequence 1 contains an event at **tick 15,360**, exactly its stored length
+(step 129 under that conversion). Preserve it as stored and surface the
+out-of-loop position; do not drop, wrap or clamp it. This snapshot does **not**
+prove steps 255/256, independent child lengths, or hardware playback of that
+boundary event.
+
+Current DRS constraints verified in source:
+
+| Area | Current limitation | Required foundation |
+| --- | --- | --- |
+| `core/model.rs` | `PLockLane::new` takes only 128 entries; `Track.length_steps` is already u16 | Explicit lane capacity; reject loss rather than silently truncate |
+| `core/edit_ops.rs` | `lane_slot`, lock moves and Add Bar use fixed 128-step limits | Pass capacity through editing/clipboard/transform operations |
+| `core/device.rs`, `app/ui/tracks.rs` | Tonverk model and length control cap at 128 | 256-capable editing only after model/validation migration |
+| `core/midi_import.rs`, `generator/arrange.rs` | Device length selection and fixed p-lock allocation | Device/lane-aware generation and import |
+| `engine/scheduler.rs`, app recording/selection | Identity is device + flat track index | Parent-scoped lane identity through cursors, recording, mute/solo and undo |
+| `core/session.rs`, `core/project.rs` | One unassociated kit draft; session versions 1/2 | Explicit pattern/parent/instrument references and versioned migration |
+
+Proposed import boundary: an immutable snapshot with original keys/values,
+schema tags and provenance; decoded facts plus diagnostics; then a separate
+conversion into editable DRS data once supported. Lane addresses should include
+device, pattern, physical parent and a child/parent-automation discriminator.
+Child lanes may be views over shared source events, retaining source event and
+modifier ids. Separate source routing identity from child trigger pitch.
+
+Use u16 counts and indices (256 steps, indices 0–255), retain original integer
+ticks alongside any derived fractional DRS position, and preserve lengths,
+reset/change timing and overrides independently. Existing hardware codecs keep
+their measured 64/128-step layouts. The next session format must make older
+apps refuse nested/256-step data rather than silently discard it.
+
+Before an editor: verify steps **128, 129, 255, 256** (indices 127, 128, 254,
+255), notes and lock-only events, nested parents, copy/undo/save/reopen,
+selection/paging, generation, scheduling and recording. Add controlled V19
+captures with a second pattern, one mapping change, an explicit child-pitch
+override, a changed length and late-page events. Recheck current hardware state
+and preserve current work before that new session. No further hardware action
+is authorized by historical track-8 acceptance alone.
