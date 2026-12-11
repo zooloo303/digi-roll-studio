@@ -1,0 +1,11 @@
+### Elektron Syntakt
+  req64 (1024 bytes): 2 byte(s) moved
+    +5      0xe1 -> 0xf3  (11100001 -> 11110011)
+    +13     0x00 -> 0x01  (00000000 -> 00000001)
+  req64 (1024 bytes): unchanged
+RESULT CC 94: moved the working dumps (kept in the pattern?) · back to baseline: yes
+### Elektron Digitone II
+  req64 (1024 bytes): 1 byte(s) moved
+    +13     0x00 -> 0x01  (00000000 -> 00000001)
+  req64 (1024 bytes): unchanged
+RESULT CC 94: moved the working dumps (kept in the pattern?) · back to baseline: yes

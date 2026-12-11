@@ -1,0 +1,30 @@
+### T2
+    +23200  0x00 -> 0x02  (00000000 -> 00000010)
+    +23200  0x00 -> 0x02  (00000000 -> 00000010)
+  req68 (31744 bytes): unchanged
+  req69 (27136 bytes): unchanged
+RESULT CC 110: moved the working dumps (kept in the pattern?) · back to baseline: yes
+### T8
+    +23200  0x00 -> 0x80  (00000000 -> 10000000)
+    +23200  0x00 -> 0x80  (00000000 -> 10000000)
+  req68 (31744 bytes): unchanged
+  req69 (27136 bytes): unchanged
+RESULT CC 110: moved the working dumps (kept in the pattern?) · back to baseline: yes
+### T9
+    +23199  0x00 -> 0x01  (00000000 -> 00000001)
+    +23199  0x00 -> 0x01  (00000000 -> 00000001)
+  req68 (31744 bytes): unchanged
+  req69 (27136 bytes): unchanged
+RESULT CC 110: moved the working dumps (kept in the pattern?) · back to baseline: yes
+### T12
+    +23199  0x00 -> 0x08  (00000000 -> 00001000)
+    +23199  0x00 -> 0x08  (00000000 -> 00001000)
+  req68 (31744 bytes): unchanged
+  req69 (27136 bytes): unchanged
+RESULT CC 110: moved the working dumps (kept in the pattern?) · back to baseline: yes
+### T13
+    +23199  0x00 -> 0x10  (00000000 -> 00010000)
+    +23199  0x00 -> 0x10  (00000000 -> 00010000)
+  req68 (31744 bytes): unchanged
+  req69 (27136 bytes): unchanged
+RESULT CC 110: moved the working dumps (kept in the pattern?) · back to baseline: yes

@@ -1,0 +1,6 @@
+### NRPN 1:108 = 1
+RESULT NRPN 1:108: moved nothing in the working dumps · back to baseline: yes
+### NRPN 1:109 = 1
+    +88805  0x00 -> 0x01  (00000000 -> 00000001)
+    +88805  0x00 -> 0x01  (00000000 -> 00000001)
+RESULT NRPN 1:109: moved the working dumps (kept in the pattern?) · back to baseline: yes
