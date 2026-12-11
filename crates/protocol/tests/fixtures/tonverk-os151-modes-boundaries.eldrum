@@ -1,0 +1,142 @@
+# ELEKTRON DRUM SET MAPPING FORMAT
+version = 0
+name = 'DRS Modes and Boundaries'
+
+[[key-zones]]
+pitch = 60
+key-center = 60.0
+
+[[key-zones.velocity-layers]]
+velocity = 0.2509804
+strategy = 'Forward'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-001.wav'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-002.wav'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-003.wav'
+
+[[key-zones]]
+pitch = 62
+key-center = 62.0
+
+[[key-zones.velocity-layers]]
+velocity = 0.2509804
+strategy = 'PingPong'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-001.wav'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-002.wav'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-003.wav'
+
+[[key-zones]]
+pitch = 64
+key-center = 64.0
+
+[[key-zones.velocity-layers]]
+velocity = 0.2509804
+strategy = 'Reverse'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-001.wav'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-002.wav'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-003.wav'
+
+[[key-zones]]
+pitch = 65
+key-center = 65.0
+
+[[key-zones.velocity-layers]]
+velocity = 0.2509804
+strategy = 'Random'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-001.wav'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-002.wav'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-003.wav'
+
+[[key-zones]]
+pitch = 67
+key-center = 67.0
+
+[[key-zones.velocity-layers]]
+velocity = 0.2509804
+strategy = 'RandomNoRepeat'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-001.wav'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-002.wav'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-003.wav'
+
+[[key-zones]]
+pitch = 69
+key-center = 69.0
+
+[[key-zones.velocity-layers]]
+velocity = 0.2509804
+strategy = 'Forward'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-001.wav'
+
+[[key-zones.velocity-layers]]
+velocity = 0.87843144
+strategy = 'Forward'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-004.wav'
+
+[[key-zones]]
+pitch = 71
+key-center = 71.0
+
+[[key-zones.velocity-layers]]
+velocity = 0.2509804
+strategy = 'Forward'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-001.wav'
+
+[[key-zones.velocity-layers]]
+velocity = 0.87843144
+strategy = 'Forward'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-004.wav'
+
+[[key-zones]]
+pitch = 72
+key-center = 72.0
+
+[[key-zones.velocity-layers]]
+velocity = 0.2509804
+strategy = 'Forward'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-001.wav'
+
+[[key-zones.velocity-layers]]
+velocity = 0.75294125
+strategy = 'Forward'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Sample-004.wav'

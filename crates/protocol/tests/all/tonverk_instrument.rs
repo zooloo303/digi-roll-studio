@@ -1,6 +1,54 @@
 use digi_protocol::tonverk_instrument::*;
 const FIXTURE: &str = include_str!("../fixtures/tonverk-synthetic-layered.eldrum");
 
+/// Native export of the audibly checked five-mode diagnostic kit, not a
+/// synthetic spelling fixture. Codec preservation does not prove tie rules.
+#[test]
+fn tonverk_os151_capture_preserves_all_five_modes_and_boundary_centres() {
+    let capture = include_str!("../fixtures/tonverk-os151-modes-boundaries.eldrum");
+    let instrument = Instrument::parse(capture, InstrumentKind::Drum).unwrap();
+    assert_eq!(instrument.key_zones.len(), 8);
+    let strategies = ["Forward", "PingPong", "Reverse", "Random", "RandomNoRepeat"];
+    for (slot, strategy) in strategies.into_iter().enumerate() {
+        let zone = &instrument.key_zones[slot];
+        assert_eq!(zone.pitch, DRUM_PITCHES[slot]);
+        assert_eq!(zone.velocity_layers.len(), 1);
+        let layer = &zone.velocity_layers[0];
+        assert_eq!(layer.strategy, strategy);
+        assert_eq!(layer.velocity, 0.2509804);
+        assert_eq!(
+            layer
+                .sample_slots
+                .iter()
+                .map(|s| s.sample.as_str())
+                .collect::<Vec<_>>(),
+            ["Sample-001.wav", "Sample-002.wav", "Sample-003.wav"]
+        );
+    }
+    for (slot, zone) in instrument.key_zones.iter().enumerate().skip(5) {
+        assert_eq!(zone.pitch, DRUM_PITCHES[slot]);
+        assert_eq!(zone.velocity_layers.len(), 2);
+        assert_eq!(zone.velocity_layers[0].velocity, 0.2509804);
+        assert_eq!(
+            zone.velocity_layers[1].velocity,
+            if slot == 7 { 0.75294125 } else { 0.87843144 }
+        );
+        assert_eq!(
+            zone.velocity_layers[0].sample_slots[0].sample,
+            "Sample-001.wav"
+        );
+        assert_eq!(
+            zone.velocity_layers[1].sample_slots[0].sample,
+            "Sample-004.wav"
+        );
+    }
+    let encoded = instrument.encode(InstrumentKind::Drum).unwrap();
+    assert_eq!(
+        toml::from_str::<toml::Value>(capture).unwrap(),
+        toml::from_str::<toml::Value>(&encoded).unwrap()
+    );
+}
+
 /// Captured from OS 1.5.1 after loading and exporting the DRS diagnostic kit.
 /// These are device-returned centres, not the original MIDI/127 fractions.
 #[test]

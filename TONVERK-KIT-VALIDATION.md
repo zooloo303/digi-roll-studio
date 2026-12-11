@@ -86,7 +86,7 @@ was not replaced.
 - Authoring offers `Forward`, `PingPong`, `Reverse`, `Random`, and
   `RandomNoRepeat`, with readable names and descriptions. Unknown imported
   strategy strings remain unchanged. All five pass software round-trip checks;
-  Forward alone has completed audible hardware acceptance in this session.
+  All five have now completed the focused audible checks recorded below.
 - WAV subset: RIFF PCM, 48 kHz, 16/24-bit, mono/stereo. Other audio formats are
   rejected with a reason. Audio is copied byte-for-byte: no normalization,
   resampling, downmixing, loop rewriting, or destructive conversion.
@@ -236,14 +236,92 @@ The capture contains only the generated diagnostic mapping, no serial or
 user musical material; its WAVs remain in the local acceptance folder.
 
 The DRS → Tonverk export → DRS import/re-export path passed for this kit.
-Reloading the re-export on hardware has not been tested.
+In the follow-up session, the user reauthorized track 8 with Tonverk idle, loaded
+the re-export, and confirmed all eight low/high pairs from checkpoint 0.6.1.16's
+sequencer. **Hardware reload of the re-export passed.** An initial silent attempt
+used an incorrect zero-based channel in the new diagnostic generator (wire
+channel 9); it was corrected to stored channel 7 / wire channel 8 before the
+successful replay. It is not counted as kit evidence. Playback ended stopped
+with zero sounding notes.
 
-Remaining: check velocity layer boundaries, variation reset behavior and
-hardware reload of the re-export.
-Capture native OS 1.5 files for reverse/ping-pong/random-without-repeat strategies
-and velocity ties. These have not been verified by the automated tests.
+The follow-up below covers the scoped velocity/midpoint and variation-position
+checks and captures native files with all five modes. General internal tie rules,
+power-cycle resets and hardware clock/transport behavior remain unmeasured.
 Local audio preview, audio conversion, multiple parent-scoped drafts, project
 import and live assignment remain separate work.
+
+### Follow-up mode listening checks
+
+The user loaded `DRS-Modes-Boundaries/Kit.eldrum` on the reauthorized track 8.
+The first five subtracks share the same three distinguishable tones and select
+Forward, PingPong, Reverse, Random and RandomNoRepeat, respectively. The bundle
+was made and reopened by the production file layer using
+`tonverk_acceptance_followup`; copied mapping/WAV hashes were verified.
+
+Finite `tonverk_play_passage` checks send only channel-8 note-on/note-off messages
+through the MIDI backend. They do not send clock, transport, CCs or stored writes,
+and are separate from the app-sequencer reload check above. All passages completed
+with each note-off sent. The user confirmed:
+
+- Forward: ascending three-tone cycle, 12-note passage.
+- PingPong: ascending/descending; a requested replay confirmed
+  low–middle–high–middle without duplicated endpoints, 12-note passages.
+- Reverse: descending three-tone cycle, 12-note passage.
+- Random: unordered selection with consecutive repeats, 24-note passage.
+- RandomNoRepeat: unordered selection without consecutive repeats in its
+  24-note passage. This is finite listening evidence, not statistical proof.
+
+Detailed local results and transfer receipt: `local/tonverk-hardware-20261211/followup/`.
+
+### Spoken boundaries and round-robin position
+
+Initial sine-tone boundary reports conflicted. The user disabled AMP Velocity
+to Volume, but adjacent tones still proved hard to identify. Those reports are
+retained in the local log as inconclusive and superseded by explicit speech.
+`DRS-Spoken-Acceptance` uses locally synthesized PCM16/48 kHz words, peak 0.16,
+with the same mapping centres. Its eight bundle files were copied/read back with
+matching hashes and the volume was safely ejected. The user loaded it on track 8.
+
+Each boundary passage repeated its two velocities four times, speaking the
+selected layer's word. The user explicitly confirmed low–high for all three:
+
+| Subtrack | Authored centres | Low word | High word |
+| --- | --- | --- | --- |
+| 6 | 32/127, 112/127 | MIDI 71 | MIDI 72 |
+| 7 | Native 0.2509804, 0.87843144 | MIDI 71 | MIDI 72 |
+| 8 | 32/127, 96/127 | MIDI 63 | MIDI 64 |
+
+The two authored mathematical midpoints (72 and 64) selected the upper layer.
+The native export quantizes the stored centres, so these observations do not
+prove a universal rule for exact internal hardware ties. DRS's visual tester
+continues to expose mathematical ties rather than pretending to implement that
+unmeasured internal rule. No velocity-selection algorithm was changed.
+
+For Forward, the user confirmed that two four-note tone passages continued their
+cycle across a pause, including reopening the MIDI output. Spoken numbers made
+instrument-load behavior explicit: the first group was **1–2–3–1**; after the
+user reselected the same kit it was **2–3–1–2**; after switching to the tone kit
+and back, without intervening manual triggers, it was **3–1–2–3**. Thus position
+survived all three tested actions. This does not cover hardware transport,
+power-cycling, project changes, other modes or every layer.
+
+### Native all-mode capture
+
+The user exported `DRS Acceptance Modes/DRS Acceptance Modes.eldrum`. All five
+native files were copied and hash-verified into `followup/native-modes-export/`.
+All four WAVs are byte-identical to DRS's originals. The five strategy tokens and
+sample order remained unchanged. Boundary subtracks 6/7 returned centres
+`0.2509804, 0.87843144`; subtrack 8 returned `0.2509804, 0.75294125`.
+Other mapping fields are unchanged apart from quote formatting.
+
+`crates/protocol/tests/fixtures/tonverk-os151-modes-boundaries.eldrum` retains this
+user-owned diagnostic mapping. Its regression test checks pitches, all five
+modes, ordered sample references, exact returned centres and semantic TOML
+encode/parse equality. WAVs, sessions and receipts remain local-only.
+
+Follow-up validation: all seven Tonverk protocol tests passed, protocol/app
+all-target Clippy passed with warnings denied, and the helpers built and ran.
+Formatting and whitespace checks passed. No production app behavior changed.
 
 
 ## Stepped velocity display — 2026-12-11
