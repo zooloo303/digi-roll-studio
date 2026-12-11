@@ -117,7 +117,7 @@ available, a level slider, a centre-marked pan slider and a highlighted **M**
 for pattern mute. Centre pan reads `-`; `L10` / `R10` are ten steps left / right.
 The panel also shows its reported pattern slot and the age of the last
 successful read. DN2/Syntakt also show a separate green **G** for global mute,
-which carries across patterns. A4's **M** is its sequencer-track mute across
+which carries across patterns. A4's green **G** is its sequencer-track mute across
 patterns; manually played notes remain available. Syntakt includes the FX
 track's level and mutes as read-only values.
 
@@ -128,8 +128,8 @@ device kind and MIDI port pair, separately from session note channels. RECEIVE C
 enabled on the box. A4 additionally requires confirmation of its receive settings
 and reserves Performance/CV channels. Update assignments if MIDI configuration changes.
 
-Release a DN2/A4 level or pan slider to apply it; **M** toggles the device's
-pattern mute (DN2) or track mute (A4) immediately.
+Release a DN2/A4 level or pan slider to apply it; purple **M** toggles DN2
+pattern mute and green **G** toggles A4's global track mute immediately.
 The app first checks that the working mixer still matches the displayed read,
 sends one CC, then verifies all tracks by reading them back. If the box changed,
 refresh and try again. A failed verification clears the old snapshot and reports

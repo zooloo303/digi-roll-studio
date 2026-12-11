@@ -584,7 +584,7 @@ impl MixerPanel {
                 ui.label("Release a slider to apply; M = pattern mute, G = global mute.");
                 ui.weak("Unassigned tracks are read-only. Refresh after box changes.");
             } else if reading.job.kind == "A4" {
-                ui.label("Release a slider to apply; M toggles track mute.");
+                ui.label("Release a slider to apply; G toggles global track mute.");
                 ui.weak("Track mutes carry across patterns; live notes still play.");
             } else {
                 ui.label("G toggles global mute; levels, pan and pattern mutes are read-only.");
@@ -632,7 +632,8 @@ impl MixerPanel {
     }
 }
 
-const MUTE_COLOR: egui::Color32 = egui::Color32::from_rgb(220, 145, 225);
+const PATTERN_MUTE_COLOR: egui::Color32 = egui::Color32::from_rgb(220, 145, 225);
+const GLOBAL_MUTE_COLOR: egui::Color32 = egui::Color32::from_rgb(125, 205, 150);
 
 fn track_card(
     ui: &mut Ui,
@@ -705,36 +706,50 @@ fn track_card(
                         }
                     },
                 );
-                let mute = values.track_muted.or(values.pattern_muted);
+                let a4 = kind == "A4";
+                let mute = if a4 {
+                    values.track_muted
+                } else {
+                    values.pattern_muted
+                };
+                let mute_color = if a4 {
+                    GLOBAL_MUTE_COLOR
+                } else {
+                    PATTERN_MUTE_COLOR
+                };
                 let muted = mute == Some(true);
                 let (fill, ink) = if muted {
-                    (MUTE_COLOR, super::PANEL_BG)
+                    (mute_color, super::PANEL_BG)
                 } else {
                     (super::PANEL_BG, super::TEXT_SECONDARY)
                 };
                 ui.add_sized(
                     [32.0, 26.0],
-                    egui::Button::new(egui::RichText::new("M").strong().color(ink))
-                        .fill(fill)
-                        .stroke(egui::Stroke::new(
-                            1.0,
-                            if muted {
-                                MUTE_COLOR
-                            } else {
-                                super::PANEL_BORDER
-                            },
-                        ))
-                        .sense(if controls && mute.is_some() {
-                            egui::Sense::click()
+                    egui::Button::new(
+                        egui::RichText::new(if a4 { "G" } else { "M" })
+                            .strong()
+                            .color(ink),
+                    )
+                    .fill(fill)
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        if muted {
+                            mute_color
                         } else {
-                            egui::Sense::hover()
-                        }),
+                            super::PANEL_BORDER
+                        },
+                    ))
+                    .sense(if controls && mute.is_some() {
+                        egui::Sense::click()
+                    } else {
+                        egui::Sense::hover()
+                    }),
                 )
                 .on_hover_text(match mute {
-                    Some(true) if controls && values.track_muted.is_some() => {
+                    Some(true) if controls && a4 => {
                         "Unmute this track across patterns (sequencer trigs only)"
                     }
-                    Some(false) if controls && values.track_muted.is_some() => {
+                    Some(false) if controls && a4 => {
                         "Mute this track across patterns (sequencer trigs only)"
                     }
                     Some(true) if controls => "Unmute this pattern's track on the box",
@@ -746,7 +761,7 @@ fn track_card(
                 .then(|| {
                     edit = Some(MixerEdit {
                         track,
-                        field: if values.track_muted.is_some() {
+                        field: if a4 {
                             MixerField::TrackMute
                         } else {
                             MixerField::PatternMute
@@ -758,7 +773,7 @@ fn track_card(
                     let muted = values.global_muted == Some(true);
                     let known = values.global_muted.is_some();
                     let enabled = editable && !fx && known;
-                    let color = egui::Color32::from_rgb(125, 205, 150);
+                    let color = GLOBAL_MUTE_COLOR;
                     if ui
                         .add_sized(
                             [32.0, 26.0],
@@ -1535,7 +1550,9 @@ mod tests {
                 .shapes
                 .iter()
                 .find_map(|s| match &s.shape {
-                    egui::epaint::Shape::Text(t) if t.galley.text() == "M" => {
+                    egui::epaint::Shape::Text(t)
+                        if t.galley.text() == if a4 { "G" } else { "M" } =>
+                    {
                         Some(t.pos + t.galley.size() * 0.5)
                     }
                     _ => None,
@@ -2273,7 +2290,9 @@ mod tests {
         let (session, job, inputs, outputs) = desk(&digi_core::device::A4);
         let before = serde_json::to_value(&session).unwrap();
         let mut panel = MixerPanel::default();
-        let snapshot = read_mixer(&mut A4Fake::new(), &job).unwrap();
+        let mut io = A4Fake::new();
+        io.settings[13] = 1;
+        let snapshot = read_mixer(&mut io, &job).unwrap();
         panel.readings.insert(
             job.device,
             Reading {
@@ -2313,14 +2332,20 @@ mod tests {
                 _ => None,
             })
             .collect();
-        for expected in ["A4 · A16", "ARPME", "81", "L1", "-", "M"] {
+        for expected in ["A4 · A16", "ARPME", "81", "L1", "-", "G"] {
             assert!(
                 text.iter().any(|s| s == expected),
                 "missing {expected}: {text:?}"
             );
         }
-        assert!(text.iter().any(|s| s.contains("M toggles track mute")));
-        assert!(!text.iter().any(|s| s.contains("M toggles pattern mute")));
+        assert!(text
+            .iter()
+            .any(|s| s.contains("G toggles global track mute")));
+        assert!(!text.iter().any(|s| s == "M"));
+        assert!(output.shapes.iter().any(|s| matches!(&s.shape,
+            egui::epaint::Shape::Rect(r) if r.fill == GLOBAL_MUTE_COLOR)));
+        assert!(!output.shapes.iter().any(|s| matches!(&s.shape,
+            egui::epaint::Shape::Rect(r) if r.fill == PATTERN_MUTE_COLOR)));
         assert_eq!(serde_json::to_value(&session).unwrap(), before);
     }
     #[test]

@@ -11,7 +11,7 @@ The A4 and #13 additions to the protocol test file are both preserved.
 ## Behavior
 
 - DN2 and Syntakt cards show a separate green G for global mute; M remains
-  pattern mute. A4 keeps its existing M and sequencer-track mute semantics.
+  pattern mute. A4 shows a single green G, retaining its sequencer-track mute semantics.
 - DN2/Syntakt read project settings via `fetch_dump(0x64, index 0)`, including
   before/after mute-mask comparison. Clock-tempo drift is ignored. A4 uses its
   own `0x6c` reader and never receives the gen-2 settings request.
@@ -52,17 +52,23 @@ using PR #13's command-line reader: A01, all 16 global mutes off, pattern T1
 muted. Its project-settings payload is accepted by the guarded reader. No CC,
 store, save or physical toggle was sent for this check.
 
-**Remaining live acceptance:** the new G button has not been clicked against
-hardware, and no Syntakt was tested locally. Contributor captures establish the
-wire encoding; fixture/fake-I/O tests establish this integration's orchestration.
-Neither is a claim of a completed live UI mute/unmute/restore round trip.
+The user subsequently tested the DN2 controls and reported they work as expected,
+including the green G / purple-mauve M distinction matching the hardware. The
+exact gesture sequence and final mute state were not recorded, so this is user
+acceptance rather than an independently logged restore verification. Syntakt
+still has no local live acceptance.
+
+At the user's request, A4's across-pattern control now uses the same green G;
+it has no pattern-mute M button. The underlying A4 MIDI, readback and manual-note
+semantics are unchanged. Existing gesture and narrow-panel checks cover the G
+label, green active state and continued TrackMute dispatch.
 
 ## Test package
 
-Canonical macOS packaging produced **0.6.1.10**, including executable comparison,
+Canonical macOS packaging produced **0.6.1.11**, including executable comparison,
 ad-hoc signature verification and verification inside the mounted DMG:
 
-`dist/global-mute-0.6.1.10/Digi-Roll-Studio-0.6.1.10-macOS-AppleSilicon.dmg`
+`dist/global-mute-0.6.1.11/Digi-Roll-Studio-0.6.1.11-macOS-AppleSilicon.dmg`
 
-The installed 0.6.1.9 A4 build was left unchanged. Logs and the read-only DN2
-capture are retained locally under `local/global-mute-validation/`.
+The 0.6.1.11 package has not been installed by this session. Logs and the
+read-only DN2 capture are retained locally under `local/global-mute-validation/`.
