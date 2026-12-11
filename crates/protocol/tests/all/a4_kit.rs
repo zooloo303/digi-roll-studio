@@ -440,3 +440,40 @@ fn a_version_5_sound_never_reaches_a_kit() {
     assert!(err.contains("version 5"), "{err}");
     assert!(err.contains("init sound"), "{err}");
 }
+
+#[test]
+fn mixer_layout_matches_existing_captures_and_rejects_unknown_shapes() {
+    // Older fixtures exercise varied values; controlled captures below pin the
+    // unsaved hardware changes independently.
+    for (name, expected) in [
+        (KIT00_WORKING, [(81, 63), (95, 64), (86, 64), (96, 64)]),
+        (KIT01, [(105, 66), (100, 64), (121, 64), (90, 64)]),
+        ("firmware-2026-11-23/analogfour-1.56-0204-kit-0.syx", [(59, 64), (48, 81), (40, 44), (61, 64)]),
+    ] {
+        let payload = parse_sysex(&fixture_bytes(name)).dump.unwrap().payload;
+        assert_eq!(digi_protocol::a4_kit::mixer_values(&payload), Some(expected));
+        for (at, value) in [(3, 12), (39, 7), (20, 128), (32 + 124, 128)] {
+            let mut invalid = payload.clone();
+            invalid[at] = value;
+            assert!(digi_protocol::a4_kit::mixer_values(&invalid).is_none());
+        }
+        assert!(digi_protocol::a4_kit::mixer_values(&payload[..2409]).is_none());
+    }
+}
+
+#[test]
+fn measured_mixer_cc_changes_touch_only_the_target_byte() {
+    use digi_protocol::a4_kit::mixer_values;
+    let base = fixture_bytes("analogfour-os156-mixer-baseline-kit.bin");
+    assert_eq!(mixer_values(&base), Some([(49, 64), (50, 64), (52, 64), (47, 64)]));
+    for (file, at, expected) in [
+        ("analogfour-os156-mixer-t1-level127-kit.bin", 20, [(127, 64), (50, 64), (52, 64), (47, 64)]),
+        ("analogfour-os156-mixer-t1-pan-left-kit.bin", 156, [(49, 0), (50, 64), (52, 64), (47, 64)]),
+    ] {
+        let changed = fixture_bytes(file);
+        assert_eq!(mixer_values(&changed), Some(expected));
+        let offsets: Vec<_> = base.iter().zip(&changed).enumerate()
+            .filter_map(|(i, (a, b))| (a != b).then_some(i)).collect();
+        assert_eq!(offsets, [at]);
+    }
+}

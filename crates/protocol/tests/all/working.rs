@@ -81,3 +81,44 @@ fn shapes_this_does_not_know_read_as_unknown() {
     assert_eq!(pattern_mutes("DN2", ST_PATTERN), None);
     assert_eq!(pattern_mutes("DN2", &DN2_PATTERN[..100]), None);
 }
+
+#[test]
+fn a4_track_mutes_use_project_settings_and_reject_unknown_layouts() {
+    use digi_protocol::working::a4_track_mute_mask;
+    let original = include_bytes!("../fixtures/analogfour-os156-mixer-unmuted-settings.bin");
+    assert_eq!(a4_track_mute_mask(original), Some(0));
+    for bit in 0..6 {
+        let mut settings = original.to_vec();
+        settings[13] = 1 << bit;
+        assert_eq!(a4_track_mute_mask(&settings), Some(1 << bit));
+    }
+    assert_eq!(a4_track_mute_mask(&original[..365]), None);
+    for (offset, value) in [(3, 7), (13, 64), (13, 128)] {
+        let mut settings = original.to_vec(); settings[offset] = value;
+        assert_eq!(a4_track_mute_mask(&settings), None);
+    }
+}
+
+#[test]
+fn physical_a4_track_one_mute_changes_the_project_mask_only_apart_from_clock() {
+    use digi_protocol::working::a4_track_mute_mask;
+    let before = include_bytes!("../fixtures/analogfour-os156-mixer-unmuted-settings.bin");
+    let after = include_bytes!("../fixtures/analogfour-os156-mixer-t1-muted-settings.bin");
+    assert_eq!(a4_track_mute_mask(before), Some(0));
+    assert_eq!(a4_track_mute_mask(after), Some(1));
+    let changed: Vec<_> = before.iter().zip(after).enumerate()
+        .filter_map(|(i,(a,b))| (a != b && !matches!(i, 4 | 5)).then_some(i)).collect();
+    assert_eq!(changed, [13]);
+}
+
+#[test]
+fn a4_midi_mute_readback_agrees_with_physical_mute_and_restores() {
+    use digi_protocol::working::a4_track_mute_mask;
+    let muted = include_bytes!("../fixtures/analogfour-os156-mixer-cc-t1-muted-settings.bin");
+    let restored = include_bytes!("../fixtures/analogfour-os156-mixer-cc-restored-settings.bin");
+    assert_eq!(a4_track_mute_mask(muted), Some(1));
+    assert_eq!(a4_track_mute_mask(restored), Some(0));
+    let differences: Vec<_> = muted.iter().zip(restored).enumerate()
+        .filter_map(|(i,(a,b))| (a != b && !matches!(i, 4 | 5)).then_some(i)).collect();
+    assert_eq!(differences, [13]);
+}

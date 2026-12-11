@@ -56,3 +56,20 @@ pub fn pattern_mutes(device_kind: &str, pattern: &[u8]) -> Option<Vec<bool>> {
 fn be32(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
+
+/// A4 working project settings (`0x6c`), not the kit/pattern mute namespace.
+pub const DUMP_A4_SETTINGS_WORKING_REQUEST: u8 = 0x6c;
+
+/// Six track mute bits (SYN1–4, FX, CV). These mute sequencer trigs across
+/// patterns; they do not silence manually played notes. The layout was first
+/// located using elektron-ctl's A4Settings.m (muteMask at 0x0d), and is gated
+/// on the captured 366-byte version-6 struct. Physical FUNC+T1 and CC94=1
+/// both changed only bit 0 on OS 1.56; CC94=0 cleared it again. Kit and pattern
+/// payloads stayed identical. Unknown layouts remain unknown.
+pub fn a4_track_mute_mask(settings: &[u8]) -> Option<u8> {
+    if settings.len() != 366 || be32(settings, 0)? != 6 {
+        return None;
+    }
+    let mask = settings[13];
+    (mask & !0x3f == 0).then_some(mask)
+}

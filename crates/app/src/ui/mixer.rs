@@ -18,7 +18,9 @@ use digi_protocol::params::{sound_pan, sound_pan_tracks};
 use digi_protocol::pattern::bank_name;
 use digi_protocol::protocol::{DUMP_WORKING_KIT_REQUEST, DUMP_WORKING_PATTERN_REQUEST};
 use digi_protocol::sound::{decode_sound_dump, SOUND_WRAPPER};
-use digi_protocol::working::{kit_levels, pattern_mutes};
+use digi_protocol::working::{
+    a4_track_mute_mask, kit_levels, pattern_mutes, DUMP_A4_SETTINGS_WORKING_REQUEST,
+};
 use egui::{self, Ui};
 
 use super::mixer_control::{
@@ -38,13 +40,16 @@ pub struct ReadJob {
 
 impl ReadJob {
     pub fn for_device(device: &Device) -> Result<Self, String> {
-        let slug = match device.model.key {
-            "DN2" => "digitone2",
-            "ST" => "syntakt",
-            _ => {
-                return Err("Working mixer reads are available for Digitone II and Syntakt.".into())
-            }
-        };
+        let slug =
+            match device.model.key {
+                "DN2" => "digitone2",
+                "ST" => "syntakt",
+                "A4" => "analogfour",
+                _ => return Err(
+                    "Working mixer reads are available for Digitone II, Analog Four and Syntakt."
+                        .into(),
+                ),
+            };
         Ok(Self {
             device: device.id,
             kind: device.model.key,
@@ -80,6 +85,16 @@ pub struct MixerTrack {
     pub level: Option<u8>,
     pub pan: Option<u8>,
     pub pattern_muted: Option<bool>,
+    /// A4 sequencer-track mute, persistent across patterns.
+    pub track_muted: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct A4MixerState {
+    pub track_mute_mask: Option<u8>,
+    pub kit_slot: u8,
+    pub kit: Vec<u8>,
+    pub pattern: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +103,7 @@ pub struct MixerSnapshot {
     pub version: String,
     pub tracks: Vec<MixerTrack>,
     pub warnings: Vec<String>,
+    pub a4: Option<A4MixerState>,
 }
 
 /// The test seam exposes reads only. Production uses the guarded transport
@@ -122,6 +138,9 @@ pub fn read_mixer(device: &mut impl MixerIo, job: &ReadJob) -> Result<MixerSnaps
     let family = identity
         .family
         .ok_or("The box did not identify its protocol.")?;
+    if job.kind == "A4" {
+        return read_a4_mixer(device, family, identity.version);
+    }
     let (slot, pattern) = device.working(family, DUMP_WORKING_PATTERN_REQUEST)?;
     if slot >= 128 {
         return Err("The box returned an unknown pattern slot.".into());
@@ -161,6 +180,7 @@ pub fn read_mixer(device: &mut impl MixerIo, job: &ReadJob) -> Result<MixerSnaps
             level: levels.as_ref().and_then(|v| v.get(t)).copied(),
             pan,
             pattern_muted: mutes.as_ref().and_then(|v| v.get(t)).copied(),
+            track_muted: None,
         });
     }
     // Sequential reads are not an atomic snapshot. Bracket them with both
@@ -179,6 +199,68 @@ pub fn read_mixer(device: &mut impl MixerIo, job: &ReadJob) -> Result<MixerSnaps
         version: identity.version,
         tracks,
         warnings,
+        a4: None,
+    })
+}
+
+fn read_a4_mixer(
+    io: &mut impl MixerIo,
+    family: u8,
+    version: String,
+) -> Result<MixerSnapshot, String> {
+    use digi_protocol::{a4_kit, a4_pattern};
+    let settings = io.working(family, DUMP_A4_SETTINGS_WORKING_REQUEST)?;
+    let mute_mask = a4_track_mute_mask(&settings.1);
+    let pattern = io.working(family, a4_pattern::DUMP_A4_PATTERN_WORKING_REQUEST)?;
+    if pattern.0 >= 128 || pattern.1.len() != a4_pattern::PAYLOAD_LEN {
+        return Err("Unknown A4 working pattern shape or slot.".into());
+    }
+    let kit = io.working(family, a4_kit::DUMP_A4_KIT_WORKING_REQUEST)?;
+    let names = a4_kit::read_kit(kit.0, &kit.1)?;
+    let values = a4_kit::mixer_values(&kit.1);
+    let tracks = (0..4)
+        .map(|t| MixerTrack {
+            patch_name: names
+                .sound_name(t)
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned),
+            level: values.map(|v| v[t].0),
+            pan: values.map(|v| v[t].1),
+            pattern_muted: None,
+            track_muted: mute_mask.map(|mask| mask & (1 << t) != 0),
+        })
+        .collect();
+    let after_kit = io.working(family, a4_kit::DUMP_A4_KIT_WORKING_REQUEST)?;
+    let after_pattern = io.working(family, a4_pattern::DUMP_A4_PATTERN_WORKING_REQUEST)?;
+    let after_settings = io.working(family, DUMP_A4_SETTINGS_WORKING_REQUEST)?;
+    if kit != after_kit
+        || pattern != after_pattern
+        || settings.0 != after_settings.0
+        || mute_mask != a4_track_mute_mask(&after_settings.1)
+    {
+        return Err(
+            "The pattern, kit or track mutes changed during the read. Keep the box steady and read again."
+                .into(),
+        );
+    }
+    let mut warnings = vec!["FX/CV mixer controls are not supported.".into()];
+    if mute_mask.is_none() {
+        warnings.push("Track mute unavailable on this A4 settings layout.".into());
+    }
+    if values.is_none() {
+        warnings.push("Levels and pans unavailable on this A4 kit/sound layout.".into());
+    }
+    Ok(MixerSnapshot {
+        slot: pattern.0,
+        version,
+        tracks,
+        warnings,
+        a4: Some(A4MixerState {
+            track_mute_mask: mute_mask,
+            kit_slot: kit.0,
+            kit: kit.1,
+            pattern: pattern.1,
+        }),
     })
 }
 
@@ -371,10 +453,10 @@ impl MixerPanel {
             out.selection = Some(selection);
         }
         let Some(device) = session.devices.get(selection.device) else {
-            ui.weak("Connect a Digitone II or Syntakt in Setup.");
+            ui.weak("Connect a Digitone II, Analog Four or Syntakt in Setup.");
             return out;
         };
-        if device.model.key != "DN2" {
+        if device.model.key == "ST" {
             ui.label("The box's working levels, pans and pattern mutes.");
         }
         let job = ReadJob::for_device(device);
@@ -398,12 +480,25 @@ impl MixerPanel {
             .clicked() {
             self.start(job.clone().unwrap(), ui.ctx(), None, open.take().unwrap());
         }
-        let can_edit = reason.is_none() && !self.busy() && device.model.key == "DN2";
+        // Do not send channel CCs into a port shared with another session device.
+        let shared_output = device.io.output.as_ref().is_some_and(|port| {
+            session
+                .devices
+                .iter()
+                .any(|d| d.id != device.id && d.io.output.as_ref() == Some(port))
+        });
+        if shared_output {
+            ui.weak("Mixer controls disabled: this output is shared with another device. Use a dedicated port in Setup.");
+        }
+        let can_edit = !shared_output
+            && reason.is_none()
+            && !self.busy()
+            && matches!(device.model.key, "DN2" | "A4");
         let mut routing = job.as_ref().map(|j| self.routes.get(j)).unwrap_or_default();
-        if device.model.key == "DN2"
+        if matches!(device.model.key, "DN2" | "A4")
             && ui
                 .add_enabled_ui(reason.is_none() && !self.busy(), |ui| {
-                    mixer_control::routing_ui(ui, &mut routing)
+                    mixer_control::routing_ui(ui, &mut routing, device.model.key)
                 })
                 .inner
         {
@@ -440,6 +535,9 @@ impl MixerPanel {
             if reading.job.kind == "DN2" {
                 ui.label("Release a slider to apply; M toggles pattern mute.");
                 ui.weak("Unassigned tracks are read-only. Refresh after box changes.");
+            } else if reading.job.kind == "A4" {
+                ui.label("Release a slider to apply; M toggles track mute.");
+                ui.weak("Track mutes carry across patterns; live notes still play.");
             } else {
                 ui.label("Read-only snapshot · refresh after changing the box.");
                 ui.weak("Pattern mutes only; global mutes are not included.");
@@ -450,7 +548,7 @@ impl MixerPanel {
                 .show(ui, |ui| {
                     for (t, values) in snapshot.tracks.iter().enumerate() {
                         ui.push_id((device.id, t), |ui| {
-                            let channel = routing.channel(t);
+                            let channel = routing.channel_for(reading.job.kind, t);
                             if let Some(edit) = track_card(
                                 ui,
                                 t,
@@ -550,7 +648,8 @@ fn track_card(
                         }
                     },
                 );
-                let muted = values.pattern_muted == Some(true);
+                let mute = values.track_muted.or(values.pattern_muted);
+                let muted = mute == Some(true);
                 let (fill, ink) = if muted {
                     (MUTE_COLOR, super::PANEL_BG)
                 } else {
@@ -558,41 +657,43 @@ fn track_card(
                 };
                 ui.add_sized(
                     [32.0, 26.0],
-                    egui::Button::new(
-                        egui::RichText::new(if values.pattern_muted.is_some() {
-                            "M"
+                    egui::Button::new(egui::RichText::new("M").strong().color(ink))
+                        .fill(fill)
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            if muted {
+                                MUTE_COLOR
+                            } else {
+                                super::PANEL_BORDER
+                            },
+                        ))
+                        .sense(if editable && mute.is_some() {
+                            egui::Sense::click()
                         } else {
-                            "?"
-                        })
-                        .strong()
-                        .color(ink),
-                    )
-                    .fill(fill)
-                    .stroke(egui::Stroke::new(
-                        1.0,
-                        if muted {
-                            MUTE_COLOR
-                        } else {
-                            super::PANEL_BORDER
-                        },
-                    ))
-                    .sense(if editable && values.pattern_muted.is_some() {
-                        egui::Sense::click()
-                    } else {
-                        egui::Sense::hover()
-                    }),
+                            egui::Sense::hover()
+                        }),
                 )
-                .on_hover_text(match values.pattern_muted {
+                .on_hover_text(match mute {
+                    Some(true) if editable && values.track_muted.is_some() => {
+                        "Unmute this track across patterns (sequencer trigs only)"
+                    }
+                    Some(false) if editable && values.track_muted.is_some() => {
+                        "Mute this track across patterns (sequencer trigs only)"
+                    }
                     Some(true) if editable => "Unmute this pattern's track on the box",
                     Some(false) if editable => "Mute this pattern's track on the box",
                     Some(_) => reason.unwrap_or("Read-only while another operation is running"),
-                    None => "Pattern mute unavailable",
+                    None => "Mute readback unavailable; control disabled",
                 })
                 .clicked()
                 .then(|| {
                     edit = Some(MixerEdit {
                         track,
-                        field: MixerField::PatternMute,
+                        field: if values.track_muted.is_some() {
+                            MixerField::TrackMute
+                        } else {
+                            MixerField::PatternMute
+                        },
                         value: u8::from(!muted),
                     });
                 });
@@ -974,116 +1075,124 @@ mod tests {
     }
 
     #[test]
-    fn sliders_commit_on_release_and_m_button_requests_a_pattern_toggle() {
-        let ctx = egui::Context::default();
-        super::super::install_style(&ctx);
-        let values = MixerTrack {
-            patch_name: Some("TEST SOUND".into()),
-            level: Some(60),
-            pan: Some(64),
-            pattern_muted: Some(false),
-        };
-        let frame = |events, enabled| {
-            let mut result = None;
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(420.0, 150.0),
-                    )),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    result = track_card(ui, 0, false, &values, enabled, None);
-                },
-            );
-            output.textures_delta.clear();
-            (result, output)
-        };
-        let (_, output) = frame(vec![], true);
-        let bars: Vec<_> = output
-            .shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                egui::epaint::Shape::LineSegment { points, stroke }
-                    if stroke.width == 4.0 && stroke.color == super::super::PANEL_BORDER =>
-                {
-                    Some(*points)
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(bars.len(), 2);
-        let pointer = |pos, pressed| egui::Event::PointerButton {
-            pos,
-            pressed,
-            button: egui::PointerButton::Primary,
-            modifiers: egui::Modifiers::NONE,
-        };
-        for (index, field) in [(0, MixerField::Pan), (1, MixerField::Level)] {
-            let [left, right] = bars[index];
-            let start = left.lerp(right, 0.5);
-            let finish = left.lerp(right, 0.75);
-            assert!(frame(
-                vec![egui::Event::PointerMoved(start), pointer(start, true)],
-                true
-            )
-            .0
-            .is_none());
-            assert!(frame(vec![egui::Event::PointerMoved(finish)], true)
+    fn sliders_commit_on_release_and_m_button_requests_the_correct_mute_scope() {
+        for a4 in [false, true] {
+            let ctx = egui::Context::default();
+            super::super::install_style(&ctx);
+            let values = MixerTrack {
+                patch_name: Some("TEST SOUND".into()),
+                level: Some(60),
+                pan: Some(64),
+                pattern_muted: (!a4).then_some(false),
+                track_muted: a4.then_some(false),
+            };
+            let frame = |events, enabled| {
+                let mut result = None;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(420.0, 150.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        result = track_card(ui, 0, false, &values, enabled, None);
+                    },
+                );
+                output.textures_delta.clear();
+                (result, output)
+            };
+            let (_, output) = frame(vec![], true);
+            let bars: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::epaint::Shape::LineSegment { points, stroke }
+                        if stroke.width == 4.0 && stroke.color == super::super::PANEL_BORDER =>
+                    {
+                        Some(*points)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(bars.len(), 2);
+            let pointer = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for (index, field) in [(0, MixerField::Pan), (1, MixerField::Level)] {
+                let [left, right] = bars[index];
+                let start = left.lerp(right, 0.5);
+                let finish = left.lerp(right, 0.75);
+                assert!(frame(
+                    vec![egui::Event::PointerMoved(start), pointer(start, true)],
+                    true
+                )
                 .0
                 .is_none());
-            let edit = frame(vec![pointer(finish, false)], true).0.unwrap();
+                assert!(frame(vec![egui::Event::PointerMoved(finish)], true)
+                    .0
+                    .is_none());
+                let edit = frame(vec![pointer(finish, false)], true).0.unwrap();
+                assert_eq!(
+                    edit,
+                    MixerEdit {
+                        track: 0,
+                        field,
+                        value: 95
+                    }
+                );
+            }
+            let m = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::epaint::Shape::Text(t) if t.galley.text() == "M" => {
+                        Some(t.pos + t.galley.size() * 0.5)
+                    }
+                    _ => None,
+                })
+                .unwrap();
             assert_eq!(
-                edit,
-                MixerEdit {
+                frame(
+                    vec![
+                        egui::Event::PointerMoved(m),
+                        pointer(m, true),
+                        pointer(m, false)
+                    ],
+                    true
+                )
+                .0,
+                Some(MixerEdit {
                     track: 0,
-                    field,
-                    value: 95
-                }
+                    field: if a4 {
+                        MixerField::TrackMute
+                    } else {
+                        MixerField::PatternMute
+                    },
+                    value: 1
+                })
             );
-        }
-        let m = output
-            .shapes
-            .iter()
-            .find_map(|s| match &s.shape {
-                egui::epaint::Shape::Text(t) if t.galley.text() == "M" => {
-                    Some(t.pos + t.galley.size() * 0.5)
-                }
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(
-            frame(
+            frame(vec![], false);
+            assert!(frame(
                 vec![
                     egui::Event::PointerMoved(m),
                     pointer(m, true),
                     pointer(m, false)
                 ],
-                true
+                false
             )
-            .0,
-            Some(MixerEdit {
-                track: 0,
-                field: MixerField::PatternMute,
-                value: 1
-            })
-        );
-        frame(vec![], false);
-        assert!(frame(
-            vec![
-                egui::Event::PointerMoved(m),
-                pointer(m, true),
-                pointer(m, false)
-            ],
-            false
-        )
-        .0
-        .is_none());
-        assert_eq!(values.level, Some(60));
-        assert_eq!(values.pan, Some(64));
-        assert_eq!(values.pattern_muted, Some(false));
+            .0
+            .is_none());
+            assert_eq!(values.level, Some(60));
+            assert_eq!(values.pan, Some(64));
+            assert_eq!(values.pattern_muted, (!a4).then_some(false));
+            assert_eq!(values.track_muted, a4.then_some(false));
+        }
     }
 
     #[derive(Clone)]
@@ -1465,5 +1574,375 @@ mod tests {
             );
         }
         assert_eq!(serde_json::to_value(&session).unwrap(), before);
+    }
+    struct A4Fake {
+        mute_change_during_read: bool,
+        tempo_drift: bool,
+        settings: Vec<u8>,
+        kit: Vec<u8>,
+        pattern: Vec<u8>,
+        sent: Vec<[u8; 3]>,
+        calls: Vec<u8>,
+        kit_slot: u8,
+        wrong_track: bool,
+        unrelated: bool,
+        ignore: bool,
+        disconnect: bool,
+        change_during_read: bool,
+    }
+    impl A4Fake {
+        fn new() -> Self {
+            let decode = |b: &[u8]| {
+                digi_protocol::protocol::parse_sysex(b)
+                    .dump
+                    .unwrap()
+                    .payload
+            };
+            Self {
+                mute_change_during_read: false,
+                tempo_drift: false,
+                settings: include_bytes!(
+                    "../../../protocol/tests/fixtures/analogfour-os156-mixer-unmuted-settings.bin"
+                )
+                .to_vec(),
+                kit: decode(include_bytes!(
+                    "../../../protocol/tests/fixtures/analogfour-kit-00-working-2026-08-31.syx"
+                )),
+                pattern: decode(include_bytes!(
+                    "../../../protocol/tests/fixtures/analogfour-A16-clear-2026-08-31.syx"
+                )),
+                sent: vec![],
+                calls: vec![],
+                kit_slot: 2,
+                wrong_track: false,
+                unrelated: false,
+                ignore: false,
+                disconnect: false,
+                change_during_read: false,
+            }
+        }
+    }
+    impl MixerIo for A4Fake {
+        fn identify(&mut self) -> Result<DeviceIdentity, String> {
+            if self.disconnect && !self.sent.is_empty() {
+                return Err("unplugged".into());
+            }
+            Ok(identity_from_responses(
+                &DeviceResponse {
+                    product_id: 4,
+                    supported_ids: vec![],
+                    reported_name: String::new(),
+                },
+                "0204".into(),
+                "1.56".into(),
+            ))
+        }
+        fn working(&mut self, family: u8, request: u8) -> Result<(u8, Vec<u8>), String> {
+            assert_eq!(family, 6);
+            self.calls.push(request);
+            match request {
+                0x6c => {
+                    if self.tempo_drift {
+                        self.settings[5] = self.settings[5].wrapping_add(1);
+                    }
+                    let mut settings = self.settings.clone();
+                    if self.mute_change_during_read && self.calls.len() > 1 {
+                        settings[13] ^= 1;
+                    }
+                    Ok((0, settings))
+                }
+                0x68 => Ok((self.kit_slot, self.kit.clone())),
+                0x6a => Ok((
+                    if self.change_during_read && self.calls.len() > 2 {
+                        16
+                    } else {
+                        15
+                    },
+                    self.pattern.clone(),
+                )),
+                _ => panic!("A4 must not use gen-2 request {request:02x}"),
+            }
+        }
+        fn track_sound(&mut self, _: u8) -> Result<Vec<u8>, String> {
+            panic!("A4 sounds are embedded in the kit, never fetched with 0x6b")
+        }
+    }
+    impl MixerControlIo for A4Fake {
+        fn control_change(&mut self, channel: u8, cc: u8, value: u8) -> Result<(), String> {
+            self.sent.push([0xb0 | channel, cc, value]);
+            if self.ignore {
+                return Ok(());
+            }
+            let track = usize::from(channel - 11) + usize::from(self.wrong_track);
+            if cc == 94 {
+                if value == 0 {
+                    self.settings[13] &= !(1 << track);
+                } else {
+                    self.settings[13] |= 1 << track;
+                }
+                if self.unrelated {
+                    self.settings[13] ^= 1 << 4;
+                }
+                return Ok(());
+            }
+            let at = match cc {
+                95 => 20 + track * 2,
+                10 => 32 + track * 350 + 124,
+                _ => panic!("unexpected A4 CC"),
+            };
+            self.kit[at] = value;
+            if self.unrelated {
+                self.kit[1500] ^= 1;
+            }
+            Ok(())
+        }
+    }
+    fn a4_routing() -> MixerRouting {
+        let mut r = MixerRouting {
+            auto_channel: Some(11),
+            fx_channel: Some(9),
+            performance_channel: Some(10),
+            cv_channel: Some(16),
+            a4_channels_confirmed: true,
+            ..Default::default()
+        };
+        for t in 0..4 {
+            r.channels[t] = Some(12 + t as u8);
+        }
+        r
+    }
+    #[test]
+    fn a4_reads_kit_embedded_sounds_and_brackets_its_own_requests() {
+        let (_, job, _, _) = desk(&digi_core::device::A4);
+        let mut io = A4Fake::new();
+        let snapshot = read_mixer(&mut io, &job).unwrap();
+        assert_eq!(io.calls, [0x6c, 0x6a, 0x68, 0x68, 0x6a, 0x6c]);
+        assert_eq!(snapshot.slot, 15);
+        assert_eq!(snapshot.a4.as_ref().unwrap().kit_slot, 2);
+        assert_eq!(snapshot.tracks[0].patch_name.as_deref(), Some("ARPME"));
+        assert_eq!(snapshot.tracks[0].level, Some(81));
+        assert_eq!(snapshot.tracks[0].pan, Some(63));
+        assert!(snapshot.tracks.iter().all(|t| t.pattern_muted.is_none()));
+        io.change_during_read = true;
+        io.calls.clear();
+        assert!(read_mixer(&mut io, &job)
+            .unwrap_err()
+            .contains("changed during"));
+    }
+    #[test]
+    fn a4_controls_use_dedicated_channels_and_restore_the_full_baseline() {
+        let (_, job, _, _) = desk(&digi_core::device::A4);
+        for track in 0..4 {
+            for (field, cc) in [
+                (MixerField::Level, 95),
+                (MixerField::Pan, 10),
+                (MixerField::TrackMute, 94),
+            ] {
+                let mut io = A4Fake::new();
+                let before = read_mixer(&mut io, &job).unwrap();
+                let edit = MixerEdit {
+                    track,
+                    field,
+                    value: if field == MixerField::TrackMute {
+                        1
+                    } else {
+                        54
+                    },
+                };
+                let after = mixer_control::apply_edit(
+                    &mut io,
+                    &job,
+                    &before,
+                    &a4_routing(),
+                    edit,
+                    &AtomicBool::new(false),
+                )
+                .unwrap();
+                assert_eq!(io.sent, [[0xbb + track as u8, cc, edit.value]]);
+                let restored = mixer_control::apply_edit(
+                    &mut io,
+                    &job,
+                    &after,
+                    &a4_routing(),
+                    MixerEdit {
+                        value: field.get(&before.tracks[track]).unwrap(),
+                        ..edit
+                    },
+                    &AtomicBool::new(false),
+                )
+                .unwrap();
+                assert_eq!(restored, before);
+            }
+        }
+    }
+    #[test]
+    fn a4_rejects_stale_kit_slots_hidden_changes_mute_and_reserved_channels() {
+        let (_, job, _, _) = desk(&digi_core::device::A4);
+        let mut io = A4Fake::new();
+        let before = read_mixer(&mut io, &job).unwrap();
+        let edit = MixerEdit {
+            track: 0,
+            field: MixerField::Level,
+            value: 80,
+        };
+        let apply = |io: &mut A4Fake, route: &MixerRouting, edit, cancel| {
+            mixer_control::apply_edit(io, &job, &before, route, edit, &AtomicBool::new(cancel))
+        };
+        for channel in [9, 10, 11, 13, 16] {
+            let mut r = a4_routing();
+            r.channels[0] = Some(channel);
+            assert!(apply(&mut io, &r, edit, false).is_err());
+        }
+        let mut r = a4_routing();
+        r.a4_channels_confirmed = false;
+        assert!(apply(&mut io, &r, edit, false).is_err());
+        assert!(apply(
+            &mut io,
+            &a4_routing(),
+            MixerEdit {
+                field: MixerField::PatternMute,
+                value: 1,
+                ..edit
+            },
+            false
+        )
+        .is_err());
+        assert!(apply(&mut io, &a4_routing(), edit, true).is_err());
+        io.kit_slot += 1;
+        assert!(apply(&mut io, &a4_routing(), edit, false)
+            .unwrap_err()
+            .contains("changed since"));
+        io.kit_slot -= 1;
+        io.kit[1500] ^= 1;
+        assert!(apply(&mut io, &a4_routing(), edit, false)
+            .unwrap_err()
+            .contains("changed since"));
+        assert!(io.sent.is_empty());
+    }
+    #[test]
+    fn a4_does_not_claim_success_for_wrong_track_unrelated_change_or_disconnect() {
+        let (_, job, _, _) = desk(&digi_core::device::A4);
+        for case in 0..4 {
+            let mut io = A4Fake::new();
+            let before = read_mixer(&mut io, &job).unwrap();
+            io.wrong_track = case == 0;
+            io.unrelated = case == 1;
+            io.ignore = case == 2;
+            io.disconnect = case == 3;
+            let error = mixer_control::apply_edit(
+                &mut io,
+                &job,
+                &before,
+                &a4_routing(),
+                MixerEdit {
+                    track: 0,
+                    field: MixerField::Pan,
+                    value: 54,
+                },
+                &AtomicBool::new(false),
+            )
+            .unwrap_err();
+            assert!(error.starts_with("Change sent"), "{error}");
+            assert_eq!(io.sent.len(), 1);
+        }
+    }
+    #[test]
+    fn a4_panel_keeps_compact_cards_and_labels_track_mute_scope() {
+        let (session, job, inputs, outputs) = desk(&digi_core::device::A4);
+        let before = serde_json::to_value(&session).unwrap();
+        let mut panel = MixerPanel::default();
+        let snapshot = read_mixer(&mut A4Fake::new(), &job).unwrap();
+        panel.readings.insert(
+            job.device,
+            Reading {
+                job,
+                snapshot,
+                at: Instant::now(),
+            },
+        );
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(330.0, 900.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                panel.ui_with(
+                    ui,
+                    &session,
+                    Selection::default(),
+                    false,
+                    &inputs,
+                    &outputs,
+                    |_| Ok(A4Fake::new()),
+                );
+                assert!(ui.min_rect().width() <= 330.0);
+            },
+        );
+        output.textures_delta.clear();
+        let text: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::epaint::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        for expected in ["A4 · A16", "ARPME", "81", "L1", "-", "M"] {
+            assert!(
+                text.iter().any(|s| s == expected),
+                "missing {expected}: {text:?}"
+            );
+        }
+        assert!(text.iter().any(|s| s.contains("M toggles track mute")));
+        assert!(!text.iter().any(|s| s.contains("M toggles pattern mute")));
+        assert_eq!(serde_json::to_value(&session).unwrap(), before);
+    }
+    #[test]
+    fn a4_mute_reads_tolerate_tempo_drift_but_reject_moving_mutes() {
+        let (_, job, _, _) = desk(&digi_core::device::A4);
+        let mut io = A4Fake::new();
+        io.tempo_drift = true;
+        let before = read_mixer(&mut io, &job).unwrap();
+        assert_eq!(before.tracks[0].track_muted, Some(false));
+        io.mute_change_during_read = true;
+        io.calls.clear();
+        assert!(read_mixer(&mut io, &job).is_err());
+    }
+
+    #[test]
+    fn a4_mute_requires_known_shape_and_fresh_state_and_checks_all_six_bits() {
+        let (_, job, _, _) = desk(&digi_core::device::A4);
+        let edit = MixerEdit {
+            track: 0,
+            field: MixerField::TrackMute,
+            value: 1,
+        };
+        for case in 0..5 {
+            let mut io = A4Fake::new();
+            if case == 0 {
+                io.settings[3] = 99;
+            }
+            let before = read_mixer(&mut io, &job).unwrap();
+            if case == 1 {
+                io.settings[13] ^= 1 << 3;
+            }
+            io.wrong_track = case == 2;
+            io.unrelated = case == 3;
+            io.ignore = case == 4;
+            assert!(mixer_control::apply_edit(
+                &mut io,
+                &job,
+                &before,
+                &a4_routing(),
+                edit,
+                &AtomicBool::new(false)
+            )
+            .is_err());
+            assert_eq!(io.sent.len(), usize::from(case >= 2));
+        }
     }
 }

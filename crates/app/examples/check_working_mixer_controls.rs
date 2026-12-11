@@ -129,7 +129,7 @@ fn run() -> Result<(), String> {
                     64
                 }
             }
-            MixerField::PatternMute => 1 - original,
+            MixerField::PatternMute | MixerField::TrackMute => 1 - original,
         };
         let edit = MixerEdit {
             track: track - 1,

@@ -61,7 +61,7 @@ impl Tool {
             Self::Generate => "Bass, chords, lead and a kick/snare/hat kit, generated to agree with each other",
             Self::Song => "The arrangement: rows of scenes, played in order",
             Self::Presets => "Build a kit by loading presets onto selected tracks",
-            Self::Mixer => "Read the working mixer; adjust Digitone II levels, pans and pattern mutes",
+            Self::Mixer => "Read working mixers; adjust supported levels, pans and mutes",
             Self::Session => "Save and open the session file — Cmd+S saves it from anywhere",
         }
     }
