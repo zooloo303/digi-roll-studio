@@ -56,17 +56,23 @@ fn wave(channels: u16, bits: u16) -> Vec<u8> {
     wav
 }
 
+fn filesystem_fixture() -> String {
+    // Windows forbids double quotes in filenames. The protocol tests retain
+    // the original quoted filename; disk tests keep Unicode and spaces.
+    FIXTURE.replace("café \"two\".wav", "café two.wav")
+}
+
 fn source(temp: &Temp) -> PathBuf {
     let dir = temp.0.join("source");
     fs::create_dir(&dir).unwrap();
     for (name, channels, bits) in [
         ("soft.wav", 1, 16),
-        ("café \"two\".wav", 2, 24),
+        ("café two.wav", 2, 24),
         ("shared.wav", 2, 16),
     ] {
         fs::write(dir.join(name), wave(channels, bits)).unwrap();
     }
-    fs::write(dir.join("original.eldrum"), FIXTURE).unwrap();
+    fs::write(dir.join("original.eldrum"), filesystem_fixture()).unwrap();
     dir.join("original.eldrum")
 }
 
@@ -79,7 +85,7 @@ fn tonverk_bundle_is_portable_and_preserves_audio_layers_order_regions_and_label
     assert!(diagnostics(&draft).is_empty());
     let dest = temp.0.join("bundle");
     export_bundle(&draft, &dest).unwrap();
-    assert_eq!(fs::read_to_string(&input).unwrap(), FIXTURE);
+    assert_eq!(fs::read_to_string(&input).unwrap(), filesystem_fixture());
     let mapping = fs::read_to_string(dest.join("Kit.eldrum")).unwrap();
     let exported = Instrument::parse(&mapping, InstrumentKind::Drum).unwrap();
     assert_eq!(exported.key_zones.len(), 2);
@@ -207,7 +213,11 @@ fn tonverk_audio_headers_are_checked_without_converting_or_normalizing() {
 fn tonverk_invalid_trim_offsets_refuse_export_without_touching_source() {
     let temp = Temp::new();
     let input = source(&temp);
-    fs::write(&input, FIXTURE.replace("trim-end = 16", "trim-end = 9999")).unwrap();
+    fs::write(
+        &input,
+        filesystem_fixture().replace("trim-end = 16", "trim-end = 9999"),
+    )
+    .unwrap();
     let draft = import_kit(&input).unwrap();
     let destination = temp.0.join("invalid");
     assert!(export_bundle(&draft, &destination)
