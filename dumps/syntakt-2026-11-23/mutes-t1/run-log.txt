@@ -1,0 +1,24 @@
+Syntakt — build 0097, family 0x16
+baseline read: 3 dump(s)
+
+== CH1 CC 94 = 127 (mute)
+  req68 (31744 bytes): unchanged
+  req69 (27136 bytes): unchanged
+  req6a (5632 bytes): unchanged
+== CH1 CC 94 = 0 (unmute)
+  req68 (31744 bytes): unchanged
+  req69 (27136 bytes): unchanged
+  req6a (5632 bytes): unchanged
+RESULT CC 94: moved nothing in the working dumps · back to baseline: yes
+
+== CH1 CC 110 = 127 (mute)
+  req68 (31744 bytes): 1 byte(s) moved
+    +23200  0x00 -> 0x01  (00000000 -> 00000001)
+  req69 (27136 bytes): 1 byte(s) moved
+    +23200  0x00 -> 0x01  (00000000 -> 00000001)
+  req6a (5632 bytes): unchanged
+== CH1 CC 110 = 0 (unmute)
+  req68 (31744 bytes): unchanged
+  req69 (27136 bytes): unchanged
+  req6a (5632 bytes): unchanged
+RESULT CC 110: moved the working dumps (kept in the pattern?) · back to baseline: yes

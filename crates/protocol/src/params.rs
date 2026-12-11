@@ -811,6 +811,44 @@ pub fn track_level_midi(device_kind: &str) -> Option<MidiMap> {
 /// sending.
 pub const TRACK_LEVEL_LABEL: &str = "TRACK LEVEL";
 
+/// A track's **GLOBAL mute** on the box (green, kept across patterns).
+///
+/// From the appendices' TRACK table: the Digitone II's C.1 "Mute 94 1 108",
+/// the Syntakt's B.1 (OS 1.42) "Mute 94 1 101". Measured on both boxes
+/// (`dumps/*-2026-11-23`, `dumps/*-2026-11-25`): CC 94 = 127 mutes and 0
+/// unmutes, and it moves no byte of the pattern or the kit — its state is in
+/// the project settings (`working::global_mutes`). The chart's NRPN moved
+/// the same nothing. The PATTERN mute is [`track_pattern_mute_midi`]. No entry
+/// for the DT2 or the A4: their charts have not been read for it, and a guess
+/// would move something else.
+pub fn track_mute_midi(device_kind: &str) -> Option<MidiMap> {
+    match device_kind {
+        "DN2" => Some(MidiMap { cc: Some(94), cc_lsb: None, nrpn: Some((1, 108)) }),
+        "ST" => Some(MidiMap { cc: Some(94), cc_lsb: None, nrpn: Some((1, 101)) }),
+        _ => None,
+    }
+}
+
+pub const TRACK_MUTE_LABEL: &str = "GLOBAL MUTE";
+
+/// A track's **PATTERN mute** on the box (purple, kept in the pattern): CC 110,
+/// the MISC table's "Pattern Mute". Measured on both boxes: CC 110 = 127 sets
+/// the track's bit in the pattern (`working::pattern_mutes`) and 0 clears it.
+///
+/// **The Digitone II's NRPN is 1:109**, the one after the GLOBAL mute's 1:108:
+/// set to send mutes, the box sent 1:109 (data 1, then 0) when its PATTERN
+/// mute was pressed, and 1:109 = 1 sent to it set the pattern's bit (1:108 did
+/// not). The Syntakt sent CC 110 for the same press; its NRPN is not known.
+pub fn track_pattern_mute_midi(device_kind: &str) -> Option<MidiMap> {
+    match device_kind {
+        "DN2" => Some(MidiMap { cc: Some(110), cc_lsb: None, nrpn: Some((1, 109)) }),
+        "ST" => Some(MidiMap { cc: Some(110), cc_lsb: None, nrpn: None }),
+        _ => None,
+    }
+}
+
+pub const TRACK_PATTERN_MUTE_LABEL: &str = "PATTERN MUTE";
+
 /// The pan held in a `0x6b` reply (one track's sound in the box's active
 /// kit), 0-127 with 64 the centre, or `None` when the reply is not a sound
 /// this knows the layout of.

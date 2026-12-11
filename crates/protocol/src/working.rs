@@ -16,7 +16,7 @@
 //!   showing 26. The same offsets hold in the stored kit (`0x62`).
 //! * **PATTERN mute** — a 16-bit mask in the pattern, one bit a track from
 //!   T1 (DN2 +88804, ST +23199). The GLOBAL mute moves no byte of the pattern
-//!   or the kit; it is not read here.
+//!   or the kit: it is in the project settings (`0x64`; [`global_mutes`]).
 //!
 //! Each reader checks the struct's size and version first and answers `None`
 //! for anything else, so an OS that moves the layout reads as unknown rather
@@ -50,6 +50,25 @@ pub fn pattern_mutes(device_kind: &str, pattern: &[u8]) -> Option<Vec<bool>> {
         _ => return None,
     };
     let bits = u16::from_be_bytes([pattern[at], pattern[at + 1]]);
+    Some((0..tracks).map(|t| bits & (1 << t) != 0).collect())
+}
+
+/// The box's **GLOBAL mutes** (the green ones), T1 first, from its project
+/// settings (`0x64`, 1,024 bytes — the `0x54` a whole-project dump ends
+/// with): a big-endian 16-bit mask at +12, bit t = track t+1. Measured with
+/// CC 94 one track at a time, unsaved (`dumps/*-2026-11-25`). The struct
+/// starts with its version: 4 on a Syntakt (OS 1.42), 2 on a Digitone II
+/// (OS 1.11). `None` for anything else.
+pub fn global_mutes(device_kind: &str, settings: &[u8]) -> Option<Vec<bool>> {
+    if settings.len() != 1024 {
+        return None;
+    }
+    let tracks = match (device_kind, be32(settings, 0)?) {
+        ("ST", 4) => 13,
+        ("DN2", 2) => 16,
+        _ => return None,
+    };
+    let bits = u16::from_be_bytes([settings[12], settings[13]]);
     Some((0..tracks).map(|t| bits & (1 << t) != 0).collect())
 }
 
