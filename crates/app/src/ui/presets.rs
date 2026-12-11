@@ -1449,10 +1449,11 @@ fn revert_worker(
 
 // --- the panel --------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Outcome {
     pub close: bool,
     pub selection: Option<Selection>,
+    pub tonverk_kit: Option<Arc<digi_core::tonverk_kit::KitDraft>>,
 }
 
 /// Which banks the browser is showing.
@@ -1489,6 +1490,8 @@ impl View {
 }
 
 pub struct PresetsPanel {
+    pub tonverk_visible: bool,
+    tonverk: super::tonverk_kit::KitPanel,
     reference_visible: bool,
     /// The box whose library is on screen, so a change of selection is something
     /// this panel can notice rather than silently redraw under.
@@ -1541,6 +1544,8 @@ impl Default for PresetsPanel {
     fn default() -> Self {
         Self {
             reference_visible: false,
+            tonverk_visible: false,
+            tonverk: super::tonverk_kit::KitPanel::default(),
             showing: None,
             view: View::All,
             library: Library {
@@ -1633,12 +1638,28 @@ impl PresetsPanel {
         let mut out = Outcome::default();
         let initial_selection = selection;
         let mut selection = selection;
-        let context = session.devices.get(selection.device).map_or_else(
-            || "no box".to_string(),
-            |d| format!("{} · {}", d.name, self.view.label()),
-        );
+        let context = if self.tonverk_visible {
+            "Tonverk".to_string()
+        } else {
+            session.devices.get(selection.device).map_or_else(
+                || "no box".to_string(),
+                |d| format!("{} · {}", d.name, self.view.label()),
+            )
+        };
         out.close =
             super::panel_title_bar(ui, "Kit builder", &context, &mut self.reference_visible);
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.tonverk_visible, false, "Device presets");
+            ui.selectable_value(&mut self.tonverk_visible, true, "Tonverk kit");
+        });
+        if self.tonverk_visible {
+            self.poll();
+            if self.reference_visible {
+                super::tonverk_kit::help(ui);
+            }
+            out.tonverk_kit = self.tonverk.ui(ui, session.tonverk_kit.as_ref());
+            return out;
+        }
         super::device_focus::ui(ui, session, &mut selection);
         let selected = selection.device;
         let device = session.devices.get(selected);
@@ -2838,7 +2859,7 @@ fn reference_prose(ui: &mut Ui) {
 
 /// Fixed-size tile with independently truncated lines. Neither selection text
 /// nor a long sound name can resize a grid column or hide the status lines.
-fn kit_tile(ui: &mut Ui, size: egui::Vec2, label: &str, selected: bool) -> egui::Response {
+pub(super) fn kit_tile(ui: &mut Ui, size: egui::Vec2, label: &str, selected: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), selected, label)
@@ -2854,7 +2875,10 @@ fn kit_tile(ui: &mut Ui, size: egui::Vec2, label: &str, selected: bool) -> egui:
             egui::StrokeKind::Inside,
         );
         let line_height = ui.text_style_height(&egui::TextStyle::Body);
-        let mut pos = egui::pos2(rect.left() + 8.0, rect.center().y - 2.0 * line_height);
+        let mut pos = egui::pos2(
+            rect.left() + 8.0,
+            rect.center().y - label.lines().count() as f32 * line_height / 2.0,
+        );
         for line in label.lines() {
             let text: egui::WidgetText = line.into();
             let galley = text.into_galley(

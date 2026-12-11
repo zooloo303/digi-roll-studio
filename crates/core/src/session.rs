@@ -169,6 +169,9 @@ fn model_for(identity: &DeviceIdentity) -> Result<&'static DeviceModel, BindErro
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
+    /// Offline kit document; no implied live device or pattern assignment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tonverk_kit: Option<std::sync::Arc<crate::tonverk_kit::KitDraft>>,
     pub name: String,
     /// One clock for the whole session, sent to every device that takes it.
     /// Never written to a box: the DT2/DN2 pattern struct has a tempo field and
@@ -253,6 +256,7 @@ impl Default for Session {
     fn default() -> Self {
         Self {
             name: String::from("Session"),
+            tonverk_kit: None,
             tempo_bpm: 120.0,
             devices: Vec::new(),
             scenes: vec![Scene::new("Scene 1")],
@@ -267,6 +271,24 @@ impl Default for Session {
 }
 
 impl Session {
+    /// Bind a Tonverk by its OS MIDI port names, without manufacturing an
+    /// Elektron identity response. Only an unused device/pair may be claimed.
+    pub fn connect_tonverk_ports(&mut self, input: PortRef, output: PortRef) -> Result<DeviceId, String> {
+        use crate::device::TONVERK;
+        if input.name != output.name
+            || digi_protocol::device::slug_from_port_name(&input.name) != Some("tonverk") {
+            return Err("Expected a matching Tonverk MIDI input/output pair".into());
+        }
+        if self.devices.iter().any(|d| d.is_on_ports(&input, &output)) {
+            return Err("These MIDI ports are already assigned in the session".into());
+        }
+        let id = self.devices.iter().find(|d| d.model == &TONVERK && !d.has_ports()).map(|d| d.id)
+            .unwrap_or_else(|| self.add_device(Device::new(self.suggested_name(&TONVERK), &TONVERK, 16)));
+        self.set_device_port(id, PortEnd::Input, Some(input));
+        self.set_device_port(id, PortEnd::Output, Some(output));
+        Ok(id)
+    }
+
     pub fn device(&self, id: DeviceId) -> Option<&Device> {
         self.devices.iter().find(|d| d.id == id)
     }

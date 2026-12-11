@@ -165,6 +165,7 @@ pub struct ImportReport {
 /// placed** — partial imports are not offered (§4.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanError {
+    UnsupportedNoteTrack { device: DeviceId, track: usize },
     NoFreeSlots {
         device: DeviceId,
         needed: usize,
@@ -183,6 +184,7 @@ pub enum PlanError {
 impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::UnsupportedNoteTrack { device, track } => write!(f, "device {device:?} track {} is not a supported note destination", track + 1),
             Self::NoFreeSlots {
                 device,
                 needed,
@@ -498,12 +500,28 @@ pub fn fit(
         if let PartMapping::Drums { device, tracks } = part_mapping {
             let model = model_of(session, *device)?;
             let used: std::collections::BTreeSet<usize> = tracks.iter().map(|&(_, t)| t).collect();
-            if used.len() > model.num_tracks {
+            if used.len() > model.note_tracks {
                 return Err(PlanError::NotEnoughTracks {
                     device: *device,
                     needed: used.len(),
-                    free: model.num_tracks,
+                    free: model.note_tracks,
                 });
+            }
+        }
+        let targets = match part_mapping {
+            PartMapping::Track { device, track, overflow, .. } => {
+                let mut targets = vec![(*device, *track)];
+                if let Overflow::SplitTo { device, track } = overflow {
+                    targets.push((*device, *track));
+                }
+                targets
+            }
+            PartMapping::Drums { device, tracks } => tracks.iter().map(|(_, t)| (*device, *t)).collect(),
+            PartMapping::Skip => Vec::new(),
+        };
+        for (device, track) in targets {
+            if track >= model_of(session, device)?.note_tracks {
+                return Err(PlanError::UnsupportedNoteTrack { device, track });
             }
         }
     }

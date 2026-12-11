@@ -28,6 +28,7 @@ pub mod session;
 pub mod song;
 pub mod syntakt_transfer;
 pub mod track_clip;
+pub mod tonverk_kit;
 
 pub use chords::{Harmony, Scale};
 pub use device::{Device, DeviceId, DeviceIo, DeviceModel, PortEnd, PortRef, A4, DN2, DT2, MODELS};

@@ -1186,7 +1186,7 @@ fn describe(e: &ProjectError) -> String {
             format!("{e}. It was probably edited by hand, or written by a build whose \
                      device table differs from this one's.")
         }
-        ProjectError::Json(_) => format!("{e}"),
+        ProjectError::Json(_) | ProjectError::Instrument(_) => format!("{e}"),
     }
 }
 

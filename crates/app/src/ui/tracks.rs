@@ -300,6 +300,10 @@ pub fn channel_note(
     channel_1_based: u16,
 ) -> Option<(&'static str, &'static str)> {
     match model_key {
+        "TV" => Some((
+            "Match Tonverk channel",
+            "Set this to the audio track's receive channel in Tonverk SETTINGS > MIDI CONFIG > CHANNELS. Enable RECEIVE NOTES and the connected USB port under PORT CONFIG. Avoid AUTO for fixed-track routing. The app has not read these settings.",
+        )),
         "DT2" | "DN2" => match channel_1_based {
             9 => Some((
                 "FX CTRL by default",

@@ -922,7 +922,7 @@ impl DrumSequencer {
         let Some(pattern) = session.current_pattern(device_id) else {
             return false;
         };
-        let rows = pattern.num_tracks();
+        let rows = pattern.num_tracks().min(device.model.note_tracks);
         let (_, full) = ui.allocate_space(Vec2::new(width, rows as f32 * ROW_H));
         if self.reveal_track && selection.track < rows {
             ui.scroll_to_rect(

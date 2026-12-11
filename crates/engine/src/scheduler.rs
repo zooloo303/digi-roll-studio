@@ -584,6 +584,9 @@ impl Scheduler {
                 continue;
             };
             for (track_index, track) in pattern.tracks().iter().enumerate() {
+                if track_index >= device.model.note_tracks {
+                    continue;
+                }
                 // A track's own port wins over its device's: routing is studio
                 // state and a MIDI track may well go somewhere else entirely.
                 let port = match &track.out_port {

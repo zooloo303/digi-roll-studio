@@ -721,7 +721,9 @@ mod tests {
         // a kit was squeezed out by a rhythm that was never in its way. The
         // default six hide it, drums being last; this puts a lead under
         // them, which the panel has always allowed.
-        let mut c = ctx(GenContext { seed: 21, bars: 2, ..GenContext::default() });
+        // This assertion depends on the generated steps, so pin the stream
+        // tags rather than using ids allocated by concurrently running tests.
+        let mut c = pin_ids(ctx(GenContext { seed: 21, bars: 2, ..GenContext::default() }));
         let hat_steps: HashSet<u32> = {
             let a = generate_arrangement(&c, None).unwrap();
             a.parts.iter().filter(|p| p.role.is_drum_voice()).flat_map(|p| p.notes.iter().map(|n| n.step as u32)).collect()
@@ -729,7 +731,7 @@ mod tests {
         assert!(hat_steps.len() > 16, "the default kit only claimed {} steps", hat_steps.len());
 
         let mut under = default_parts()[2];
-        under.id = PartId::next();
+        under.id = PartId(9_000_000 + c.parts.len() as u64);
         under.destination.track = 6;
         under.density = 60;
         c.parts.push(under);

@@ -166,6 +166,8 @@ pub mod pianoroll;
 pub mod plocklane;
 pub mod ports;
 pub mod presets;
+pub mod tonverk_kit;
+pub mod tonverk_files;
 pub mod rail;
 pub mod recovery;
 pub mod restore;

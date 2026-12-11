@@ -218,6 +218,9 @@ pub struct DeviceModel {
     /// it have". Same box, two different questions.
     pub slug: Option<&'static str>,
     pub num_tracks: usize,
+    /// Initial tracks supported for note sequencing/thru in this build.
+    /// Physical tracks beyond this count retain their identity but cannot sound.
+    pub note_tracks: usize,
     pub max_steps: u16,
     /// How many notes one trig stores. The digis' `spec.trig.max_notes` is 4;
     /// the A4's chord path is a root plus NO2–NO4 (hardware-verified
@@ -330,6 +333,7 @@ pub static DT2: DeviceModel = DeviceModel {
     display: "Digitakt II",
     slug: Some("digitakt2"),
     num_tracks: 16,
+    note_tracks: 16,
     max_steps: 128,
     notes_per_trig: 4,
     default_track_kind: TrackKind::Audio,
@@ -344,6 +348,7 @@ pub static DN2: DeviceModel = DeviceModel {
     display: "Digitone II",
     slug: Some("digitone2"),
     num_tracks: 16,
+    note_tracks: 16,
     max_steps: 128,
     notes_per_trig: 4,
     default_track_kind: TrackKind::Audio,
@@ -381,6 +386,7 @@ pub static A4: DeviceModel = DeviceModel {
     display: "Analog Four",
     slug: Some("analogfour"),
     num_tracks: 6,
+    note_tracks: 6,
     max_steps: 64,
     notes_per_trig: 4,
     default_track_kind: TrackKind::Audio,
@@ -423,6 +429,7 @@ pub static SYNTAKT: DeviceModel = DeviceModel {
     display: "Syntakt",
     slug: Some("syntakt"),
     num_tracks: 13,
+    note_tracks: 13,
     max_steps: 64,
     notes_per_trig: 1,
     default_track_kind: TrackKind::Audio,
@@ -434,7 +441,27 @@ pub static SYNTAKT: DeviceModel = DeviceModel {
 
 /// The shipped roster. DT2 and DN2 per PLAN.md §2; A4 since 2026-08-24,
 /// hardware-verified 2026-08-28; the Syntakt since 0.5.5.
-pub static MODELS: &[&DeviceModel] = &[&DT2, &DN2, &A4, &SYNTAKT];
+pub static MODELS: &[&DeviceModel] = &[&DT2, &DN2, &A4, &SYNTAKT, &TONVERK];
+
+/// First connection milestone: named USB MIDI ports, no verified identity API
+/// or dump family. Physical track numbers remain stable; only audio tracks
+/// 1–8 have note output. Bus/send/mix sequencing needs the later lane model.
+pub static TONVERK: DeviceModel = DeviceModel {
+    key: "TV",
+    display: "Tonverk",
+    slug: Some("tonverk"),
+    num_tracks: 16,
+    note_tracks: 8,
+    // Current DRS editor limit, NOT the hardware's 256-step sequencer limit.
+    max_steps: 128,
+    // Live MIDI can address all pitches; this makes no stored-trig claim.
+    notes_per_trig: 128,
+    default_track_kind: TrackKind::Audio,
+    sysex: None,
+    pattern_route: PatternRoute::LiveOnly,
+    preset_load: PresetLoad::None,
+    wire_slots: 0,
+};
 
 pub fn model_for_key(key: &str) -> Option<&'static DeviceModel> {
     MODELS.iter().copied().find(|m| m.key == key)
@@ -575,7 +602,12 @@ impl Device {
                     Arc::new(p)
                 })
                 .collect(),
-            io: DeviceIo::default(),
+            io: DeviceIo {
+                // Connecting a Tonverk must not start its internal sequencer
+                // or compete with the studio's existing clock master.
+                takes_clock: model.key != TONVERK.key,
+                ..DeviceIo::default()
+            },
         }
     }
 

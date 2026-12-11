@@ -6,9 +6,10 @@
 //
 // ## What an undo step contains: the music, and nothing else
 //
-// A [`Content`] snapshot holds **every device's pattern slots** and nothing
-// outside them. So notes, lengths, scales, swing, PROB, p-lock lanes and the
-// per-track studio fields are undoable, and these are not:
+// A [`Content`] snapshot holds every device's pattern slots and the offline
+// Tonverk kit draft (an Arc with file references, never audio bytes). Notes,
+// lengths, scales, swing, PROB, p-lock lanes, kit mappings and the per-track
+// studio fields are undoable, and these are not:
 //
 // * the tempo,
 // * which port a box is on, and whether it takes the clock,
@@ -60,14 +61,20 @@ use crate::session::Session;
 /// How many steps back the stack goes, from `js/main.js`'s `HISTORY_MAX`.
 pub const HISTORY_MAX: usize = 100;
 
-/// The musical content of a session: every box's pattern slots, and nothing else.
+/// The musical content of a session: pattern slots and the offline kit draft.
 /// See the module header for where that line is drawn and why.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Content(Vec<(DeviceId, Vec<Arc<Pattern>>)>);
+pub struct Content(
+    Vec<(DeviceId, Vec<Arc<Pattern>>)>,
+    Option<Arc<crate::tonverk_kit::KitDraft>>,
+);
 
 impl Content {
     pub fn of(session: &Session) -> Self {
-        Self(session.devices.iter().map(|d| (d.id, d.patterns.clone())).collect())
+        Self(
+            session.devices.iter().map(|d| (d.id, d.patterns.clone())).collect(),
+            session.tonverk_kit.clone(),
+        )
     }
 
     /// Whether this is the same music as `session` is holding.
@@ -76,7 +83,8 @@ impl Content {
     /// the frame did not touch is still the same allocation, so only the one
     /// pattern that was edited is compared note by note.
     pub fn matches(&self, session: &Session) -> bool {
-        self.0.len() == session.devices.len()
+        self.1 == session.tonverk_kit
+            && self.0.len() == session.devices.len()
             && self.0.iter().zip(&session.devices).all(|((id, patterns), device)| {
                 *id == device.id
                     && patterns.len() == device.patterns.len()
@@ -95,7 +103,8 @@ impl Content {
     /// box that is not the box they came from would be worse than not undoing.
     /// Returns whether anything actually moved.
     pub fn restore(&self, session: &mut Session) -> bool {
-        let mut changed = false;
+        let mut changed = self.1 != session.tonverk_kit;
+        session.tonverk_kit = self.1.clone();
         for (id, patterns) in &self.0 {
             let Some(device) = session.device_mut(*id) else { continue };
             if device.patterns.len() != patterns.len() {

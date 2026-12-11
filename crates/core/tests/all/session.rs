@@ -70,6 +70,7 @@ fn an_unshipped_live_only_model_constructs_correctly() {
         display: "Digitakt",
         slug: None,
         num_tracks: 8,
+        note_tracks: 8,
         max_steps: 64,
         notes_per_trig: 4,
         default_track_kind: TrackKind::Audio,
@@ -1530,7 +1531,7 @@ fn the_ghost_switches_round_trip_and_a_file_without_them_still_loads() {
 /// `#[serde(default)]` field — the same bargain `song` struck.
 #[test]
 fn the_format_version_did_not_move_for_the_record_input() {
-    assert_eq!(digi_core::FORMAT_VERSION, 1);
+    assert_eq!(Project::new(Session::default()).format, 1);
 }
 
 #[test]

@@ -127,6 +127,22 @@ fn models() -> (&'static DeviceModel, &'static DeviceModel) {
 }
 
 #[test]
+fn tonverk_bus_send_mix_tracks_cannot_be_thru_or_record_destinations() {
+    let (_, factory) = recording();
+    let mut engine = EngineLink::with_sinks(factory);
+    let mut session = Session::default();
+    let input = PortRef { id: "tv-in".into(), name: "Elektron Tonverk".into() };
+    let output = PortRef { id: "tv-out".into(), name: "Elektron Tonverk".into() };
+    let id = session.connect_tonverk_ports(input, output).unwrap();
+    engine.reroute(&session);
+    for track in 0..16 {
+        assert_eq!(engine.resolve_track_port(&session, id, track).is_some(), track < 8);
+        assert_eq!(digi_roll_studio::record::has_target(&session,
+            digi_roll_studio::ui::tracks::Selection { device: 0, track }), track < 8);
+    }
+}
+
+#[test]
 fn the_engine_is_built_once_and_rebuilt_only_when_the_routing_moves() {
     let (log, factory) = recording();
     let mut engine = EngineLink::with_sinks(factory);

@@ -409,6 +409,9 @@ impl EngineLink {
         track: usize,
     ) -> Option<(PortId, u8)> {
         let device = session.devices.iter().find(|d| d.id == device)?;
+        if track >= device.model.note_tracks {
+            return None;
+        }
         let track = session.current_pattern(device.id)?.track(track)?;
         let name = match &track.out_port {
             Some(name) => Some(name.as_str()),

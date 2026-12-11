@@ -1378,7 +1378,7 @@ fn destination_picker(ui: &mut Ui, id: PartId, part: &mut Part, session: &Sessio
         egui::ComboBox::from_id_salt(("gen-track", id.0))
             .selected_text(format!("T{}", track + 1))
             .show_ui(ui, |ui| {
-                for t in 0..dev.model.num_tracks {
+                for t in 0..dev.model.note_tracks {
                     ui.selectable_value(&mut track, t, format!("T{}", t + 1));
                 }
             });

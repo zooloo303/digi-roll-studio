@@ -143,8 +143,8 @@ impl Destination {
         if self.slot.slot() >= device.patterns.len() {
             return Err(DestinationError::SlotOutOfRange);
         }
-        if self.track >= device.model.num_tracks {
-            return Err(DestinationError::TrackOutOfRange { num_tracks: device.model.num_tracks });
+        if self.track >= device.model.note_tracks {
+            return Err(DestinationError::TrackOutOfRange { num_tracks: device.model.note_tracks });
         }
         Ok(())
     }
