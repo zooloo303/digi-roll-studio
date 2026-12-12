@@ -1,0 +1,100 @@
+[
+  {
+    "checkpoint": "00-baseline",
+    "source_records": 1722,
+    "source_records_sha256": "2ca70657a2fae0ceb7ccbc3c72c9d96ea321b88073856e62a1551a0babc7189b",
+    "fixture_records": 50,
+    "fixture_sha256": "92b8b562cbf748403c3bce67fc6f1d7b64ad74d837cc143a436b87dc4c202f35"
+  },
+  {
+    "checkpoint": "01-first-note",
+    "source_records": 1724,
+    "source_records_sha256": "b74fcf115746716f188b999cd5319329502ccc412af2deaf4c7a2d22e9c26423",
+    "fixture_records": 52,
+    "fixture_sha256": "bdbdc61dcf4d2cfdc3018da382df88b68eaabad65353a442677ea9ee57dbadbb"
+  },
+  {
+    "checkpoint": "02-second-note",
+    "source_records": 1726,
+    "source_records_sha256": "f57c1e8ccf6a984bf5736e2295be605c7c5bca589565ad2155eece8f970d4878",
+    "fixture_records": 54,
+    "fixture_sha256": "2264eeae0929c161b2c6c0941fcb270bffb7f362a09b6c4255c945a87146311a"
+  },
+  {
+    "checkpoint": "03-length",
+    "source_records": 1754,
+    "source_records_sha256": "02a6cc5f7206a04f3b3d77c380ffb119cba42cf952456cb7370dbc681ebcbf4b",
+    "fixture_records": 82,
+    "fixture_sha256": "d9a212e246bebf404bd8b966b1ad53b68e3152e654fdb289d9113c89c2ad8851"
+  },
+  {
+    "checkpoint": "04-boundary-notes",
+    "source_records": 1761,
+    "source_records_sha256": "61f170da73a1d11ed53be7325c18f521d44823783eeef4d285a7c6f3bb8cb210",
+    "fixture_records": 89,
+    "fixture_sha256": "0d2f5cba1cde889e5a7520f1082e5999e44d98f5e479f6b2784fd675bc68d8e8"
+  },
+  {
+    "checkpoint": "05-pattern-copy",
+    "source_records": 2998,
+    "source_records_sha256": "fbbd7b65b68d74af5534e7a8764c6e22447493804febb794d07bfa1f0b6b2d00",
+    "fixture_records": 185,
+    "fixture_sha256": "acd9c8d3148720fcd4dd703f21b814481fca0d5d66f67d674357cedae2fc9a34"
+  },
+  {
+    "checkpoint": "06-instrument-change",
+    "source_records": 3003,
+    "source_records_sha256": "c80aff5aa1c45e6c707fb5f33647fe7f1bfe3284d147575f63c6443f60e31344",
+    "fixture_records": 185,
+    "fixture_sha256": "fed5b0fb7e7bbad4ed05c6c26a5f9ff36ff4f29f4b9ecc83f747f756ebf66758"
+  },
+  {
+    "checkpoint": "07-velocity",
+    "source_records": 3003,
+    "source_records_sha256": "c40f427921b1a51a96eccfa506f1ba1c5e3f223ea433a633ed47caedd7d6377f",
+    "fixture_records": 185,
+    "fixture_sha256": "cc8d2588876228a51af4691018c14f9c03d8b2f990416dfca3fae29690785a40"
+  },
+  {
+    "checkpoint": "08-duration",
+    "source_records": 3003,
+    "source_records_sha256": "5d4565a5f32baa2eb98bcb8f093acc10c8ec11bd897dd5b2af1b01f84ac2894d",
+    "fixture_records": 185,
+    "fixture_sha256": "5139fc09d3e019c886b305cd021adf20ad82ade941579ecbfdec3c9f1f0c35dc"
+  },
+  {
+    "checkpoint": "09-shared-child4",
+    "source_records": 3004,
+    "source_records_sha256": "3aaa1affe95cf01faf7edcc38f50b5359d89ef7cf52e579bc6d0394a1555ca18",
+    "fixture_records": 186,
+    "fixture_sha256": "ae829e0fac4b873a79f330d6b506d327214b329baa132141509cb51fe2c3e8e5"
+  },
+  {
+    "checkpoint": "10-shared-child1",
+    "source_records": 3004,
+    "source_records_sha256": "a36576d276216928565c780e5b9059c58855ae66b91694f7104a45b719a37236",
+    "fixture_records": 186,
+    "fixture_sha256": "4583ac9ac58b3d72f836d554a889974756bae6806d85d3d1c2252edf92e56b0b"
+  },
+  {
+    "checkpoint": "11-pattern-a03",
+    "source_records": 4241,
+    "source_records_sha256": "ee07702df4d25085c86cc3df8649d7eb7499a5abeb712123bf297797b51fee26",
+    "fixture_records": 284,
+    "fixture_sha256": "57fef1b4bbff14c1d98892b964ce95f1481de84dcd96622fb5529d515bb6a1a5"
+  },
+  {
+    "checkpoint": "12-single-player",
+    "source_records": 4241,
+    "source_records_sha256": "443c119afd670a766cc2cdaceb3fe1c4073553556661e21d142f0ac34d3269ba",
+    "fixture_records": 284,
+    "fixture_sha256": "9baaf2b2e7d4d2ebd116d99214dd952e3e9b2d613ffabe168822cb8ec60bd62b"
+  },
+  {
+    "checkpoint": "13-pitch",
+    "source_records": 4241,
+    "source_records_sha256": "6a14256253eef2e52bcf0db8ee482858655aaf099eb623fe9f1685d7906f93db",
+    "fixture_records": 284,
+    "fixture_sha256": "9ec26952963a56c2ed387916adf9290ab6f0eba6d1a01900e6601908b4f2ffb4"
+  }
+]

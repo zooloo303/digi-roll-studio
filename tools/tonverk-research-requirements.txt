@@ -1,0 +1,2 @@
+# Research helper only. Not a dependency of the shipping Rust application.
+rocksdict==0.3.29
