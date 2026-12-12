@@ -27,6 +27,62 @@ const SINGLE_PLAYER: &str =
     include_str!("../fixtures/tonverk-os151-controlled/12-single-player.json");
 const PITCH_CHANGE: &str = include_str!("../fixtures/tonverk-os151-controlled/13-pitch.json");
 
+// From 14 onward each fixture isolates one physical track and its sequence.
+macro_rules! track_snapshot {
+    ($name:literal) => {
+        Snapshot::from_json(include_str!(concat!(
+            "../fixtures/tonverk-os151-controlled/",
+            $name,
+            ".json"
+        )))
+        .unwrap()
+    };
+}
+
+fn changed_keys(before: &Snapshot, after: &Snapshot) -> Vec<String> {
+    before
+        .records()
+        .keys()
+        .chain(after.records().keys())
+        .filter(|k| before.records().get(*k) != after.records().get(*k))
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+#[test]
+fn tonverk_project_grid_note_keeps_its_pitch_after_default_change() {
+    let before = track_snapshot!("14-grid-note");
+    let after = track_snapshot!("15-default-note");
+    assert_eq!(
+        changed_keys(&before, &after),
+        ["/project/data/sequences/00039/data/default_note"]
+    );
+    for (snap, default) in [(&before, 60), (&after, 62)] {
+        let inv = snap.inspect();
+        let seq = &inv.sequences[0];
+        assert_eq!(seq.id, 39);
+        assert_eq!(seq.default_note, Some(default));
+        assert_eq!(seq.events.len(), 21);
+        assert!(seq.event_modifier_ids.is_empty() && seq.group_modifier_ids.is_empty());
+        for (id, tick, pitch) in [(0, 0, 72), (20, 240, 60)] {
+            let note = seq
+                .events
+                .iter()
+                .find(|e| e.id == id)
+                .unwrap()
+                .candidate
+                .as_ref()
+                .unwrap();
+            assert_eq!(note.schedule_ticks, tick);
+            assert!(
+                matches!(note.shape,EventShape::NoteCandidate { explicit_pitch:Some(p), .. } if p==pitch)
+            );
+        }
+    }
+}
+
 #[test]
 fn tonverk_project_native_c5_to_c6_changes_only_explicit_pitch() {
     let before = Snapshot::from_json(SINGLE_PLAYER).unwrap();
@@ -48,6 +104,8 @@ fn tonverk_project_native_c5_to_c6_changes_only_explicit_pitch() {
     for (snapshot, pitch) in [(&before, 60), (&after, 72)] {
         let inv = snapshot.inspect();
         let seq = inv.sequences.iter().find(|s| s.id == 39).unwrap();
+        assert_eq!(seq.default_note, Some(60));
+        assert!(seq.event_modifier_ids.is_empty() && seq.group_modifier_ids.is_empty());
         assert_eq!(seq.events.len(), 20);
         assert_eq!(seq.ticks.len(), 19);
         let note = seq
@@ -164,7 +222,7 @@ fn tonverk_project_native_single_player_selector_preserves_sequences_and_ignores
 #[test]
 fn tonverk_project_absent_and_unobserved_machine_selectors_remain_unresolved() {
     let key = "/project/data/kits/00002/data/presets/00804/data/parameters/00000";
-    for raw in [None, Some("0000803f"), Some("0000c07f")] {
+    for raw in [None, Some("00004040"), Some("0000c07f")] {
         let mut rs: Vec<RawRecord> = serde_json::from_str(SINGLE_PLAYER).unwrap();
         rs.retain(|r| r.key != key);
         if let Some(value) = raw {
@@ -693,6 +751,29 @@ fn tonverk_project_native_capture_keeps_all_51_events_and_the_boundary_event() {
 }
 
 #[test]
+fn tonverk_project_default_note_rejects_malformed_or_missing_values() {
+    let key = "/project/data/sequences/00002/data/default_note";
+    let mut rs = records();
+    rs.retain(|r| r.key != key);
+    let missing = Snapshot::from_records(rs.clone()).unwrap().inspect();
+    assert_eq!(missing.sequences[2].default_note, None);
+    for invalid in ["", "80", "3c00"] {
+        set(&mut rs, key, invalid);
+        let snapshot = Snapshot::from_records(rs.clone()).unwrap();
+        let inv = snapshot.inspect();
+        assert_eq!(inv.sequences[2].default_note, None);
+        assert!(inv
+            .diagnostics
+            .iter()
+            .any(|d| d.key == key && d.code == "invalid_scalar"));
+        assert_eq!(
+            Snapshot::from_json(&snapshot.to_json().unwrap()).unwrap(),
+            snapshot
+        );
+    }
+}
+
+#[test]
 fn tonverk_project_event_candidates_do_not_invent_pitch_or_scale_velocity() {
     let inv = Snapshot::from_json(FIXTURE).unwrap().inspect();
     let e = inv.sequences[0]
@@ -721,6 +802,9 @@ fn tonverk_project_event_candidates_do_not_invent_pitch_or_scale_velocity() {
         .unwrap();
     assert_eq!(lock.shape, EventShape::LockOnlyCandidate);
     assert_eq!(lock.schedule_ticks, 720);
+    assert_eq!(inv.sequences[1].group_modifier_ids, [0, 64, 128]);
+    assert_eq!(inv.sequences[2].default_note, Some(60));
+    assert_eq!(inv.sequences[2].event_modifier_ids, [2, 3, 4]);
     for e in &inv.sequences[2].events {
         assert_eq!(
             e.candidate.as_ref().unwrap().shape,
@@ -991,4 +1075,418 @@ fn tonverk_project_sample_paths_are_only_strings_never_filesystem_access() {
     assert_eq!(inv.samples[0].path.as_deref(), Some("../x.y"));
     assert_eq!(inv.samples[1].path, None);
     assert!(inv.diagnostics.iter().any(|d| d.code == "opaque_sample"));
+}
+
+#[test]
+fn tonverk_project_lock_trig_and_note_use_same_pan_record_without_changing_type() {
+    let grid = track_snapshot!("15-default-note");
+    let bare = track_snapshot!("16-lock");
+    let locked = track_snapshot!("17-lock-pan");
+    let both = track_snapshot!("18-note-pan");
+    let group3 = "/project/data/sequences/00039/data/group_modifiers/00003";
+    let group2 = "/project/data/sequences/00039/data/group_modifiers/00002";
+    assert_eq!(
+        changed_keys(&grid, &bare),
+        [
+            "/project/data/sequences/00039/data/events/0000000021",
+            "/project/data/sequences/00039/data/ticks/0000000360"
+        ]
+    );
+    assert_eq!(changed_keys(&bare, &locked), [group3]);
+    assert_eq!(changed_keys(&locked, &both), [group2]);
+    assert_eq!(both.records()[group3], both.records()[group2]);
+    for (snapshot, groups) in [(&bare, &[][..]), (&locked, &[3][..]), (&both, &[2, 3][..])] {
+        let inv = snapshot.inspect();
+        let seq = &inv.sequences[0];
+        assert_eq!(seq.events.len(), 22);
+        let lock = seq.events[21].candidate.as_ref().unwrap();
+        assert_eq!(lock.shape, EventShape::LockOnlyCandidate);
+        assert_eq!((lock.schedule_ticks, lock.group_candidate), (360, Some(3)));
+        assert!(matches!(
+            seq.events[20].candidate.as_ref().unwrap().shape,
+            EventShape::NoteCandidate { .. }
+        ));
+        assert_eq!(seq.group_modifier_ids, groups);
+        assert_eq!(seq.group_pan_candidates.len(), groups.len());
+        for (pan, id) in seq.group_pan_candidates.iter().zip(groups) {
+            assert_eq!(pan.group, *id);
+            assert_eq!(pan.raw_value.to_bits(), 0x3f418306);
+        }
+    }
+}
+
+#[test]
+fn tonverk_project_unknown_or_malformed_pan_stays_opaque() {
+    let mut rs: Vec<RawRecord> =
+        serde_json::from_str(&track_snapshot!("17-lock-pan").to_json().unwrap()).unwrap();
+    let key = "/project/data/sequences/00039/data/group_modifiers/00003";
+    let prefix = "02000000000000000000000000000001a40601260000";
+    for tail in ["068341", "0683413f00", "0000c07f", "0000807f", "00000040"] {
+        set(&mut rs, key, &format!("{prefix}{tail}"));
+        let snap = Snapshot::from_records(rs.clone()).unwrap();
+        let inv = snap.inspect();
+        assert_eq!(inv.sequences[0].group_modifier_ids, [3]);
+        assert!(inv.sequences[0].group_pan_candidates.is_empty());
+        assert_eq!(Snapshot::from_json(&snap.to_json().unwrap()).unwrap(), snap);
+    }
+    assert!(Snapshot::from_json(FIXTURE)
+        .unwrap()
+        .inspect()
+        .sequences
+        .iter()
+        .all(|s| s.group_pan_candidates.is_empty()));
+}
+
+#[test]
+fn tonverk_project_microtiming_moves_the_tick_but_keeps_the_group_and_lock() {
+    let before = track_snapshot!("18-note-pan");
+    let after = track_snapshot!("19-microtiming");
+    assert_eq!(
+        changed_keys(&before, &after),
+        [
+            "/project/data/sequences/00039/data/events/0000000020",
+            "/project/data/sequences/00039/data/ticks/0000000240",
+            "/project/data/sequences/00039/data/ticks/0000000245",
+        ]
+    );
+    let inv = after.inspect();
+    let seq = &inv.sequences[0];
+    let moved = seq.events[20].candidate.as_ref().unwrap();
+    assert_eq!(moved.group_candidate, Some(2));
+    assert_eq!(moved.schedule_ticks, 245);
+    assert_eq!(seq.ticks[2].position_ticks, 240);
+    assert_eq!(seq.ticks[2].event_ids, Some(vec![]));
+    assert_eq!(seq.ticks[3].position_ticks, 245);
+    assert_eq!(seq.ticks[3].event_ids, Some(vec![20]));
+    assert_eq!(seq.group_pan_candidates[0].group, 2);
+    assert_eq!(
+        GridPosition::from_ticks(245, 120).unwrap(),
+        GridPosition {
+            step_index: 2,
+            remainder_ticks: 5
+        }
+    );
+}
+
+#[test]
+fn tonverk_project_half_speed_leaves_ticks_and_step_spacing_intact() {
+    let normal = track_snapshot!("19-microtiming");
+    let half = track_snapshot!("20-half-speed");
+    let note = track_snapshot!("21-new-default");
+    let key = "/project/data/patterns/00002/data/tracks/00007";
+    assert_eq!(changed_keys(&normal, &half), [key]);
+    let mut expected = normal.records()[key].clone();
+    assert_eq!(expected[2], 1);
+    expected[2] = 2;
+    assert_eq!(half.records()[key], expected);
+    for (snap, speed) in [(&normal, 1.0), (&half, 0.5), (&note, 0.5)] {
+        let inv = snap.inspect();
+        let track = &inv.patterns[0].tracks[0];
+        assert_eq!(track.speed_candidate, Some(speed));
+        assert_eq!(track.sequence_candidate, Some(39));
+        assert_eq!(inv.sequences[0].length_ticks, Some(30720));
+        assert_eq!(
+            inv.sequences[0].events[20]
+                .candidate
+                .as_ref()
+                .unwrap()
+                .schedule_ticks,
+            245
+        );
+    }
+    assert_eq!(
+        changed_keys(&half, &note),
+        [
+            "/project/data/sequences/00039/data/events/0000000022",
+            "/project/data/sequences/00039/data/ticks/0000000480"
+        ]
+    );
+    let inv = note.inspect();
+    let seq = &inv.sequences[0];
+    assert_eq!(seq.default_note, Some(62));
+    assert_eq!(seq.default_velocity_raw, Some(201));
+    let event = seq.events[22].candidate.as_ref().unwrap();
+    assert_eq!(event.schedule_ticks, 480);
+    assert_eq!(event.group_candidate, Some(4));
+    assert_eq!(
+        event.shape,
+        EventShape::NoteCandidate {
+            explicit_pitch: Some(62),
+            velocity_raw: None,
+            duration_ticks: None
+        }
+    );
+    let mut rs: Vec<RawRecord> = serde_json::from_str(&half.to_json().unwrap()).unwrap();
+    rs.iter_mut()
+        .find(|r| r.key == key)
+        .unwrap()
+        .value_hex
+        .replace_range(4..6, "ff");
+    let bad = Snapshot::from_records(rs).unwrap().inspect();
+    assert!(bad.patterns[0].tracks[0].speed_candidate.is_none());
+    assert!(bad.diagnostics.iter().any(|d| d.code == "opaque_track"));
+}
+
+#[test]
+fn tonverk_project_single_player_velocity_and_length_live_on_the_group() {
+    let plain = track_snapshot!("21-new-default");
+    let vel = track_snapshot!("22-group-velocity");
+    let len = track_snapshot!("23-length128");
+    let key = "/project/data/sequences/00039/data/group_modifiers/00004";
+    assert_eq!(changed_keys(&plain, &vel), [key]);
+    assert_eq!(changed_keys(&vel, &len), [key]);
+    for (snap, duration) in [(&vel, None), (&len, Some(32.0))] {
+        let inv = snap.inspect();
+        let seq = &inv.sequences[0];
+        assert_eq!(seq.group_note_candidates.len(), 1);
+        let group = &seq.group_note_candidates[0];
+        assert_eq!(group.group, 4);
+        assert_eq!(group.duration_raw, duration);
+        assert_eq!(group.velocity_raw.unwrap().to_bits(), 0x3f008082);
+        assert_eq!(seq.group_pan_candidates.len(), 2);
+        assert_eq!(
+            seq.events[22].candidate.as_ref().unwrap().group_candidate,
+            Some(4)
+        );
+    }
+}
+
+#[test]
+fn tonverk_project_unsupported_group_shapes_stay_opaque() {
+    let snap = track_snapshot!("23-length128");
+    let key = "/project/data/sequences/00039/data/group_modifiers/00004";
+    let mut rows: Vec<RawRecord> = serde_json::from_str(&snap.to_json().unwrap()).unwrap();
+    let raw = rows
+        .iter()
+        .find(|r| r.key == key)
+        .unwrap()
+        .value_hex
+        .clone();
+    for invalid in [
+        raw[..raw.len() - 2].to_owned(),
+        format!("{raw}00"),
+        raw.replacen("010000", "030000", 1),
+        raw.replace("00000042", "0000c07f"),
+        raw.replace("8280003f", "0000807f"),
+        raw.replace("8280003f", "00000040"),
+    ] {
+        set(&mut rows, key, &invalid);
+        let s = Snapshot::from_records(rows.clone()).unwrap();
+        let inv = s.inspect();
+        assert_eq!(inv.sequences[0].group_modifier_ids, [2, 3, 4]);
+        assert!(inv.sequences[0].group_note_candidates.is_empty());
+        assert_eq!(Snapshot::from_json(&s.to_json().unwrap()).unwrap(), s);
+    }
+}
+
+#[test]
+fn tonverk_project_single_player_edits_separate_group_overrides_from_explicit_pitch() {
+    let max = track_snapshot!("23-length128");
+    let velocity = track_snapshot!("24-velocity-check");
+    let length = track_snapshot!("25-length10");
+    let pitch = track_snapshot!("26-note-g5");
+    let key = "/project/data/sequences/00039/data/group_modifiers/00004";
+    assert_eq!(changed_keys(&max, &velocity), [key]);
+    assert_eq!(changed_keys(&velocity, &length), [key]);
+    assert_eq!(
+        changed_keys(&length, &pitch),
+        ["/project/data/sequences/00039/data/events/0000000022"]
+    );
+    for (source, len, note) in [(&velocity, 32.0, 62), (&length, 2.5, 62), (&pitch, 2.5, 67)] {
+        let inv = source.inspect();
+        let seq = &inv.sequences[0];
+        let group = &seq.group_note_candidates[0];
+        assert_eq!(group.group, 4);
+        assert_eq!(group.duration_raw, Some(len));
+        assert_eq!(group.velocity_raw.unwrap().to_bits(), 0x3efeff01);
+        let event = seq.events[22].candidate.as_ref().unwrap();
+        assert_eq!(seq.default_note, Some(62));
+        assert_eq!(event.group_candidate, Some(4));
+        assert_eq!(
+            event.shape,
+            EventShape::NoteCandidate {
+                explicit_pitch: Some(note),
+                duration_ticks: None,
+                velocity_raw: None
+            }
+        );
+    }
+}
+
+#[test]
+fn tonverk_project_multi_player_ignores_stale_subtracks_mapping() {
+    let single = track_snapshot!("26-note-g5");
+    let multi = track_snapshot!("27-multi-player");
+    let parameter = "/project/data/kits/00002/data/presets/00804/data/parameters/00086";
+    assert_eq!(
+        changed_keys(&single, &multi),
+        [
+            "/project/data/kits/00002/data/presets/00804/data/parameters/00000",
+            parameter
+        ]
+    );
+    let inv = multi.inspect();
+    let node = &inv.kits[0].src_nodes[0];
+    assert_eq!(
+        node.machine_candidate,
+        Some(SrcMachineCandidate::MultiPlayer)
+    );
+    assert!(!node.subtracks_candidate);
+    assert_eq!(node.mapping_candidate, Some(3));
+    assert_eq!(
+        multi.records()["/project/data/kits/00002/data/presets/00804/data/parameters/00168"],
+        [0; 4]
+    );
+    let mut rs: Vec<RawRecord> = serde_json::from_str(&multi.to_json().unwrap()).unwrap();
+    rs.retain(|r| r.key != parameter);
+    for raw in [None, Some("000080bf"), Some("0000003f"), Some("0000c07f")] {
+        if let Some(value) = raw {
+            set(&mut rs, parameter, value);
+        }
+        let inventory = Snapshot::from_records(rs.clone()).unwrap().inspect();
+        assert_eq!(inventory.kits[0].src_nodes[0].mapping_candidate, None);
+    }
+}
+
+#[test]
+fn tonverk_project_changing_multi_instrument_changes_only_active_mapping_in_subset() {
+    let first = track_snapshot!("27-multi-player");
+    let second = track_snapshot!("28-multi-change");
+    assert_eq!(
+        changed_keys(&first, &second),
+        ["/project/data/kits/00002/data/presets/00804/data/parameters/00086"]
+    );
+    let inv = second.inspect();
+    let src = &inv.kits[0].src_nodes[0];
+    assert_eq!(
+        src.machine_candidate,
+        Some(SrcMachineCandidate::MultiPlayer)
+    );
+    assert_eq!(src.mapping_candidate, Some(5));
+    assert_eq!(
+        inv.sequences[0].group_note_candidates[0]
+            .velocity_raw
+            .unwrap()
+            .to_bits(),
+        0x3efeff01
+    );
+}
+
+#[test]
+fn tonverk_project_native_all_eight_children_share_the_parent_sequence() {
+    let seven = track_snapshot!("29-child7");
+    let eight = track_snapshot!("30-child8");
+    let velocity = track_snapshot!("31-child-velocity");
+    assert_eq!(
+        changed_keys(&seven, &eight),
+        [
+            "/project/data/sequences/00023/data/events/0000000021",
+            "/project/data/sequences/00023/data/ticks/0000000840"
+        ]
+    );
+    assert_eq!(
+        changed_keys(&eight, &velocity),
+        ["/project/data/sequences/00023/data/events/0000000020"]
+    );
+    let inv = velocity.inspect();
+    let node = &inv.kits[0].src_nodes[0];
+    assert_eq!(node.machine_candidate, Some(SrcMachineCandidate::Subtracks));
+    assert_eq!(node.mapping_candidate, Some(0));
+    assert_eq!(inv.patterns[0].tracks[0].sequence_candidate, Some(23));
+    let seq = &inv.sequences[0];
+    assert_eq!(seq.id, 23);
+    assert_eq!(seq.events.len(), 22);
+    assert!(seq.group_modifier_ids.is_empty());
+    for (id, step, pitch, vel) in [
+        (0, 1, 60, Some(129)),
+        (1, 2, 62, None),
+        (16, 128, 64, None),
+        (17, 129, 65, Some(255)),
+        (18, 255, 67, None),
+        (19, 256, 69, None),
+        (20, 7, 71, Some(127)),
+        (21, 8, 72, None),
+    ] {
+        let note = seq
+            .events
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap()
+            .candidate
+            .as_ref()
+            .unwrap();
+        assert_eq!(note.group_candidate, Some(step - 1));
+        assert_eq!(note.schedule_ticks, (step - 1) * 120);
+        assert!(
+            matches!(note.shape,EventShape::NoteCandidate{explicit_pitch:Some(p),velocity_raw:v,..} if p==pitch && v==vel)
+        );
+    }
+    assert_eq!(
+        Snapshot::from_json(&velocity.to_json().unwrap()).unwrap(),
+        velocity
+    );
+}
+
+#[test]
+fn tonverk_project_chirp_reports_only_stored_modifier_pitch_candidates() {
+    // Sequence 2's note and modifier bytes match A02 sequence 18 in save 31.
+    let inv = Snapshot::from_json(FIXTURE).unwrap().inspect();
+    let seq = &inv.sequences[2];
+    assert_eq!(seq.default_note, Some(60));
+    assert_eq!(seq.events.len(), 3);
+    for (e, (id, tick, pitch)) in
+        seq.events
+            .iter()
+            .zip([(2, 960, 67), (3, 2400, 71), (4, 2880, 72)])
+    {
+        assert_eq!(e.id, id);
+        let note = e.candidate.as_ref().unwrap();
+        assert_eq!(note.schedule_ticks, tick);
+        assert!(matches!(
+            note.shape,
+            EventShape::NoteCandidate {
+                explicit_pitch: None,
+                ..
+            }
+        ));
+        assert_eq!(e.modifier_pitch_candidate, Some(pitch));
+    }
+    assert!(inv.sequences[0]
+        .events
+        .iter()
+        .all(|e| e.modifier_pitch_candidate.is_none()));
+}
+
+#[test]
+fn tonverk_project_event_modifier_never_overrides_explicit_pitch_or_adds_notes() {
+    let mut rows = records();
+    let modifier = "/project/data/sequences/00002/data/event_modifiers/0000000002";
+    let event = "/project/data/sequences/00002/data/events/0000000002";
+    let original = rows
+        .iter()
+        .find(|r| r.key == modifier)
+        .unwrap()
+        .value_hex
+        .clone();
+    for invalid in [
+        original[..original.len() - 2].to_owned(),
+        format!("{original}00"),
+        original.replace("00008642", "0000c07f"),
+        original.replace("00008642", "00000043"),
+        original.replace("00008642", "00008742"),
+        original.replace("cbc9493f", "0000807f"),
+    ] {
+        set(&mut rows, modifier, &invalid);
+        let snap = Snapshot::from_records(rows.clone()).unwrap();
+        let inv = snap.inspect();
+        assert_eq!(inv.sequences[2].events[0].modifier_pitch_candidate, None);
+        assert_eq!(Snapshot::from_json(&snap.to_json().unwrap()).unwrap(), snap);
+    }
+    set(&mut rows, modifier, &original);
+    for value in ["02010108c007", "020200013c000108c007", "ff"] {
+        set(&mut rows, event, value);
+        let inv = Snapshot::from_records(rows.clone()).unwrap().inspect();
+        assert_eq!(inv.sequences[2].events.len(), 3);
+        assert_eq!(inv.sequences[2].events[0].modifier_pitch_candidate, None);
+    }
 }

@@ -49,7 +49,7 @@ cargo run -p digi_protocol --example tonverk_project_inspect -- \
 cargo run -p digi_protocol --example tonverk_project_inspect -- \
   local/new-snapshot/records.json --json
 
-# Optional display assumption only; not a verified V19 hardware timing law:
+# Optional display conversion, observed at 1x and 1/2x in controlled track 8 saves:
 cargo run -p digi_protocol --example tonverk_project_inspect -- \
   local/new-snapshot/records.json --ticks-per-step 120
 ```
@@ -66,7 +66,7 @@ root versions produce no interpreted patterns/sequences. Unsupported child
 versions or compact layouts remain opaque; no defaults or empty music are
 invented to fill gaps. The summary is not a replacement for the raw snapshot.
 
-## What the captured project currently yields
+## Original one-pattern capture
 
 - 1,723 records; one stored pattern; 16 sequences; 128 kit shells; four mapping
   ids; 23 sample records.
@@ -98,11 +98,8 @@ python3 -B -m unittest discover -s tools -p test_tonverk_snapshot.py
 cargo test -p digi_protocol --test all tonverk_project
 ```
 
-The next gate is a small controlled V19 capture set: second pattern/kit, one
-mapping change, one pitch override, one length change, late-page events and
-non-default note duration/velocity. Recheck device state and preserve current
-work first. Only then generalize decoding and design editable parent-scoped
-lanes/session migration. Existing DRS editing remains at 128 steps.
+Controlled captures below extend this baseline. The chronological observations
+are limited to the tested cases. Existing DRS editing remains at 128 steps.
 
 ### Controlled native timing evidence
 
@@ -155,3 +152,36 @@ explicit pitch byte 60→72 on one note, preserving its velocity, duration, grou
 schedule, sequence default and modifier records. A native fixture/test covers
 the existing decoder behavior. Effective pitch when explicit pitch is absent or
 modifiers conflict remains unresolved; no playback-equivalent fallback is added.
+
+### Additional controlled observations (14–27)
+
+- Single Player grid notes carry explicit pitch. The `default_note` change
+  affects the observed new grid entry and leaves existing pitches intact.
+- A lock-only event can have no parameter locks. AMP PAN on both a yellow trig
+  and a note produced identical group payloads at 32R. A +1/384 shift moved a
+  note by five ticks and kept its group. Do not regenerate groups from ticks.
+- `speed_candidate` reports 1 or 0.5 on the observed compact layouts. The grid
+  stayed at 120 ticks per step in both. Retain ticks and rate separately.
+- `event_modifier_ids` and `group_modifier_ids` include opaque records.
+  `group_pan_candidates` recognizes the observed single track 8 PAN layout.
+  `group_note_candidates` reports raw duration and velocity floats separately
+  from per-event duration ticks and velocity bytes. Other combinations remain
+  raw. The inventory applies no conversion or playback precedence.
+- Machine selector 1 identifies Multi Player in 27. The mapping candidate uses
+  parameter 86. Only Subtracks uses 168. An inactive machine can leave a stale
+  value in the same preset. Missing or unrecognized selectors remain unresolved.
+
+See [controlled comparisons](../TONVERK-PROJECT-IMPORT-NOTES.md) for the exact
+test conditions and the [native fixture log](../crates/protocol/tests/fixtures/tonverk-os151-controlled/README.md)
+for the scope of each subset.
+
+### Mapping replacement and remaining subtracks (28–31)
+
+28 independently changes parameter 86 on a Multi Player instrument change.
+A02's last two grid-entered subtracks complete the observed child pitches
+60/62/64/65/67/69/71/72. VEL 63 on the seventh child stores event byte 127.
+On A03 the same displayed value was a group float near 0.498. Preserve both
+representations separately. The inspector exposes `modifier_pitch_candidate`
+on the observed Chirp note layout with no explicit pitch. The three candidates
+in sequence 18 are 67, 71 and 72. This does not establish general playback
+precedence. No playback, app-session mutation or native write is performed.

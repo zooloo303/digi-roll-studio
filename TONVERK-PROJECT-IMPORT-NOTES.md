@@ -323,3 +323,144 @@ captures with a second pattern, one mapping change, an explicit child-pitch
 override, a changed length and late-page events. Recheck current hardware state
 and preserve current work before that new session. No further hardware action
 is authorized by historical track-8 acceptance alone.
+
+## Controlled follow-up — 2026-12-12
+
+The user confirmed normal mode, stopped, 13/A03 unchanged, track 8 available.
+The archived 13 database matched its source receipt and a new extraction matched
+all 4,241 records byte for byte. Further full comparisons and capture receipts
+are under `local/tonverk-controlled-captures-20261212/`. Each comparison uses
+a private copy. Hardware observations below concern OS 1.5.1.
+
+### Single Player grid entry and default NOTE (14–15)
+
+14 adds two records to 13. A single tap on A03 track 8 step 3 produces sequence
+39 event 20 (`020200013c000102f001`, explicit pitch 60, no duration or velocity
+override, group 2, schedule 240) and tick 240 referencing that event. In 15 the
+unheld TRIG NOTE change affects only `default_note` (60→62). The user read C6
+on held step 1 and C5 on held step 3, matching the stored explicit pitches 72
+and 60. Both saves have 4,243 records and 214 events. The card was ejected
+after source and archive hash verification.
+
+The inventory exposes the stored note and the keys of event and group modifier
+records separately. The original sequence 2 has no explicit pitches on events
+2, 3 and 4, yet all three have modifier records. Sequence 0 has modifier keys
+without matching events, plus an apparent lock-only event 77 with a 72.0 float
+in its modifier. A modifier's presence or embedded float alone cannot establish
+which pitch to play. Retain unknown records even when no event references them.
+
+### Lock trigs, AMP PAN and microtiming (16–19)
+
+The user reported PAN 32R and a +1/384 offset. Full copies matched source
+hashes after inspection and the volume was ejected. Each has 215 events.
+
+| Save | Records | Native change on A03 track 8 |
+| --- | ---: | --- |
+| 16 | 4,245 | Empty yellow trig at step 4 adds event 21 (`02010103e802`) and its reference at 360. Variant 1, group 3, no modifier. |
+| 17 | 4,246 | PAN 32R on the yellow trig adds group modifier 3. UI page also changes. |
+| 18 | 4,247 | Same PAN on step 3 adds identical group modifier 2. Neither event changes. |
+| 19 | 4,248 | +1/384 moves event 20 from tick 240 to 245. The reference moves to 245 and the list at 240 is now empty. Group 2 and both modifiers are unchanged. |
+
+These are two independent dimensions. Event variant determines whether the
+step triggers a note in this example. The group record carries the parameter
+lock on either kind of trig. Preserve the group when editing a schedule.
+The inspector recognizes the exact single-pan header from this experiment and
+reports the trailing little-endian float (32R gave bits `0x3f418306`). Other
+targets or combinations stay opaque. No general parameter table or conversion
+to displayed pan is inferred.
+
+### Half speed and a new default-pitch trig (20–23)
+
+In 20 only A03 track 8's compact track record changed. Byte 2 (zero-based)
+went from 1 to 2 when SPEED went from 1× to ½×. Sequence 39 retained 30,720
+ticks, the 245-tick offset position and all modifiers. In 21 a new step 5 still
+landed at tick 480, with group 4, explicit pitch 62 and no velocity or duration
+override. The user saw D5 and VEL 100. The stored sequence default velocity
+remained 201. Interpret 1× and ½× separately from source tick positions. Other
+ratios and audible scheduling have not been verified.
+
+22 adds group modifier 4 for VEL and 23 changes only that
+record for the user-reported maximum LEN 128. Event 22 never changed. The
+velocity-shaped float has bits `0x3f008082` and the duration-shaped float is
+32.0. Keep these separate from the per-event byte and ticks on the Subtracks
+captures. The original request for 22 was VEL 63, but the user
+subsequently saw 64.
+The local folder name records the request only. The 20–23 record counts were 4,248, 4,250, 4,251 and 4,251. All four
+copies were checked against source hashes before safe ejection.
+
+### Velocity correction, shorter duration, pitch and Multi Player (24–27)
+
+24 changes only the group 4 velocity bytes to `01fffe3e` (little-endian
+float ≈0.49803928). After 27 the user checked and reported VEL 63 on the
+same step. Those bytes are identical through 24–27. The earlier 22–23 value
+≈0.50196087 is consistent with the user's corrected observation of 64. These
+two group values are distinct from direct per-event velocity bytes.
+
+25 changes only that group's duration float from 32 to 2.5 when going from LEN
+128 to 10, consistent with quarter-note units in these two examples. 26 changes
+only the step 5 event's explicit note byte from 62 to 67 (D5→G5). Default note
+62, the group overrides and original schedule are preserved. 24–26 each have
+4,251 records.
+
+27 switches track 8 to Multi Player, preserving every sequence. The selector
+changes from 0 to 1, node 804 parameter 86 appears at 3, and a new mapping 3
+names the factory instrument 4 Toys. The previous Subtracks parameter 168
+remains at 0. Another kit parameter, UI page and 30 new sample references
+account for the remaining changes (4,283 records). Each full project retained
+216 events. All four copies were hash-verified before safe ejection. Neither
+audio nor factory mapping bodies are included in fixtures.
+
+### Multi Player replacement and remaining child lanes (28–31)
+
+- 28 replaces 4 Toys with Anemone. The only changed existing record is kit 2
+  node 804 parameter 86 (3→5). A new mapping 5 and 15 sample references appear.
+  All 216 events survive in 4,299 records. This isolates the Multi Player
+  selector for the instrument independently of the machine switch.
+- 29 switches to A02. Track 8 subtrack 7 at step 7 adds sequence 23 event 20
+  (pitch 71) and tick 720. The pattern and selected subtrack fields change.
+  The new save also omits mapping 3 and exactly the 30 sample records added
+  for 4 Toys in 27. No cause is assumed for that omission. Anemone remains.
+  There are 4,270 records and 217 events.
+- 30 adds subtrack 8 at step 8 as event 21 (pitch 72) and tick 840. Only the
+  selected child also changes. The observed subtrack pitches in order across
+  the controlled grid entries are **60, 62, 64, 65, 67, 69, 71, 72**.
+- 31 changes only event 20's velocity override to raw 127 plus two UI fields.
+  The user held step 7 again and confirmed VEL 63. Both 30 and 31 have
+  4,272 records and 218 events. All eight pitches coexist
+  on the same 256-step parent. There is no new group velocity record.
+
+All four source folders and copies were hash-verified before safe ejection.
+The mapping and sample observations concern database records only. No factory
+sample audio was needed for these comparisons.
+
+### A02 track 3 Chirp grid readback (31)
+
+The previously ambiguous event records, event modifiers, group modifiers and
+default note in sequences 2, 18 and 34 match the original sequence 2 fixture
+byte for byte. All three notes omit explicit pitch. In 31, A02 track 3 points
+to sequence 18 with default note 60. Three hardware grid positions correspond
+to three different middle floats in its event modifiers.
+
+| Event | Tick | Page / trig | Observed subtrack | Modifier pitch candidate |
+| --- | ---: | --- | --- | ---: |
+| 2 | 960 | 1 / 9 | 5 | 67 |
+| 3 | 2,400 | 2 / 5 | 7 | 71 |
+| 4 | 2,880 | 2 / 9 | 8 | 72 |
+
+The inspector exposes a separate `modifier_pitch_candidate` only for a
+recognized note without an explicit pitch, with the entire observed three-float
+layout, finite plausible values and an integral pitch. There is no scan for
+floats, no automatic default pitch and no inferred precedence for conflicting
+overrides. Lock-only events never acquire pitch. Grid positions establish
+visible lane associations, not independent audible playback.
+
+The user also saw a red page 1 trig 3 on subtrack 7 in the working pattern,
+confirmed by a photo. After revisiting earlier projects the user reported it
+absent there. A fresh comparison of **every saved A02 from 05 through 31**
+found the same track 3 record and identical complete sequence 18 key/value
+sets in all 27 saves. There are only three ticks, 960, 2,400 and 2,880, and
+three events. No tick 240, group 2 or additional event is present. The
+working-state discrepancy is unexplained. Do not insert a fourth note or
+attribute the light to a particular cause. The user had navigated away, so
+no recapture of that working state was attempted. Local comparison report
+`A02-track3-all-saves.json` is beside the December 12 captures.

@@ -1,0 +1,310 @@
+[
+  {
+    "key": "/project/data/kits/00002/data/presets/00804/data/parameters/00000",
+    "value_hex": "00000000"
+  },
+  {
+    "key": "/project/data/kits/00002/data/presets/00804/data/parameters/00168",
+    "value_hex": "00000000"
+  },
+  {
+    "key": "/project/data/kits/00002/data/presets/00804/tag",
+    "value_hex": "4e6f64655072657365745633"
+  },
+  {
+    "key": "/project/data/kits/00002/tag",
+    "value_hex": "4b69745632"
+  },
+  {
+    "key": "/project/data/patterns/00002/data/metadata/data/pattern_length",
+    "value_hex": "000f0000"
+  },
+  {
+    "key": "/project/data/patterns/00002/data/metadata/tag",
+    "value_hex": "5061747465726e4d657461646174615632"
+  },
+  {
+    "key": "/project/data/patterns/00002/data/tracks/00007",
+    "value_hex": "0201020100136269747665633a3a6f726465723a3a4c7362300800800200000000000000000000000000000000000000000000000000000000000000000001007827"
+  },
+  {
+    "key": "/project/data/patterns/00002/tag",
+    "value_hex": "5061747465726e5632"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/bpm",
+    "value_hex": "80700000"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/default_chance/data/value",
+    "value_hex": "64"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/default_chance/tag",
+    "value_hex": "4368616e63655631"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/default_note",
+    "value_hex": "3e"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/default_note_duration",
+    "value_hex": "e0010000"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/default_note_repeat_enabled",
+    "value_hex": "00"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/default_note_repeat_euclidean_density",
+    "value_hex": "08"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/default_note_repeat_euclidean_length",
+    "value_hex": "08"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/default_note_repeat_time",
+    "value_hex": "3c000000"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/default_note_repeat_velocity",
+    "value_hex": "00"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/default_velocity",
+    "value_hex": "c9"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/event_modifiers",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000000",
+    "value_hex": "020201b00901480181010000"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000001",
+    "value_hex": "020200013e00010178"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000002",
+    "value_hex": "020200013c000120801e"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000003",
+    "value_hex": "020200013e000121f81e"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000004",
+    "value_hex": "020200013c000140803c"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000005",
+    "value_hex": "020200013e000141f83c"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000006",
+    "value_hex": "020200013c000160805a"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000007",
+    "value_hex": "020200013e000161f85a"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000008",
+    "value_hex": "020200013c01020180018078"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000009",
+    "value_hex": "020200013e00018101f878"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000010",
+    "value_hex": "020200013c0001a001809601"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000011",
+    "value_hex": "020200013e0001a101f89601"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000012",
+    "value_hex": "020200013c0001c00180b401"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000013",
+    "value_hex": "020200013e0001c101f8b401"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000014",
+    "value_hex": "020200013c0001e00180d201"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000015",
+    "value_hex": "020200013e0001e101f8d201"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000016",
+    "value_hex": "020200014000017f8877"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000017",
+    "value_hex": "020200014101ff0180018078"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000018",
+    "value_hex": "02020001430001fe0190ee01"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000019",
+    "value_hex": "02020001450001ff0188ef01"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000020",
+    "value_hex": "020200013c000102f501"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000021",
+    "value_hex": "02010103e802"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/events/0000000022",
+    "value_hex": "020200013e000104e003"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/group_modifiers",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00039/data/group_modifiers/00002",
+    "value_hex": "02000000000000000000000000000001a406012600000683413f"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/group_modifiers/00003",
+    "value_hex": "02000000000000000000000000000001a406012600000683413f"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/group_modifiers/00004",
+    "value_hex": "02000000000000000000000000000100008280003f00"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/length",
+    "value_hex": "00780000"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/pitch_modifiers",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00039/data/tick_modifiers",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000000000",
+    "value_hex": "020100"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000000120",
+    "value_hex": "020101"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000000240",
+    "value_hex": "0200"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000000245",
+    "value_hex": "020114"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000000360",
+    "value_hex": "020115"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000000480",
+    "value_hex": "020116"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000003840",
+    "value_hex": "020102"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000003960",
+    "value_hex": "020103"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000007680",
+    "value_hex": "020104"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000007800",
+    "value_hex": "020105"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000011520",
+    "value_hex": "020106"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000011640",
+    "value_hex": "020107"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000015240",
+    "value_hex": "020110"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000015360",
+    "value_hex": "02020811"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000015480",
+    "value_hex": "020109"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000019200",
+    "value_hex": "02010a"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000019320",
+    "value_hex": "02010b"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000023040",
+    "value_hex": "02010c"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000023160",
+    "value_hex": "02010d"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000026880",
+    "value_hex": "02010e"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000027000",
+    "value_hex": "02010f"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000030480",
+    "value_hex": "020112"
+  },
+  {
+    "key": "/project/data/sequences/00039/data/ticks/0000030600",
+    "value_hex": "020113"
+  },
+  {
+    "key": "/project/data/sequences/00039/tag",
+    "value_hex": "53657175656e63655633"
+  },
+  {
+    "key": "/project/tag",
+    "value_hex": "50726f6a656374563139"
+  }
+]

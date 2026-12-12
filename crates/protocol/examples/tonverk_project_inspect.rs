@@ -66,7 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         inventory.mapping_ids.len(),
         inventory.samples.len()
     );
-    println!("All associations and compact event interpretations below are candidates.\nModifiers/mapping bodies remain opaque. This inventory is not playable.\n");
+    println!("All associations and compact event interpretations below are candidates.\nUnsupported modifiers and mapping bodies remain opaque. This inventory is not playable.\n");
     if let Some(ticks) = ticks_per_step {
         println!("Display assumption: {ticks} ticks/step. Step numbers below are one-based; source ticks remain unchanged.\n");
     }
@@ -88,12 +88,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .find(|n| n.physical_track_candidate == track.physical_index + 1)
             });
             println!(
-                "  Track {}: sequence candidate {}; machine {}; mapping candidate {}",
+                "  Track {}: sequence candidate {}; speed candidate {}; machine {}; mapping candidate {}",
                 track.physical_index + 1,
                 display(track.sequence_candidate),
+                display(track.speed_candidate),
                 parent
                     .map(|n| match n.machine_candidate {
                         Some(SrcMachineCandidate::SinglePlayer) => "Single Player candidate".into(),
+                        Some(SrcMachineCandidate::MultiPlayer) => "Multi Player candidate".into(),
                         Some(SrcMachineCandidate::Subtracks) => "Subtracks candidate".into(),
                         None => n
                             .machine_selector_raw
@@ -107,6 +109,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     for sequence in &inventory.sequences {
         let mut pitches = BTreeMap::<u8, usize>::new();
+        let mut modifier_pitches = BTreeMap::new();
         let (mut unresolved, mut locks) = (0, 0);
         for event in &sequence.events {
             match event.candidate.as_ref().map(|c| &c.shape) {
@@ -115,20 +118,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ..
                 }) => *pitches.entry(*pitch).or_default() += 1,
                 Some(EventShape::LockOnlyCandidate) => locks += 1,
-                _ => unresolved += 1,
+                Some(EventShape::NoteCandidate { .. }) => {
+                    if let Some(pitch) = event.modifier_pitch_candidate {
+                        modifier_pitches.insert(event.id, pitch);
+                    } else {
+                        unresolved += 1;
+                    }
+                }
+                None => unresolved += 1,
             }
         }
         println!(
-            "Sequence {}: length {} ticks; {} events / {} tick records; raw default velocity {}; default duration {} ticks",
+            "Sequence {}: length {} ticks; {} events / {} tick records; default note {}; raw default velocity {}; default duration {} ticks",
             sequence.id,
             display(sequence.length_ticks),
             sequence.events.len(),
             sequence.ticks.len(),
+            display(sequence.default_note),
             display(sequence.default_velocity_raw),
             display(sequence.default_note_duration_ticks)
         );
+        if !sequence.event_modifier_ids.is_empty() || !sequence.group_modifier_ids.is_empty() {
+            println!(
+                "  Modifier records by event {:?}, by group {:?}",
+                sequence.event_modifier_ids, sequence.group_modifier_ids
+            );
+        }
+        for pan in &sequence.group_pan_candidates {
+            println!(
+                "  Group {}: AMP PAN candidate, raw {}",
+                pan.group, pan.raw_value
+            );
+        }
+        for note in &sequence.group_note_candidates {
+            println!(
+                "  Group {}: raw duration candidate {}, raw velocity candidate {}",
+                note.group,
+                display(note.duration_raw),
+                display(note.velocity_raw)
+            );
+        }
         if !sequence.events.is_empty() {
             println!("  Explicit pitch candidates: {pitches:?}; unresolved pitch/layout: {unresolved}; lock-only candidates: {locks}");
+            if !modifier_pitches.is_empty() {
+                println!("  Modifier pitch candidates by event: {modifier_pitches:?}");
+            }
             for tick in &sequence.ticks {
                 if tick.event_ids.as_ref().is_some_and(|ids| !ids.is_empty()) {
                     let grid = ticks_per_step

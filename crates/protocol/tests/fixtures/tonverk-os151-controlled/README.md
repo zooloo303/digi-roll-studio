@@ -126,3 +126,37 @@ Duration 1,200, raw velocity 129, group 0 and schedule 0 remain unchanged, as do
 the stored default note 60, other notes and every modifier record. The complete
 snapshot also changes the UI parameter page from Source to Trig (omitted here).
 This is direct pitch-field evidence; it does not establish modifier precedence.
+
+## Single-track captures from 14 onward
+
+Each subset retains the project tag, one pattern's tag, metadata tag, length
+and track 8 record, the associated kit and node 804 tags, selector and parameter
+168 where present, plus the entire corresponding sequence. The full projects
+were compared before filtering. Provenance hashes refer to the full extracted
+record arrays and the unchanged subsets respectively.
+
+14 and 15 each contain 69 records from 4,243. In 14 a single tap on empty
+A03 step 3 adds sequence 39 event 20 with explicit pitch 60 and a tick at 240.
+15 changes only default_note from 60 to 62. Hardware still showed C6 and C5 on
+steps 1 and 3. Neither event inherited the new D5 default. These observations
+do not resolve notes with absent pitch fields and opaque modifiers.
+16–19 retain A03 track 8 (sequence 39). Step 4's empty yellow lock trig adds
+event 21 and its tick. AMP PAN 32R adds the same group modifier bytes on the
+yellow trig (group 3) and on step 3's note (group 2). At +1/384 the note moves
+five ticks later, leaving its group and locks intact and its old tick empty.
+The malformed pan cases in tests are synthetic. See the import notes for counts.
+20–23 retain A03 track 8. The per-track ½× setting changes byte 2 in the
+compact track. Existing ticks stay unchanged and the new D5 step 5 still lands
+at tick 480. VEL and maximum LEN are held on group 4, not event 22.
+24–27 isolate A03 track 8. The group 4 velocity from 24 survives to the
+user's readback of 63 in 27. A LEN edit changes the group's duration to 2.5.
+A NOTE edit changes the event pitch to 67. The switch to Multi Player changes
+the selector to 1 and adds parameter 86 (mapping 3) while keeping parameter
+168 at 0. Starting with 27 the selection also retains parameter 86 if present.
+The local capture folder for 22 was named after the original request for 63.
+A later readback indicated 64, so the fixture has a neutral name.
+28 retains A03 track 8 with Multi Player parameter 86 changed to 5. 29–31
+retain A02 track 8 (sequence 23). Subtracks 7 and 8 appear at ticks 720 and
+840 with explicit pitches 71 and 72, then event 20 receives raw velocity 127.
+The full snapshots also record unrelated mapping and sample inventory changes,
+documented in the import notes. No assets or mapping bodies are in the subsets.

@@ -96,5 +96,131 @@
     "source_records_sha256": "6a14256253eef2e52bcf0db8ee482858655aaf099eb623fe9f1685d7906f93db",
     "fixture_records": 284,
     "fixture_sha256": "9ec26952963a56c2ed387916adf9290ab6f0eba6d1a01900e6601908b4f2ffb4"
+  },
+  {
+    "checkpoint": "14-grid-note",
+    "source_records": 4243,
+    "source_records_sha256": "b0237dd910e247eac0fbc39caa67edd57ebb6a48f4c20540158764051a68c0e0",
+    "fixture_records": 69,
+    "fixture_sha256": "de7aa46128a61ea79587a970abecf515d56cec5d73b5d227820adcc5fa41cf79"
+  },
+  {
+    "checkpoint": "15-default-note",
+    "source_records": 4243,
+    "source_records_sha256": "0a5a8765096cbf2fed0814b3c6c2edb8ce799106d7dbec5a8c66f10327b518fb",
+    "fixture_records": 69,
+    "fixture_sha256": "d53630b28388308308c3ce8e7b5b18a7d452e69cb433c8011956f2dfdfd1e583"
+  },
+  {
+    "checkpoint": "16-lock",
+    "source_records": 4245,
+    "source_records_sha256": "ce1987b95f407e6fce7dc69ff434dd3dbfa88c1880ea5229f22480d67c157ba9",
+    "fixture_records": 71,
+    "fixture_sha256": "c8fe25d1bf741a0125cce03e29556f9251c8faabfab1b1339b38014fd328ab5b"
+  },
+  {
+    "checkpoint": "17-lock-pan",
+    "source_records": 4246,
+    "source_records_sha256": "1344dc64526e28eaedff8326f98a08c345cd39a23e7f887e942bfe7e28e5c2c2",
+    "fixture_records": 72,
+    "fixture_sha256": "27323e1540e375e33d0c55558edb8ea6f4ba6994ede8cb19df018d8bc6d7e235"
+  },
+  {
+    "checkpoint": "18-note-pan",
+    "source_records": 4247,
+    "source_records_sha256": "c6ed1e7b87d5f1f99ed78402de351774dca2e96a58d709c1bcdc5c686320cd93",
+    "fixture_records": 73,
+    "fixture_sha256": "5875495f6f811a425b84826490ad1b4f4c778147399feaacba478bfe2c37a24a"
+  },
+  {
+    "checkpoint": "19-microtiming",
+    "source_records": 4248,
+    "source_records_sha256": "66adcaedc9b2d353de75a537a4fdda1298d24f91c610a92e54e89256492f00a2",
+    "fixture_records": 74,
+    "fixture_sha256": "1abe83c72e8b78d2777663fb893989496399291923358ab1ba38e64491c45721"
+  },
+  {
+    "checkpoint": "20-half-speed",
+    "source_records": 4248,
+    "source_records_sha256": "0b7d89bace76c4e479a22e319903b21e1578e92daf75c7de796ec85fc0d26c19",
+    "fixture_records": 74,
+    "fixture_sha256": "94fad3ee4aa2581665c17c97a8b3a6555305ae9a95ca627c52048a2cea50d0c8"
+  },
+  {
+    "checkpoint": "21-new-default",
+    "source_records": 4250,
+    "source_records_sha256": "ad4a0060a71fd004e27734715afe86317a9725d104b1966927a440f6ba6b10a9",
+    "fixture_records": 76,
+    "fixture_sha256": "c6a7ab1a18193cd549ec95df75f74a78484344fd2b797c7c3c3bc2667eb92ab9"
+  },
+  {
+    "checkpoint": "22-group-velocity",
+    "source_records": 4251,
+    "source_records_sha256": "835b092c13f2566d05131de73fbb7bd7220a9a29137e3c241306403696fd3d20",
+    "fixture_records": 77,
+    "fixture_sha256": "714d2022823d746809dbdedb86cf86fd084e6da63ec103e3f70609eea8e5760b"
+  },
+  {
+    "checkpoint": "23-length128",
+    "source_records": 4251,
+    "source_records_sha256": "9b9140ec917c0dad18cfc172345de1f53000b13ff0a1a16eb70ec62263e83aaa",
+    "fixture_records": 77,
+    "fixture_sha256": "d24ea91d341e5cc675aa015c2714b352558171554ace7728527feee453382776"
+  },
+  {
+    "checkpoint": "24-velocity-check",
+    "source_records": 4251,
+    "source_records_sha256": "28abbbafa73dd88ee8311e33050e2ca9bb3afc3a3c717b6a2031e0d2f7e8fefb",
+    "fixture_records": 77,
+    "fixture_sha256": "35b26b7c6401333765933e953398d3c6ef86ca395646a25ebec09e33e08357c5"
+  },
+  {
+    "checkpoint": "25-length10",
+    "source_records": 4251,
+    "source_records_sha256": "8a860c03bb0572930207e61fa574401db7be33da2de63655e67b6e5cd1a379ee",
+    "fixture_records": 77,
+    "fixture_sha256": "dfb05761853f67e21afe6c4c7a50c3997f4c2c9e8dfc5810f916e5644b506c1d"
+  },
+  {
+    "checkpoint": "26-note-g5",
+    "source_records": 4251,
+    "source_records_sha256": "3df9eb87ffc751d41122648ea02c3e46b16148f9df0653425b2ff72708d38090",
+    "fixture_records": 77,
+    "fixture_sha256": "46902f683852cf4f060ad5734cdd643607b64b10dc6dfe01e14f1c2b3ef5d639"
+  },
+  {
+    "checkpoint": "27-multi-player",
+    "source_records": 4283,
+    "source_records_sha256": "ce8a6508fafa8090505e57c9d7c50fd0efb82f5f9760a77e14c01985eca48a9d",
+    "fixture_records": 78,
+    "fixture_sha256": "427157e2108b273273aa68f4bf974886f6b23d641100936c67c4beac30cdeece"
+  },
+  {
+    "checkpoint": "28-multi-change",
+    "source_records": 4299,
+    "source_records_sha256": "d265f8913fc547240991309c78cae01e79276f3467294521e4828c7a2a5c33f6",
+    "fixture_records": 78,
+    "fixture_sha256": "19591695191bd78f43567cce04203728bc21789b0e1941b5d99e2720376b0a37"
+  },
+  {
+    "checkpoint": "29-child7",
+    "source_records": 4270,
+    "source_records_sha256": "30263f4e1db073eac83783d210e2b608cab52b60321ac6d1d832fc100487cd28",
+    "fixture_records": 70,
+    "fixture_sha256": "66c32590fda38b3918dd35dd0de2d2fa3fbe6f7aed521d819d698a30b4e55df0"
+  },
+  {
+    "checkpoint": "30-child8",
+    "source_records": 4272,
+    "source_records_sha256": "ec9a7d992a869c99f5e0e50fa69b0746f86968af1a1fd17d489a978ee985d176",
+    "fixture_records": 72,
+    "fixture_sha256": "af849f568b3154396fd14a4edae15e9bdf7b470540a40f3c07b041ff6268cd18"
+  },
+  {
+    "checkpoint": "31-child-velocity",
+    "source_records": 4272,
+    "source_records_sha256": "cb69fb56c3589de61c1f77897b64b0ca33b6a70f045f31ab9aaa577a44e843a1",
+    "fixture_records": 72,
+    "fixture_sha256": "fb532cb4403c4e69854c978d9b85f0c8cb07cbe0580b6ca91c06f9c739e1edf8"
   }
 ]

@@ -1,10 +1,63 @@
-# Tonverk checkpoint — 2026-12-11
+# Tonverk checkpoint — 2026-12-12
 
 Branch: `codex/tonverk-project-import`, based on `0785d03` (merged PR #16).
 The kit-builder milestone is merged; this branch starts the read-only saved-project
 decoder. No release has been published or installed by this continuation.
 
-## Saved-project decoder
+## Latest controlled experiments
+
+Read the [December 12 comparisons](TONVERK-PROJECT-IMPORT-NOTES.md#controlled-follow-up--2026-12-12)
+before using the older capture history below. Full copies, hashes and logical
+record comparisons live under `local/tonverk-controlled-captures-20261212/`.
+The archived 13 baseline was verified again before these experiments.
+
+- 14–15 and 21: Single Player stores explicit grid pitches. A change from C5
+  to D5 left the original C6 and C5 intact. A new note picked up D5.
+- 16–19: a yellow trig adds a lock-only event without requiring any parameter
+  payload. AMP PAN 32R adds identical group data on a note or a yellow trig.
+  A +1/384 offset moves the note five ticks later and leaves its group intact.
+- 20–21: half speed changes one track byte. Existing ticks and the observed
+  120-tick spacing stay intact. Other playback ratios remain unverified.
+- 22–26: Single Player group velocity and duration floats are separate from
+  Subtracks per-event overrides. LEN 128 and 10 gave 32.0 and 2.5. The user
+  corrected the earlier velocity report. VEL 63 was read back after 27 and
+  matches the unchanged bytes in 24–27. D5→G5 changed just the event pitch.
+- 27: Multi Player uses explicit selector 1. A03 track 8 loaded 4 Toys
+  (mapping 3, parameter 86) without touching any sequence.
+- 28: changing to Anemone changes parameter 86 from 3 to 5. The next save
+  omits the previous mapping and its 30 sample references.
+- 29–31: A02 track 8 subtracks 7 and 8 store 71 and 72, completing the set
+  60/62/64/65/67/69/71/72. The user confirmed held VEL 63 on subtrack 7
+  step 7, stored as raw byte 127. The last full save has 4,272 records and
+  218 events. All new source/archive hashes matched before safe ejection.
+- A02 track 3 Chirp: the three saved notes without explicit pitch match
+  modifier candidates 67, 71 and 72 on subtracks 5, 7 and 8 at steps 9, 21
+  and 25. An extra red trig 3 in the working grid is absent from every
+  saved A02 (05–31). No cause assigned. The user revisited earlier projects.
+  Confirm the current state again before any hardware work.
+
+Validation on December 12 covered 2,384 passing workspace tests including
+38 snapshot tests, four Python refusal tests, all-target workspace Clippy
+with warnings denied, scoped formatting and whitespace. All 32 archived
+projects, extracted records and structural subsets passed hash and subset
+checks. The four-platform packaging run predates these experiments.
+
+**Next** — review the decoder changes, then build the 256-step parent/child
+model and versioned session migration. Keep the stored tick, group, event
+identity and modifier sources separate. Ambiguous overrides, unobserved speed
+ratios and a universal velocity conversion remain unresolved. No app importer,
+playback changes or native writes were introduced.
+
+### Starting the next session
+
+> Continue from the December 12 checkpoint on `codex/tonverk-project-import`.
+> Review the decoder and the model audit in TONVERK-PROJECT-IMPORT-NOTES.md.
+> Start the 256-step model, parent-scoped lanes and session migration. Test
+> two Subtracks parents and one pitched track through save/reopen, copy and
+> undo at steps 128, 129, 255 and 256. Preserve existing device limits and
+> local work. Keep the app session, hardware and multisample proposal untouched.
+
+## Saved-project decoder history — December 11
 
 - Draft [PR #17](https://github.com/zooloo303/digi-roll-studio/pull/17) contains
   the decoder foundation. Its [four-platform rehearsal at 4c2708b](https://github.com/zooloo303/digi-roll-studio/actions/runs/48896591985)
@@ -35,7 +88,7 @@ override and non-default duration/velocity. Native late-page captures are now
 verified below. Keep multisample
 authoring as an independent follow-up.
 
-### Controlled capture in progress
+### Controlled captures 00–13
 
 The user reconfirmed normal mode, idle, `DRS Import Snapshot` loaded and track 8
 available, then saved `DRS Decode 00` and enabled USB Disk Mode. Copied all eight
@@ -313,7 +366,7 @@ Hardware tests are manual and separate from these results. The full-suite check
 also exposed an existing order-dependent generator test; that test now pins its
 PartIds using the existing helper, without changing production generation.
 
-## Recommended next session
+## Earlier handoff — December 11
 
 Review/import continuation, 2026-12-11:
 
@@ -346,7 +399,7 @@ Review/import continuation, 2026-12-11:
    associations and timing. Extend the 256-step/parent-scoped model only after
    those read-only comparisons. Live pattern access remains a separate gate.
 
-Suggested opening prompt:
+Historical opening prompt (superseded by the December 12 handoff):
 
 > Continue Tonverk from TONVERK-STATUS.md on codex/tonverk-project-import.
 > Preserve app/local work. Use the read-only V19 decoder and obtain controlled

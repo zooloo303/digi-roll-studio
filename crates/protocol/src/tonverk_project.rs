@@ -122,7 +122,8 @@ impl Snapshot {
                 for track in self.ids(&format!("{p}/data/tracks"), 5) {
                     let key = format!("{p}/data/tracks/{track:05}");
                     let value = self.records.get(&key);
-                    let candidate = value.and_then(|v| track_sequence_candidate(v));
+                    let track_data = value.and_then(|v| compact_track(v));
+                    let candidate = track_data.map(|(id, _)| id);
                     if candidate.is_none() {
                         out.warn(
                             &key,
@@ -139,6 +140,7 @@ impl Snapshot {
                     pattern.tracks.push(PatternTrackInfo {
                         physical_index: track,
                         sequence_candidate: candidate,
+                        speed_candidate: track_data.map(|(_, speed)| speed),
                     });
                 }
             }
@@ -168,18 +170,22 @@ impl Snapshot {
                     // Missing selectors never imply the default machine.
                     let machine_candidate = match selector {
                         Some(0.0) => Some(SrcMachineCandidate::SinglePlayer),
+                        Some(1.0) => Some(SrcMachineCandidate::MultiPlayer),
                         Some(2.0) => Some(SrcMachineCandidate::Subtracks),
                         _ => None,
                     };
-                    let mapping = self.scalar_f32(&format!("{np}/data/parameters/00168"), &mut out);
-                    let mapping_candidate =
-                        if machine_candidate == Some(SrcMachineCandidate::Subtracks) {
-                            mapping
-                                .filter(|v| *v >= 0.0 && *v < u32::MAX as f32 && v.fract() == 0.0)
-                                .map(|v| v as u32)
-                        } else {
-                            None
-                        };
+                    // Inactive machines can leave their previous mapping behind.
+                    let mapping_parameter = match machine_candidate {
+                        Some(SrcMachineCandidate::MultiPlayer) => Some(86),
+                        Some(SrcMachineCandidate::Subtracks) => Some(168),
+                        _ => None,
+                    };
+                    let mapping_candidate = mapping_parameter
+                        .and_then(|id| {
+                            self.scalar_f32(&format!("{np}/data/parameters/{id:05}"), &mut out)
+                        })
+                        .filter(|v| *v >= 0.0 && *v < u32::MAX as f32 && v.fract() == 0.0)
+                        .map(|v| v as u32);
                     if mapping_candidate.is_some_and(|m| !out.mapping_ids.contains(&m)) {
                         out.warn(
                             &np,
@@ -215,7 +221,7 @@ impl Snapshot {
             }
             out.samples.push(SampleInfo { id, path });
         }
-        out.warn("/project", "partial_decoder", "Association and event-layout interpretations are partial and capture-scoped; modifiers and mappings stay opaque. This inventory is not editable or playable");
+        out.warn("/project", "partial_decoder", "Partial capture-scoped inventory. Unknown modifiers and mapping bodies stay opaque. This inventory is not editable or playable");
         out
     }
 
@@ -284,6 +290,11 @@ impl Snapshot {
         let mut seq = SequenceInfo {
             id,
             length_ticks: None,
+            default_note: None,
+            event_modifier_ids: Vec::new(),
+            group_modifier_ids: Vec::new(),
+            group_pan_candidates: Vec::new(),
+            group_note_candidates: Vec::new(),
             default_velocity_raw: None,
             default_note_duration_ticks: None,
             events: Vec::new(),
@@ -310,6 +321,31 @@ impl Snapshot {
                 "Missing or invalid sequence length; no default substituted",
             ));
         }
+        let note_key = format!("{p}/data/default_note");
+        if let Some(value) = self.records.get(&note_key) {
+            match value.as_slice() {
+                [pitch] if *pitch <= 127 => seq.default_note = Some(*pitch),
+                _ => diagnostics.push(Diagnostic::new(
+                    &note_key,
+                    "invalid_scalar",
+                    "Expected a single note number in 0..=127",
+                )),
+            }
+        }
+        seq.event_modifier_ids = self.ids(&format!("{p}/data/event_modifiers"), 10);
+        seq.group_modifier_ids = self.ids(&format!("{p}/data/group_modifiers"), 5);
+        for &group in &seq.group_modifier_ids {
+            let key = format!("{p}/data/group_modifiers/{group:05}");
+            let Some(data) = self.records.get(&key) else {
+                continue;
+            };
+            if let Some(raw_value) = single_pan_lock(data) {
+                seq.group_pan_candidates
+                    .push(GroupPanCandidate { group, raw_value });
+            } else if let Some(modifier) = group_note_modifier(group, data) {
+                seq.group_note_candidates.push(modifier);
+            }
+        }
         seq.default_velocity_raw = self
             .records
             .get(&format!("{p}/data/default_velocity"))
@@ -334,7 +370,21 @@ impl Snapshot {
                     None
                 }
             };
-            seq.events.push(EventInfo { id: eid, candidate });
+            let modifier_pitch_candidate = match candidate.as_ref().map(|c| &c.shape) {
+                Some(EventShape::NoteCandidate {
+                    explicit_pitch: None,
+                    ..
+                }) => self
+                    .records
+                    .get(&format!("{p}/data/event_modifiers/{eid:010}"))
+                    .and_then(|data| event_modifier_pitch(data)),
+                _ => None,
+            };
+            seq.events.push(EventInfo {
+                id: eid,
+                candidate,
+                modifier_pitch_candidate,
+            });
         }
         let events: BTreeMap<_, _> = seq.events.iter().map(|e| (e.id, e)).collect();
         let mut references = BTreeMap::<u32, usize>::new();
@@ -428,6 +478,8 @@ pub struct PatternInfo {
 pub struct PatternTrackInfo {
     pub physical_index: u32,
     pub sequence_candidate: Option<u16>,
+    /// Per-track playback rate. Stored note positions remain in source ticks.
+    pub speed_candidate: Option<f32>,
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct KitInfo {
@@ -447,6 +499,7 @@ pub struct SrcNodeInfo {
 #[serde(rename_all = "snake_case")]
 pub enum SrcMachineCandidate {
     SinglePlayer,
+    MultiPlayer,
     Subtracks,
 }
 #[derive(Debug, Clone, Serialize)]
@@ -458,6 +511,13 @@ pub struct SampleInfo {
 pub struct SequenceInfo {
     pub id: u32,
     pub length_ticks: Option<u32>,
+    /// Stored separately. An absent event pitch can also have modifiers.
+    pub default_note: Option<u8>,
+    /// Keys only. Presence does not imply a pitch override or an active lock.
+    pub event_modifier_ids: Vec<u32>,
+    pub group_modifier_ids: Vec<u32>,
+    pub group_pan_candidates: Vec<GroupPanCandidate>,
+    pub group_note_candidates: Vec<GroupNoteCandidate>,
     pub default_velocity_raw: Option<u8>,
     /// Stored default, separate from per-event overrides. No effective duration
     /// or special/infinite-value interpretation is inferred.
@@ -465,10 +525,26 @@ pub struct SequenceInfo {
     pub events: Vec<EventInfo>,
     pub ticks: Vec<TickInfo>,
 }
+/// Only the single AMP PAN layout captured on track 8. No display conversion.
+#[derive(Debug, Clone, Serialize)]
+pub struct GroupPanCandidate {
+    pub group: u32,
+    pub raw_value: f32,
+}
+/// Group overrides are floats, distinct from event bytes and tick counts.
+#[derive(Debug, Clone, Serialize)]
+pub struct GroupNoteCandidate {
+    pub group: u32,
+    pub duration_raw: Option<f32>,
+    pub velocity_raw: Option<f32>,
+}
 #[derive(Debug, Clone, Serialize)]
 pub struct EventInfo {
     pub id: u32,
     pub candidate: Option<EventCandidate>,
+    /// Observed on Chirp notes with absent explicit pitch. This never
+    /// resolves conflicting sources or turns a lock-only event into a note.
+    pub modifier_pitch_candidate: Option<u8>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EventCandidate {
@@ -594,6 +670,71 @@ fn compact_tick(data: &[u8]) -> Result<Vec<u32>, &'static str> {
     Ok(ids)
 }
 
+fn modifier_scalar(data: &[u8]) -> Option<(Option<f32>, &[u8])> {
+    match data {
+        [0, rest @ ..] => Some((None, rest)),
+        [1, 0, 0, a, b, c, d, rest @ ..] => {
+            let value = f32::from_le_bytes([*a, *b, *c, *d]);
+            value.is_finite().then_some((Some(value), rest))
+        }
+        _ => None,
+    }
+}
+
+fn event_modifier_pitch(data: &[u8]) -> Option<u8> {
+    // Only the three-scalar shape seen in A02 sequence 18. A different
+    // modifier layout on a lock trig also contains a pitch-like float.
+    let rest = data.strip_prefix(&[2, 0, 0, 0, 0])?;
+    let (Some(duration), rest) = modifier_scalar(rest)? else {
+        return None;
+    };
+    let (Some(pitch), rest) = modifier_scalar(rest)? else {
+        return None;
+    };
+    let (Some(velocity), tail) = modifier_scalar(rest.strip_prefix(&[0; 7])?)? else {
+        return None;
+    };
+    (tail == [0]
+        && duration > 0.0
+        && (0.0..=1.0).contains(&velocity)
+        && (0.0..=127.0).contains(&pitch)
+        && pitch.fract() == 0.0)
+        .then_some(pitch as u8)
+}
+
+fn group_note_modifier(group: u32, data: &[u8]) -> Option<GroupNoteCandidate> {
+    // 22→23 adds the optional duration before the existing velocity.
+    // Accept only observed tags and require full consumption, including the
+    // empty parameter list. No search for floats inside unknown payloads.
+    let rest = data.strip_prefix(&[2, 0, 0, 0, 0])?;
+    let (duration_raw, rest) = modifier_scalar(rest)?;
+    let rest = rest.strip_prefix(&[0; 8])?;
+    let (velocity_raw, rest) = modifier_scalar(rest)?;
+    if rest != [0]
+        || (duration_raw.is_none() && velocity_raw.is_none())
+        || duration_raw.is_some_and(|d| d <= 0.0)
+        || velocity_raw.is_some_and(|v| !(0.0..=1.0).contains(&v))
+    {
+        return None;
+    }
+    Some(GroupNoteCandidate {
+        group,
+        duration_raw,
+        velocity_raw,
+    })
+}
+
+fn single_pan_lock(data: &[u8]) -> Option<f32> {
+    // 17 and 18 store identical group modifiers on a lock trig and a note.
+    // Match the whole observed header, including the track-specific bytes.
+    // Other parameter combinations, counts and targets stay opaque.
+    let raw = data.strip_prefix(&[
+        2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0xa4, 6, 1, 0x26, 0, 0,
+    ])?;
+    let value = f32::from_le_bytes(raw.try_into().ok()?);
+    (0.0..=1.0).contains(&value).then_some(value)
+}
+
 fn compact_event(data: &[u8]) -> Result<EventCandidate, &'static str> {
     let mut c = Cursor::new(data)?;
     let shape = match c.byte()? {
@@ -640,12 +781,13 @@ fn compact_sample_path(data: &[u8]) -> Result<String, &'static str> {
     Ok(path.into())
 }
 
-fn track_sequence_candidate(data: &[u8]) -> Option<u16> {
+fn compact_track(data: &[u8]) -> Option<(u16, f32)> {
     // A deliberately narrow shape match, not a last-byte heuristic for arbitrary
     // future records. The 32 mask bytes and observed flag at byte 61 can vary.
     // That flag changed during Subtracks→Single Player; its meaning is unresolved.
     if data.len() != 66
-        || data[..5] != [2, 1, 1, 1, 0]
+        || data[..2] != [2, 1]
+        || data[3..5] != [1, 0]
         || data[5] != 19
         || &data[6..25] != b"bitvec::order::Lsb0"
         || data[25..29] != [8, 0, 128, 2]
@@ -655,5 +797,11 @@ fn track_sequence_candidate(data: &[u8]) -> Option<u16> {
     {
         return None;
     }
-    Some(u16::from(data[65]))
+    // 19→20 changes byte 2 alone. Do not extrapolate to other ratios.
+    let speed = match data[2] {
+        1 => 1.0,
+        2 => 0.5,
+        _ => return None,
+    };
+    Some((u16::from(data[65]), speed))
 }
