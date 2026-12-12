@@ -479,6 +479,8 @@ impl Source {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pattern {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tonverk_origin: Option<crate::tonverk_import::Origin>,
     pub name: String,
     /// 50..=80, as the box stores it.
     pub swing: u8,
@@ -517,6 +519,7 @@ impl Pattern {
             })
             .collect();
         Self {
+            tonverk_origin: None,
             name: String::from("Pattern"),
             swing: 50,
             tracks,
@@ -548,7 +551,8 @@ impl Pattern {
     /// only, so this is the definition of "free" it refuses to overwrite
     /// without being told to.
     pub fn is_blank(&self) -> bool {
-        self.source.is_none()
+        self.tonverk_origin.is_none()
+            && self.source.is_none()
             && self
                 .tracks
                 .iter()
@@ -576,6 +580,7 @@ pub enum ModelError {
         expected: usize,
         found: usize,
     },
+    InvalidSnapshot(String),
     UnknownModel(String),
 }
 
@@ -600,6 +605,7 @@ impl std::fmt::Display for ModelError {
                 "device {device:?} is a {model_key}, which has {expected} tracks, \
                  but a pattern carries {found}"
             ),
+            Self::InvalidSnapshot(reason) => write!(f, "Invalid Tonverk source — {reason}"),
             Self::UnknownModel(key) => write!(f, "no device model named {key:?}"),
         }
     }

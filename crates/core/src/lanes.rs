@@ -31,6 +31,9 @@ pub struct LaneAddress {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SequenceSource {
+    /// Stable across moves and copies, even between two native projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_id: Option<String>,
     pub sequence_id: u32,
     pub length_ticks: u32,
     pub default_note: Option<u8>,
@@ -52,6 +55,9 @@ pub enum ObservedSpeed {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EventSource {
+    /// Stable across moves and copies, even between two native projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_id: Option<String>,
     pub sequence_id: u32,
     pub event_id: u32,
     pub schedule_ticks: u32,

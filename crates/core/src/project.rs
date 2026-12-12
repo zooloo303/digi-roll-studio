@@ -45,13 +45,18 @@ impl Project {
     fn minimum_format(session: &Session, writing: bool) -> u32 {
         // Older rolls allowed notes past the loop. Accept those in v1/v2,
         // then gate a new save containing late Tonverk positions.
-        if session.devices.iter().any(|d| {
-            let late_notes = writing && d.model == &crate::device::TONVERK;
-            d.patterns
-                .iter()
-                .flat_map(|p| p.tracks())
-                .any(|t| t.requires_v3(late_notes))
-        }) {
+        if !session.tonverk_sources.is_empty()
+            || session.devices.iter().any(|d| {
+                if d.patterns.iter().any(|p| p.tonverk_origin.is_some()) {
+                    return true;
+                }
+                let late_notes = writing && d.model == &crate::device::TONVERK;
+                d.patterns
+                    .iter()
+                    .flat_map(|p| p.tracks())
+                    .any(|t| t.requires_v3(late_notes))
+            })
+        {
             3
         } else if session.tonverk_kit.is_some() {
             2

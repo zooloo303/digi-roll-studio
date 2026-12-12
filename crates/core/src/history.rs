@@ -7,7 +7,7 @@
 // ## What an undo step contains: the music, and nothing else
 //
 // A [`Content`] snapshot holds every device's pattern slots and the offline
-// Tonverk kit draft (an Arc with file references, never audio bytes). Notes,
+// Tonverk kit draft and imported snapshots (shared Arcs, no audio). Notes,
 // lengths, scales, swing, PROB, p-lock lanes, kit mappings and the per-track
 // studio fields are undoable, and these are not:
 //
@@ -67,6 +67,7 @@ pub const HISTORY_MAX: usize = 100;
 pub struct Content(
     Vec<(DeviceId, Vec<Arc<Pattern>>)>,
     Option<Arc<crate::tonverk_kit::KitDraft>>,
+    crate::tonverk_import::Sources,
 );
 
 impl Content {
@@ -74,6 +75,7 @@ impl Content {
         Self(
             session.devices.iter().map(|d| (d.id, d.patterns.clone())).collect(),
             session.tonverk_kit.clone(),
+            session.tonverk_sources.clone(),
         )
     }
 
@@ -84,6 +86,7 @@ impl Content {
     /// pattern that was edited is compared note by note.
     pub fn matches(&self, session: &Session) -> bool {
         self.1 == session.tonverk_kit
+            && (Arc::ptr_eq(&self.2, &session.tonverk_sources) || self.2 == session.tonverk_sources)
             && self.0.len() == session.devices.len()
             && self.0.iter().zip(&session.devices).all(|((id, patterns), device)| {
                 *id == device.id
@@ -105,6 +108,8 @@ impl Content {
     pub fn restore(&self, session: &mut Session) -> bool {
         let mut changed = self.1 != session.tonverk_kit;
         session.tonverk_kit = self.1.clone();
+        changed |= self.2 != session.tonverk_sources;
+        session.tonverk_sources = self.2.clone();
         for (id, patterns) in &self.0 {
             let Some(device) = session.device_mut(*id) else { continue };
             if device.patterns.len() != patterns.len() {

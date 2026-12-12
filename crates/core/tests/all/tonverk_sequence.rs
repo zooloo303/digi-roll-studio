@@ -214,6 +214,7 @@ fn captured_shared_tick_keeps_distinct_source_ids_and_overrides() {
         note.velocity = display;
         note.source = Some(Arc::new(NoteSource {
             event: EventSource {
+                snapshot_id: None,
                 sequence_id: seq.id,
                 event_id: e.id,
                 schedule_ticks: c.schedule_ticks,
@@ -254,6 +255,7 @@ fn note_provenance_and_lock_only_trigs_survive_out_of_loop_paste_and_edits() {
     track.length_steps = 128;
     let tv = track.tonverk.as_mut().unwrap();
     tv.source = Some(SequenceSource {
+        snapshot_id: None,
         sequence_id: 39,
         length_ticks: 30720,
         default_note: Some(62),
@@ -262,6 +264,7 @@ fn note_provenance_and_lock_only_trigs_survive_out_of_loop_paste_and_edits() {
         speed: Some(ObservedSpeed::Half),
     });
     let event = EventSource {
+        snapshot_id: None,
         sequence_id: 39,
         event_id: 20,
         schedule_ticks: 245,
@@ -277,6 +280,7 @@ fn note_provenance_and_lock_only_trigs_survive_out_of_loop_paste_and_edits() {
     tv.lock_trigs.push(LockTrig {
         step: 255.0,
         source: Some(Arc::new(EventSource {
+            snapshot_id: None,
             event_id: 21,
             group: Some(3),
             schedule_ticks: 360,

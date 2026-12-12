@@ -4,6 +4,108 @@ Branch: `codex/tonverk-project-import`, based on `0785d03` (merged PR #16).
 The kit-builder milestone is merged; this branch starts the read-only saved-project
 decoder. No release has been published or installed by this continuation.
 
+## P2 complete — read-only saved-project import, December 12
+
+Built on `cf7f7d6` and `ba5bc8a`. In **Setup → + Add a box**, add a Tonverk
+if the session has none. No port binding is required. In **Session → Import
+Tonverk Project**, choose a local copied project folder, an extracted
+`records.json`, or a previously embedded snapshot. Review the coverage and
+track details, pick a Tonverk and select destinations or Skip per pattern.
+Import while stopped. Use the scene slot picker to view the imported pattern.
+[Reader setup and verification](tools/TONVERK-PROJECT-READER.md) covers the
+optional Python dependency for folders. JSON and embedded sources work without it.
+
+- [App workflow](crates/app/src/ui/tonverk_project.rs) builds a preview off the
+  UI thread. [Core conversion](crates/core/src/tonverk_import.rs) rechecks
+  the device ID and every slot on Apply. Only untouched slots qualify. A name,
+  route, mute or length edit protects even an empty slot. The entire selection
+  applies atomically in one undo step. Scenes, tempo, device ports and the
+  standalone kit draft stay unchanged.
+- Format 3 embeds all logical key/value records once per SHA-256 fingerprint,
+  including skipped patterns, opaque data, sample paths and mapping bodies.
+  Consider those paths private when sharing sessions. Audio and database files
+  stay external. Reopen verifies checksums and source references. Undo, redo
+  and recovery carry the source along with the editable music. Save As keeps
+  the older session file available to earlier builds.
+- The importer follows compact track references and the verified A01–A03 kit
+  associations. It uses explicit machine selectors 0/1/2 and only the active
+  mapping field (86 for Multi Player, 168 for Subtracks). Zero is valid.
+  Missing mapping bodies are flagged. Single Player sample assignment remains
+  unknown. Other slots keep their source without guessing kit allocation.
+  Bus, send and mix sequences retain timing and raw records only.
+- Source ticks use the observed 120-tick grid. Speed 1× or ½× stays separate.
+  Notes use a grid anchor plus signed microtiming. A03 T8 event 20 keeps
+  tick 245, group 2 and a +5/120 offset. Lock trigs stay distinct, even without
+  a parameter. Group PAN and other automation are preserved without generating
+  p-lock values. Missing, multiply referenced, opaque or contradictory events
+  and positions beyond the 256-step editor stay in the embedded source with
+  diagnostics. No default pitch is substituted.
+
+### Native acceptance
+
+Re-read **all 32 complete saved folders** from both December archives using
+the app's isolated folder reader. Compared every logical record to each
+archived extraction. Checked the 258 native files and 32 JSON files against
+their hash receipts. Across those saves, **5,669 event instances** produced
+4,904 child notes, 589 main-lane notes and 176 lock trigs. All 80 out-of-loop
+instances survived. The offline test checks the complete set of sequence ID,
+event ID and stored tick triples after undo/redo and format 3 save/reopen,
+rejecting duplicates. Counts include repeated material across saves.
+
+**31-child-velocity** has 4,272 records and 218 events. All 218 have model
+entries. The last column below counts a subset of the main notes.
+
+| Pattern | Child notes | Main notes | Lock trigs | Total | Outside loop |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A01 | 67 | 2 | 2 | 71 | 1 |
+| A02 | 69 | 2 | 2 | 73 | 1 |
+| A03 | 47 | 24 | 3 | 74 | 1 |
+| Total | 183 | 28 | 7 | 218 | 3 |
+
+- A02 T8 has all eight children on sequence 23, mapping 0. At step 129,
+  children 1 and 4 keep raw velocities 2 and 255 (display 1 and 127).
+  Child 1 step 1 retains raw 129 and 1,200 ticks. Child 7 step 7 retains
+  raw 127 (display 63). A03 T8 is Multi Player with mapping 5 and 22 notes.
+- Each T2 has two explicit notes and one lock trig but no explicit selector.
+  The machine stays Unknown and the track starts muted. Event 2 stays at
+  tick 15,360, step 129 of a 128-step loop, in all three patterns.
+- Nine T3 notes use the observed Chirp modifier candidates 67/71/72 for
+  children 5/7/8. Only A02 had direct grid readback. Identical copied records
+  use the same placement. No fourth note was added. Audible modifier precedence
+  remains unverified. Three T1 lock trigs are held on their parents because
+  their child scope is unknown.
+- Only measured velocity pairs and group values receive display conversions.
+  The 51 T1 velocity bytes 145/172/174/175/177 use a flagged DRS placeholder
+  of 100. The three T2 boundary notes with group duration 16.0 use a flagged
+  one-step placeholder. Event and group conflicts also receive placeholders.
+  The editor uses finite tick durations within the grid, including the stored
+  450-tick default as 3.75 steps. This is a timing projection. Event modifiers,
+  special durations, conditions, routing and sound recall can affect hardware
+  playback. All raw records survive for later interpretation.
+
+### Checks and next milestone
+
+- 2,411 workspace tests passed. The one opt-in archive test also passed
+  separately. Tests include all 32 committed controlled subsets, the original
+  structural fixture, synthetic corruption, a headless egui Apply click and
+  isolated recovery after an edit. The first sandbox run blocked macOS port
+  enumeration. The full rerun passed with OS port-list access. No MIDI messages,
+  live device connection, running app changes, installation or release.
+- All-target workspace Clippy with warnings denied, five Python tests, scoped
+  rustfmt and whitespace checks passed. Workspace-wide `cargo fmt --all -- --check`
+  still reports pre-existing differences in 184 files. Comparing the touched
+  Rust files against `cf7f7d6` found no new formatting differences.
+- **Next — P3**. Add a parent picker, child Drum Steps and addressed playback
+  and recording. Keep source values and editable values distinct. Before
+  extending conversions, use a disposable copy in a separately authorized
+  hardware session. Read held VEL on A01 T1 child 3 steps 1 and 13, child 5
+  steps 3 and 11 and child 8 step 3 (raw 172, 175, 174, 177 and 145). Save a
+  baseline and change one held value per save. On a separate Single Player
+  track, compare the same held trig at LEN 10, 64 and 128, changing only LEN.
+  Verify whether 64 produces group 16.0. Read T2's machine before an isolated
+  machine switch and switch back to test the missing selector. These checks
+  can proceed independently of the P3 editor.
+
 ## Sequencing model and session migration — December 12
 
 Local continuation on top of `ba5bc8a`. The decoder and native records are
@@ -49,7 +151,7 @@ The mixed desk and editing tests use synthetic sessions.
   packaging or release. The user's working session and multisample proposal
   were left alone.
 
-**Next** — P2 is a separate saved-project conversion step. Preserve opaque
+**Historical handoff before P2** — P2 is a separate saved-project conversion step. Preserve opaque
 records in the immutable snapshot and report unresolved events. P3 still needs
 parent selection, child Drum Steps and Kit Builder controls, addressed
 playback and recording. The current app protects nested parents from flat

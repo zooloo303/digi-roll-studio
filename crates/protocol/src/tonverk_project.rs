@@ -26,6 +26,31 @@ pub struct Snapshot {
     records: BTreeMap<String, Vec<u8>>,
 }
 
+// Format 3 embeds the same lossless record array as the offline bridge.
+// Reopening a session must pass the same key, hex and size checks.
+impl Serialize for Snapshot {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.records.iter().map(|(key, bytes)| {
+            const HEX: &[u8] = b"0123456789abcdef";
+            let mut value_hex = String::with_capacity(bytes.len() * 2);
+            for &b in bytes {
+                value_hex.push(HEX[(b >> 4) as usize] as char);
+                value_hex.push(HEX[(b & 15) as usize] as char);
+            }
+            RawRecord {
+                key: key.clone(),
+                value_hex,
+            }
+        }))
+    }
+}
+
+impl<'de> Deserialize<'de> for Snapshot {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::from_records(Vec::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
 impl Snapshot {
     pub fn from_json(text: &str) -> Result<Self, String> {
         if text.len() > MAX_SNAPSHOT_BYTES {
@@ -67,15 +92,7 @@ impl Snapshot {
     /// Export the exact keys/value bytes, including unknown versions and fields.
     /// JSON whitespace, ordering and hex-letter case are not source semantics.
     pub fn to_json(&self) -> Result<String, String> {
-        let records: Vec<_> = self
-            .records
-            .iter()
-            .map(|(k, v)| RawRecord {
-                key: k.clone(),
-                value_hex: v.iter().map(|b| format!("{b:02x}")).collect(),
-            })
-            .collect();
-        serde_json::to_string_pretty(&records).map_err(|e| e.to_string())
+        serde_json::to_string_pretty(self).map_err(|e| e.to_string())
     }
 
     pub fn inspect(&self) -> Inventory {
@@ -118,7 +135,12 @@ impl Snapshot {
                         self.scalar_u32(&format!("{meta}/data/pattern_length"), &mut out);
                 }
                 // Observed for A01–A03; a general positional binding is still provisional.
-                pattern.kit_candidate = kit_ids.contains(&id).then_some(id);
+                pattern.kit_candidate = (self
+                    .records
+                    .get(&format!("{BASE}/kits/{id:05}/tag"))
+                    .map(Vec::as_slice)
+                    == Some(b"KitV2"))
+                .then_some(id);
                 for track in self.ids(&format!("{p}/data/tracks"), 5) {
                     let key = format!("{p}/data/tracks/{track:05}");
                     let value = self.records.get(&key);

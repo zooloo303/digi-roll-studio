@@ -1,8 +1,28 @@
 # Read-only Tonverk project research tools
 
-This milestone inventories a copied **ProjectV19** snapshot. It does not load
-music into the DRS session, play it, write a project, or access MIDI. The running
-app can remain open. Multisample authoring and 256-step editing are separate.
+## Import into Digi Roll Studio
+
+Choose **Session → Import Tonverk Project**. You can preview a copied local
+ProjectV19 folder or the extracted `records.json` described below. For the latter,
+DRS reads JSON directly. Source records embedded in a saved DRS session can be
+previewed again from the same menu. No native database, asset or MIDI access
+is required to reopen. Use **Setup → + Add a box → Tonverk** for an offline
+destination. The app offers only untouched slots and checks them again when
+applying the selection. Undo restores the previous contents and source list.
+
+The optional folder reader runs the bundled Python script with isolated imports
+and bytecode writes disabled. It uses `python3` or the interpreter named by
+`DRS_TONVERK_PYTHON`. Point that variable at the absolute path of the pinned
+virtual environment's Python before launching the app. The reader expects a
+flat local copy, at most 4,096 files and 512 MiB. It streams verified JSON
+to the preview via `--stdout`. The Rust reader limits snapshots to 64 MiB.
+Use a trusted local copy. No repairs, card discovery or asset loading.
+
+The preview covers the whole source. Skipping a pattern omits it from the
+editable slots. Format 3 retains the full snapshot, including original stored
+paths. See [P2 results and fidelity limits](../TONVERK-STATUS.md) before
+sharing or playing an imported session. The older inspector notes below
+describe the history of the decoder.
 
 ## Extract from a copied project
 
@@ -11,9 +31,9 @@ and WAL files. Never select an individual SST or the live `.system` database.
 The user must save and copy from hardware after confirming its current state;
 these commands do not retrieve unsaved hardware work.
 
-The Python bridge is a **development dependency only**, pinned to the reader
-used on the captured OS 1.5.1 project. It is not a shipping-app dependency and
-has not completed a Windows/Linux native-database compatibility spike.
+The Python bridge is optional and pinned to the reader used on the captured
+OS 1.5.1 project. Direct folder import was validated on macOS. Windows and
+Linux native database reads remain untested.
 
 ```sh
 python3 -m venv local/tonverk-reader-venv
@@ -65,6 +85,15 @@ unknown fields and schema versions. JSON formatting/order is not preserved.
 root versions produce no interpreted patterns/sequences. Unsupported child
 versions or compact layouts remain opaque; no defaults or empty music are
 invented to fill gaps. The summary is not a replacement for the raw snapshot.
+
+The private acceptance test uses the app reader on both December capture
+directories. It requires the full local archives. The normal workspace suite
+uses only the committed structural fixtures.
+
+```sh
+DRS_TONVERK_PYTHON="$PWD/local/tonverk-reader-venv/bin/python" \
+  cargo test --offline -p digi_roll_studio --test all tonverk_project_archives -- --ignored --nocapture
+```
 
 ## Original one-pattern capture
 

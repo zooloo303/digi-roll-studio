@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tonverk_snapshot import extract, inventory, validate_paths
+from tonverk_snapshot import extract, inventory, read_snapshot, validate_paths
 
 
 class SnapshotRefusals(unittest.TestCase):
@@ -39,7 +39,18 @@ class SnapshotRefusals(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertEqual(inventory(self.source), before)
 
+    def test_stream_refuses_system_database_and_nested_folders(self):
+        system = self.root / ".system"
+        system.mkdir()
+        with self.assertRaisesRegex(ValueError, "local storage"):
+            read_snapshot(system)
+        (self.source / "CURRENT").write_text("MANIFEST-1")
+        (self.source / "nested").mkdir()
+        with self.assertRaisesRegex(ValueError, "nested"):
+            read_snapshot(self.source)
+
     def test_symlinked_database_file_is_refused_before_open(self):
+        (self.source / "CURRENT").write_text("MANIFEST-1")
         target = self.root / "external"
         target.write_bytes(b"do not follow")
         try:
