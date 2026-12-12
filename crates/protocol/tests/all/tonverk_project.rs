@@ -1,8 +1,133 @@
 //! Native structural oracle: OS 1.5.1 capture, not an encoder round trip.
-//! Synthetic corruption and late-page cases are explicitly separate below.
+//! Controlled native late-page captures and synthetic corruption cases are separate.
 use digi_protocol::tonverk_project::{EventShape, GridPosition, RawRecord, Snapshot};
 
 const FIXTURE: &str = include_str!("../fixtures/tonverk-os151-project-v19-structure.json");
+const CONTROLLED: [&str; 5] = [
+    include_str!("../fixtures/tonverk-os151-controlled/00-baseline.json"),
+    include_str!("../fixtures/tonverk-os151-controlled/01-first-note.json"),
+    include_str!("../fixtures/tonverk-os151-controlled/02-second-note.json"),
+    include_str!("../fixtures/tonverk-os151-controlled/03-length.json"),
+    include_str!("../fixtures/tonverk-os151-controlled/04-boundary-notes.json"),
+];
+
+#[test]
+fn tonverk_project_controlled_native_checkpoints_retain_track8_sequence() {
+    // Hardware oracle: successive user saves on A01, not generated records.
+    for (index, (events, ticks, length)) in [
+        (0, 0, 3840),
+        (1, 1, 3840),
+        (2, 2, 3840),
+        (16, 16, 30720),
+        (20, 19, 30720),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let snapshot = Snapshot::from_json(CONTROLLED[index]).unwrap();
+        let inv = snapshot.inspect();
+        assert_eq!(inv.patterns.len(), 1);
+        assert_eq!(inv.patterns[0].id, 0);
+        assert_eq!(inv.patterns[0].length_ticks, Some(3840));
+        assert_eq!(inv.patterns[0].tracks.len(), 1);
+        assert_eq!(inv.patterns[0].tracks[0].physical_index, 7);
+        assert_eq!(inv.patterns[0].tracks[0].sequence_candidate, Some(7));
+        assert_eq!(inv.sequences.len(), 1);
+        let seq = &inv.sequences[0];
+        assert_eq!(seq.id, 7);
+        assert_eq!(seq.length_ticks, Some(length));
+        assert_eq!(seq.events.len(), events);
+        assert_eq!(seq.ticks.len(), ticks);
+        assert!(seq.events.iter().all(|e| e.candidate.is_some()));
+        assert_eq!(inv.diagnostics.len(), 1);
+        assert_eq!(inv.diagnostics[0].code, "partial_decoder");
+        assert_eq!(
+            Snapshot::from_json(&snapshot.to_json().unwrap()).unwrap(),
+            snapshot
+        );
+    }
+}
+
+#[test]
+fn tonverk_project_controlled_native_autocopy_keeps_the_two_child_pitches() {
+    let inv = Snapshot::from_json(CONTROLLED[3]).unwrap().inspect();
+    let seq = &inv.sequences[0];
+    // Extending the captured 32-step track to 256 copied the two notes eight times.
+    for copy in 0..8u32 {
+        for (offset, pitch) in [(0, 60), (1, 62)] {
+            let id = copy * 2 + offset;
+            let step = copy * 32 + offset;
+            let event = seq.events.iter().find(|e| e.id == id).unwrap();
+            let note = event.candidate.as_ref().unwrap();
+            assert_eq!(
+                note.shape,
+                EventShape::NoteCandidate {
+                    explicit_pitch: Some(pitch),
+                    velocity_raw: None,
+                }
+            );
+            assert_eq!(note.schedule_ticks, step * 120);
+            assert_eq!(note.group_candidate, Some(step));
+            let tick = seq
+                .ticks
+                .iter()
+                .find(|t| t.position_ticks == step * 120)
+                .unwrap();
+            assert_eq!(tick.event_ids, Some(vec![id]));
+        }
+    }
+}
+
+#[test]
+fn tonverk_project_controlled_native_steps_128_129_255_256_share_parent_sequence() {
+    let before = Snapshot::from_json(CONTROLLED[3]).unwrap();
+    let snapshot = Snapshot::from_json(CONTROLLED[4]).unwrap();
+    let inv = snapshot.inspect();
+    let seq = &inv.sequences[0];
+    // User-entered subtracks 3/4/5/6; expected ticks are measured from native saves.
+    for (id, step, pitch, ticks) in [
+        (16, 128, 64, 15240),
+        (17, 129, 65, 15360),
+        (18, 255, 67, 30480),
+        (19, 256, 69, 30600),
+    ] {
+        let note = seq
+            .events
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap()
+            .candidate
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            note.shape,
+            EventShape::NoteCandidate {
+                explicit_pitch: Some(pitch),
+                velocity_raw: None,
+            }
+        );
+        assert_eq!(note.schedule_ticks, ticks);
+        assert_eq!(note.group_candidate, Some(step - 1));
+        let grid = GridPosition::from_ticks(ticks, 120).unwrap();
+        assert_eq!(grid.step_index + 1, step);
+        assert_eq!(grid.remainder_ticks, 0);
+        assert!(ticks < seq.length_ticks.unwrap());
+    }
+    // Step 129 holds both the autocopied subtrack 1 and the new subtrack 4 note.
+    let shared = seq
+        .ticks
+        .iter()
+        .find(|t| t.position_ticks == 15360)
+        .unwrap();
+    assert_eq!(shared.event_ids, Some(vec![8, 17]));
+    for (key, value) in before
+        .records()
+        .iter()
+        .filter(|(k, _)| k.contains("/events/"))
+    {
+        assert_eq!(snapshot.records().get(key), Some(value));
+    }
+}
 
 fn records() -> Vec<RawRecord> {
     serde_json::from_str(FIXTURE).unwrap()

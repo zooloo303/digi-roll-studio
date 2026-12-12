@@ -1,0 +1,37 @@
+[
+  {
+    "checkpoint": "00-baseline",
+    "source_records": 1722,
+    "source_records_sha256": "2ca70657a2fae0ceb7ccbc3c72c9d96ea321b88073856e62a1551a0babc7189b",
+    "fixture_records": 50,
+    "fixture_sha256": "92b8b562cbf748403c3bce67fc6f1d7b64ad74d837cc143a436b87dc4c202f35"
+  },
+  {
+    "checkpoint": "01-first-note",
+    "source_records": 1724,
+    "source_records_sha256": "b74fcf115746716f188b999cd5319329502ccc412af2deaf4c7a2d22e9c26423",
+    "fixture_records": 52,
+    "fixture_sha256": "bdbdc61dcf4d2cfdc3018da382df88b68eaabad65353a442677ea9ee57dbadbb"
+  },
+  {
+    "checkpoint": "02-second-note",
+    "source_records": 1726,
+    "source_records_sha256": "f57c1e8ccf6a984bf5736e2295be605c7c5bca589565ad2155eece8f970d4878",
+    "fixture_records": 54,
+    "fixture_sha256": "2264eeae0929c161b2c6c0941fcb270bffb7f362a09b6c4255c945a87146311a"
+  },
+  {
+    "checkpoint": "03-length",
+    "source_records": 1754,
+    "source_records_sha256": "02a6cc5f7206a04f3b3d77c380ffb119cba42cf952456cb7370dbc681ebcbf4b",
+    "fixture_records": 82,
+    "fixture_sha256": "d9a212e246bebf404bd8b966b1ad53b68e3152e654fdb289d9113c89c2ad8851"
+  },
+  {
+    "checkpoint": "04-boundary-notes",
+    "source_records": 1761,
+    "source_records_sha256": "61f170da73a1d11ed53be7325c18f521d44823783eeef4d285a7c6f3bb8cb210",
+    "fixture_records": 89,
+    "fixture_sha256": "0d2f5cba1cde889e5a7520f1082e5999e44d98f5e479f6b2784fd675bc68d8e8"
+  }
+]

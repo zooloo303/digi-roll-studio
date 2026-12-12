@@ -205,7 +205,7 @@ impl Snapshot {
             }
             out.samples.push(SampleInfo { id, path });
         }
-        out.warn("/project", "partial_decoder", "Association and event-layout interpretations are candidates from one capture; modifiers and mappings stay opaque. This inventory is not editable or playable");
+        out.warn("/project", "partial_decoder", "Association and event-layout interpretations are partial and capture-scoped; modifiers and mappings stay opaque. This inventory is not editable or playable");
         out
     }
 

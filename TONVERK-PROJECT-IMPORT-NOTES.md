@@ -23,6 +23,48 @@ separately labelled synthetic corruption/256-step cases cover this foundation.
 Full native project import, reliable effective child assignment, editing and
 hardware-equivalent playback remain later gates.
 
+## Controlled track 8 captures
+
+Five fresh saves (`DRS Decode 00`–`04`) now provide native evidence beyond the
+initial snapshot. The user reported pattern **A01**, external Octatrack clock at
+**170 BPM**, and Page Autocopy during the length extension. Track speed remains
+unconfirmed; BPM is not the track speed multiplier. Each complete saved folder
+was copied and hash-verified twice; the volume was safely ejected afterward.
+Local evidence: `local/tonverk-controlled-captures-20261211/`.
+
+- 00: 1,722 records, candidate sequence 7 empty. Differences from the historical
+  snapshot are preserved and are not treated as a controlled experiment.
+- 01: adding track 8/subtrack 1/step 1 adds sequence 7 event 0, explicit pitch 60
+  at tick 0, and its tick reference. Other differences are UI selection only.
+- 02: adding subtrack 2/step 2 adds event 1, explicit pitch 62 at tick 120, and
+  its tick reference. Only the selected-child UI field changes otherwise.
+- 03: setting track 8 length to 256 changes sequence 7 length from 3,840 to
+  **30,720**. Autocopy adds fourteen events/ticks, repeating the two notes every
+  3,840 ticks. Pattern metadata and the other sequences remain unchanged.
+- 04: four new notes, listed below, retain all sixteen earlier events. There
+  are twenty events and nineteen tick records: step 129 holds two children.
+
+| User-entered subtrack | Step | Explicit pitch | Raw tick | Event id |
+| --- | --- | --- | --- | --- |
+| 3 | 128 | 64 | 15,240 | 16 |
+| 4 | 129 | 65 | 15,360 | 17 |
+| 5 | 255 | 67 | 30,480 | 18 |
+| 6 | 256 | 69 | 30,600 | 19 |
+
+This establishes **120 ticks per step for this capture**, the six observed
+child pitches, and multiple children on the same parent sequence/tick. It does
+not establish speed scaling, arbitrary pitch overrides, other machine types,
+subtracks 7/8 or cross-pattern kit sharing. The group candidate equals the
+zero-based step in these unshifted notes; wider group semantics remain unknown.
+The historical sequence 1 event at its stored length is still retained and
+diagnosed, not explained or repaired by this experiment.
+
+Five unchanged structural subsets with source/fixture hashes are committed under
+`crates/protocol/tests/fixtures/tonverk-os151-controlled/`. Three regression tests
+cover checkpoint progression, native autocopy, and the four late-step notes with
+the shared tick at step 129. The decoder already handled these bytes without
+algorithm changes. App editing remains limited to 128 steps.
+
 ## Capture and preservation
 
 The user confirmed Tonverk stopped/not recording, saved the loaded work as a

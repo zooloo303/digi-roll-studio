@@ -6,6 +6,10 @@ decoder. No release has been published or installed by this continuation.
 
 ## Saved-project decoder
 
+- Draft [PR #17](https://github.com/zooloo303/digi-roll-studio/pull/17) contains
+  the decoder foundation. Its [four-platform rehearsal at 4c2708b](https://github.com/zooloo303/digi-roll-studio/actions/runs/48896591985)
+  passed on macOS, Windows, Linux and Arch; release creation was skipped.
+  No merge, release or installation is part of this decoder checkpoint.
 - Added `digi_protocol::tonverk_project::Snapshot`: immutable original records,
   explicit ProjectV19/object-version gates, bounded compact decoding and
   reference-integrity diagnostics. Unsupported fields and modifiers stay raw.
@@ -21,14 +25,58 @@ decoder. No release has been published or installed by this continuation.
   refusal tests. Workspace validation: **2,356 passed, 0 failed**; all-target
   Clippy with warnings denied, new-file formatting and whitespace checks passed.
 - Original app, captured project/assets, multisample proposal and unrelated
-  uncommitted work remain preserved. The last device operation was safe ejection
-  in the previous capture session; recheck its current state before hardware use.
+  uncommitted work remain preserved. The latest device operation was safe ejection
+  after the controlled 02–04 captures below; recheck state before hardware use.
 
 Usage: [read-only project tools](tools/TONVERK-PROJECT-READER.md).
 Evidence and model audit: [import notes](TONVERK-PROJECT-IMPORT-NOTES.md).
 Next gate: controlled captures for a second pattern, mapping change, pitch
-override, non-default duration/velocity and late-page events. Keep multisample
+override and non-default duration/velocity. Native late-page captures are now
+verified below. Keep multisample
 authoring as an independent follow-up.
+
+### Controlled capture in progress
+
+The user reconfirmed normal mode, idle, `DRS Import Snapshot` loaded and track 8
+available, then saved `DRS Decode 00` and enabled USB Disk Mode. Copied all eight
+project files (167,829 bytes) with matching source/destination SHA-256 hashes,
+reverified after local inspection, and safely ejected Tonverk. The fresh baseline
+contains 1,722 records; candidate sequence 7 (track 8) remains empty. Historical
+differences are not attributed to any controlled edit. Evidence:
+`local/tonverk-controlled-captures-20261211/00-baseline/`.
+
+The user completed the requested track 8/subtrack 1/step 1 note and saved
+`DRS Decode 01`. All eight files (167,862 bytes) were copied and hash-verified;
+1,724 extracted records show exactly two added records: sequence 7 event 0
+(`020200013c00010000`) and tick 0 (`020100`). The decoded note has explicit pitch
+60 and schedule 0. Only three UI-selection records changed otherwise. This
+establishes this track/child/step association for the capture, not the remaining
+subtracks, timing scale or pattern-kit relationship. Source/archive hashes were
+rechecked and the volume safely ejected. Evidence: `01-first-note/` beside the
+baseline. App state and multisample follow-up remain untouched.
+
+The user saved 02–04 in normal mode, then confirmed USB Disk Mode, active pattern
+**A01** and external Octatrack clock at **170 BPM**. All three complete projects
+were copied, hash-verified twice, and safely ejected. Track speed is still an
+unconfirmed separate setting. Local subfolders: `02-second-note/`, `03-length/`,
+`04-boundary-notes/`.
+
+- 02: subtrack 2 at step 2 adds pitch 62 at tick 120 to sequence 7.
+- 03: track 8 length changes from 3,840 to **30,720 ticks**; Page Autocopy adds
+  fourteen notes repeating the first two at 32-step intervals. Other sequence
+  lengths and pattern metadata stay unchanged.
+- 04: subtracks 3/4/5/6 at steps **128/129/255/256** add pitches 64/65/67/69 at
+  ticks **15,240/15,360/30,480/30,600**. Twenty events on nineteen ticks remain;
+  step 129 contains both subtrack 1's copied note and subtrack 4's added note.
+
+Added five unchanged native fixture subsets and three regression tests. All
+thirteen focused decoder tests and **2,359 workspace tests** pass; all-target
+Clippy with warnings denied, scoped formatting and whitespace checks pass.
+This verifies 120 ticks per step for these
+captures and six child pitches sharing the parent sequence, not a universal speed
+rule, effective pitch overrides, cross-pattern kit associations or app editing.
+Remaining captures: mapping replacement, another pattern/kit, duration/velocity,
+and pitch/modifier precedence. Multisample authoring stays separate.
 
 ## Completed kit-builder milestone
 

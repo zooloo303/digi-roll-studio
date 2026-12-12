@@ -103,3 +103,16 @@ mapping change, one pitch override, one length change, late-page events and
 non-default note duration/velocity. Recheck device state and preserve current
 work first. Only then generalize decoding and design editable parent-scoped
 lanes/session migration. Existing DRS editing remains at 128 steps.
+
+### Controlled native timing evidence
+
+The track 8 length/late-page part of that gate is now captured on A01. Separate
+native saves establish the first six child pitches (60, 62, 64, 65, 67, 69),
+120 ticks per step in this experiment, length 30,720 for 256 steps, and notes at
+steps 128/129/255/256. Page Autocopy preserved the first two notes and generated
+fourteen copies; step 129 then contains two different children on one tick.
+Five curated native snapshots and three tests cover this evidence separately
+from the synthetic cases. See the fixture README and import notes for hashes,
+exact changes, and limitations. The user's 170 BPM external clock does not
+establish the track speed multiplier, which remains unconfirmed. Other capture
+gates above remain open; no app import or editing behavior changed.
