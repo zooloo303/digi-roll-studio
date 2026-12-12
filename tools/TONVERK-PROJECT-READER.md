@@ -141,3 +141,11 @@ VEL 1 edit on subtrack 1 stores raw 2 without changing its neighbor. These are
 observations, not a general conversion formula. An incidental empty tick at 480
 is retained as an empty list, never turned into a note. Two native fixtures and
 tests cover these cases; no decoder logic changed for this follow-up.
+
+11/12 add native A03-copy and Single Player evidence. A03 track 8 uses sequence
+39/kit 2 and preserves all notes; the machine switch writes explicit selector 0,
+while Subtracks uses 2. JSON now includes `machine_candidate` (`single_player`,
+`subtracks`, or null), and text output names these two observed machines. Missing
+or other selectors remain unresolved. A stale Subtracks mapping field is retained
+but not applied to Single Player. Three tests cover copy behavior, labeling and
+unknown selectors; unrelated flag changes remain raw and uninterpreted.

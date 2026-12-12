@@ -156,6 +156,36 @@ fixture subsets and two tests verify independent child edits despite a shared
 tick/group, preservation of previous overrides, and the empty tick record.
 No production decoder change was needed for these captures.
 
+### A03 copy and Single Player selector: 11–12
+
+After fresh confirmation of unchanged 10/A02 in normal mode, stopped/not
+recording, the user copied A02 to A03 and saved 11, then selected Single Player
+on A03 track 8 and saved 12. Both full folders were copied and hash-verified
+twice before ejection: 11 has ten files/116,977 bytes, 12 has eight files/354,847
+bytes. Both extract to 4,241 logical records despite different database layouts.
+
+- 10→11 adds 1,237 records for pattern 2, kit 2 and sequences 32–47. Existing
+  changes are the master pattern id and one UI field. A03 track 8 references
+  sequence **39**; its twenty event records preserve the existing note overrides.
+  The empty tick at 480 in A02 is absent from the copied A03 sequence. All
+  nineteen populated tick lists match; no musical event is lost.
+- 11→12 changes only five existing records: kit 2/node 804/parameter 0 changes
+  f32 **2.0 → 0.0**; three other kit fields (808/2, 810/9, 814/2) and byte 61
+  of pattern 2's compact track-8 record also change. Their wider semantics are
+  unresolved. In particular, the earlier source comment calling byte 61 a
+  direct-mute bit was not established and has been corrected to an unknown flag.
+  All sequence records, A01/A02 and their kits remain unchanged.
+
+The inventory now labels explicit source selectors **0 = Single Player** and
+**2 = Subtracks**, as candidates grounded in these captures. Missing, non-finite
+or other unobserved selector values remain unresolved, never defaulted. The
+previous Subtracks mapping parameter 168 remains stored as zero in kit 2, but
+it is not interpreted as a mapping when the machine is Single Player. No Single
+Player sample assignment or audible playback is inferred. Two 284-record native
+subsets retain the three patterns' track-8 data, all three parent sequences and
+the changed selector/opaque fields. Three tests cover A03 copy, machine labeling,
+stale mapping preservation and missing/unsupported selector handling.
+
 ## Capture and preservation
 
 The user confirmed Tonverk stopped/not recording, saved the loaded work as a

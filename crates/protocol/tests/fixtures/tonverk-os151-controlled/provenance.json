@@ -75,5 +75,19 @@
     "source_records_sha256": "a36576d276216928565c780e5b9059c58855ae66b91694f7104a45b719a37236",
     "fixture_records": 186,
     "fixture_sha256": "4583ac9ac58b3d72f836d554a889974756bae6806d85d3d1c2252edf92e56b0b"
+  },
+  {
+    "checkpoint": "11-pattern-a03",
+    "source_records": 4241,
+    "source_records_sha256": "ee07702df4d25085c86cc3df8649d7eb7499a5abeb712123bf297797b51fee26",
+    "fixture_records": 284,
+    "fixture_sha256": "57fef1b4bbff14c1d98892b964ce95f1481de84dcd96622fb5529d515bb6a1a5"
+  },
+  {
+    "checkpoint": "12-single-player",
+    "source_records": 4241,
+    "source_records_sha256": "443c119afd670a766cc2cdaceb3fe1c4073553556661e21d142f0ac34d3269ba",
+    "fixture_records": 284,
+    "fixture_sha256": "9baaf2b2e7d4d2ebd116d99214dd952e3e9b2d613ffabe168822cb8ec60bd62b"
   }
 ]

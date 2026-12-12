@@ -141,6 +141,28 @@ have not been requested; recheck device state before continuing.
 Validation for 09/10: **2,366 workspace tests**, all twenty snapshot tests,
 all-target Clippy with warnings denied, scoped formatting and whitespace pass.
 
+Next session: user confirmed normal mode, stopped/not recording, `DRS Decode 10`
+on A02, unchanged. Requested 11: copy A02 to unused A03 with grid recording off,
+save as `DRS Decode 11`. Requested 12: on A03 track 8, use FUNC+SRC to assign
+Single Player, leaving other controls and notes alone; save `DRS Decode 12`.
+The user subsequently requested inspection with the volume mounted. Both are
+now copied and twice hash-verified, then safely ejected. Each has 4,241 records.
+11 gives A03 kit 2/sequence 39 with all twenty track-8 notes preserved; native
+copy omits only A02's empty tick at 480. 12 changes the source selector from 2
+to 0 plus three opaque kit parameters and one compact track flag. No sequence
+data changes. The decoder now labels explicit selector 0 as Single Player and
+2 as Subtracks, leaving missing/unobserved selectors unresolved and stale
+Subtracks mapping fields uninterpreted on Single Player. Added two native
+fixtures and three tests. The formerly assumed direct-mute flag at byte 61 is
+now correctly described as unresolved. **2,369 workspace tests**, all twenty-three
+snapshot tests, all-target Clippy with warnings denied, scoped formatting and
+whitespace pass. Text/JSON inspector smoke tests retain all **213 events**.
+
+Requested 13: after leaving USB Disk Mode, with 12/A03 stopped, hold track 8
+step 1 and raise TRIG NOTE exactly one octave, preserving velocity/duration and
+all other notes. Report old/new displayed pitches, save `DRS Decode 13`, then
+enable USB Disk Mode. This pitch edit is pending; no precedence is inferred yet.
+
 ## Completed kit-builder milestone
 
 - Tonverk Kit Builder imports `.eldrum` and portable DRS kit drafts; exports a

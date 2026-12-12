@@ -1,6 +1,8 @@
 //! Native structural oracle: OS 1.5.1 capture, not an encoder round trip.
 //! Controlled native late-page captures and synthetic corruption cases are separate.
-use digi_protocol::tonverk_project::{EventShape, GridPosition, RawRecord, Snapshot};
+use digi_protocol::tonverk_project::{
+    EventShape, GridPosition, RawRecord, Snapshot, SrcMachineCandidate,
+};
 
 const FIXTURE: &str = include_str!("../fixtures/tonverk-os151-project-v19-structure.json");
 const CONTROLLED: [&str; 5] = [
@@ -20,6 +22,113 @@ const SHARED_CHILD4: &str =
     include_str!("../fixtures/tonverk-os151-controlled/09-shared-child4.json");
 const SHARED_CHILD1: &str =
     include_str!("../fixtures/tonverk-os151-controlled/10-shared-child1.json");
+const PATTERN_A03: &str = include_str!("../fixtures/tonverk-os151-controlled/11-pattern-a03.json");
+const SINGLE_PLAYER: &str =
+    include_str!("../fixtures/tonverk-os151-controlled/12-single-player.json");
+
+#[test]
+fn tonverk_project_native_a03_copy_retains_notes_and_omits_only_empty_tick() {
+    let snapshot = Snapshot::from_json(PATTERN_A03).unwrap();
+    let inv = snapshot.inspect();
+    assert_eq!(inv.patterns.len(), 3);
+    assert_eq!(inv.sequences.len(), 3);
+    assert_eq!(inv.patterns[2].id, 2);
+    assert_eq!(inv.patterns[2].kit_candidate, Some(2));
+    assert_eq!(inv.patterns[2].tracks[0].sequence_candidate, Some(39));
+    let source = inv.sequences.iter().find(|s| s.id == 23).unwrap();
+    let copied = inv.sequences.iter().find(|s| s.id == 39).unwrap();
+    assert_eq!(source.events.len(), 20);
+    assert_eq!(copied.events.len(), 20);
+    assert_eq!(copied.length_ticks, Some(30720));
+    assert_eq!(source.ticks.len(), 20);
+    assert_eq!(copied.ticks.len(), 19);
+    for event in &source.events {
+        let other = copied.events.iter().find(|e| e.id == event.id).unwrap();
+        assert_eq!(event.candidate, other.candidate);
+    }
+    for tick in &source.ticks {
+        let other = copied
+            .ticks
+            .iter()
+            .find(|t| t.position_ticks == tick.position_ticks);
+        if tick.position_ticks == 480 {
+            assert_eq!(tick.event_ids, Some(vec![]));
+            assert!(other.is_none());
+        } else {
+            assert_eq!(other.unwrap().event_ids, tick.event_ids);
+        }
+    }
+}
+
+#[test]
+fn tonverk_project_native_single_player_selector_preserves_sequences_and_ignores_old_mapping() {
+    let before = Snapshot::from_json(PATTERN_A03).unwrap();
+    let after = Snapshot::from_json(SINGLE_PLAYER).unwrap();
+    assert_eq!(before.records().len(), after.records().len());
+    let changed: Vec<_> = before
+        .records()
+        .iter()
+        .filter(|(k, v)| after.records().get(*k) != Some(*v))
+        .map(|(k, _)| k.as_str())
+        .collect();
+    assert_eq!(
+        changed,
+        vec![
+            "/project/data/kits/00002/data/presets/00804/data/parameters/00000",
+            "/project/data/kits/00002/data/presets/00808/data/parameters/00002",
+            "/project/data/kits/00002/data/presets/00810/data/parameters/00009",
+            "/project/data/kits/00002/data/presets/00814/data/parameters/00002",
+            "/project/data/patterns/00002/data/tracks/00007",
+        ]
+    );
+    let inv = after.inspect();
+    for kit in inv.kits.iter().filter(|k| k.id < 2) {
+        assert_eq!(
+            kit.src_nodes[0].machine_candidate,
+            Some(SrcMachineCandidate::Subtracks)
+        );
+    }
+    let node = &inv.kits.iter().find(|k| k.id == 2).unwrap().src_nodes[0];
+    assert_eq!(node.machine_selector_raw, Some(0.0));
+    assert_eq!(
+        node.machine_candidate,
+        Some(SrcMachineCandidate::SinglePlayer)
+    );
+    assert!(!node.subtracks_candidate);
+    assert_eq!(node.mapping_candidate, None);
+    // The stale Subtracks selector remains raw but must not become a Single Player mapping.
+    assert_eq!(
+        after.records()["/project/data/kits/00002/data/presets/00804/data/parameters/00168"],
+        [0, 0, 0, 0]
+    );
+    assert_eq!(inv.patterns[2].tracks[0].sequence_candidate, Some(39));
+    assert_eq!(
+        Snapshot::from_json(&after.to_json().unwrap()).unwrap(),
+        after
+    );
+}
+
+#[test]
+fn tonverk_project_absent_and_unobserved_machine_selectors_remain_unresolved() {
+    let key = "/project/data/kits/00002/data/presets/00804/data/parameters/00000";
+    for raw in [None, Some("0000803f"), Some("0000c07f")] {
+        let mut rs: Vec<RawRecord> = serde_json::from_str(SINGLE_PLAYER).unwrap();
+        rs.retain(|r| r.key != key);
+        if let Some(value) = raw {
+            set(&mut rs, key, value);
+        }
+        let snapshot = Snapshot::from_records(rs).unwrap();
+        let inv = snapshot.inspect();
+        let node = &inv.kits.iter().find(|k| k.id == 2).unwrap().src_nodes[0];
+        assert_eq!(node.machine_candidate, None);
+        assert!(!node.subtracks_candidate);
+        assert_eq!(node.mapping_candidate, None);
+        assert_eq!(
+            Snapshot::from_json(&snapshot.to_json().unwrap()).unwrap(),
+            snapshot
+        );
+    }
+}
 
 #[test]
 fn tonverk_project_native_shared_tick_keeps_child_velocities_independent() {

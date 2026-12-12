@@ -94,3 +94,23 @@ to that incidental empty record and no phantom note is synthesized from it.
 Tests verify independent child overrides and exact preservation of all other
 retained bytes. Observed UI/raw velocities 1→2, 64→129, 127→255 disprove a simple
 double-plus-one rule; no general velocity converter is derived from these points.
+
+## A03 copy and Single Player (11–12)
+
+The user copied A02 to A03 in 11, then selected Single Player on A03 track 8 in
+12. Both full extractions contain 4,241 records. Each fixture has 284 unchanged
+records: root; pattern 0/1/2 tags, metadata and track-8 records; complete sequences
+7/23/39; kit 0/1/2 tags and node 804 selector fields; kit 2 nodes 808/810/814 tags
+and the three parameters that changed during the machine switch. Paths/audio
+remain excluded. Provenance hashes cover source and fixture data.
+
+A03's twenty events match A02; its nineteen populated ticks match too. The empty
+tick at 480 was omitted by the native pattern copy. 12 changes only five retained
+records: kit 2 node 804 parameter 0 (f32 2→0), node 808 parameter 2, node 810
+parameter 9, node 814 parameter 2, and the compact pattern 2 track-8 flag at byte
+61 (1→0). Only source selector 0 is identified as Single Player by this controlled
+change. The other field meanings remain unresolved. All sequences remain exact.
+
+Parameter 168 stays raw zero after the switch but is no longer interpreted as a
+Subtracks mapping. Tests retain this stale field, recognize only explicit known
+machine selectors, and leave missing/unobserved/non-finite selectors unresolved.

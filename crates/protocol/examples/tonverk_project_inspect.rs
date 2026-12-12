@@ -1,5 +1,7 @@
 //! Inspect an extracted ProjectV19 snapshot. File reads and stdout only; no MIDI.
-use digi_protocol::tonverk_project::{EventShape, GridPosition, Snapshot, MAX_SNAPSHOT_BYTES};
+use digi_protocol::tonverk_project::{
+    EventShape, GridPosition, Snapshot, SrcMachineCandidate, MAX_SNAPSHOT_BYTES,
+};
 use std::{collections::BTreeMap, fs::File, io::Read, path::PathBuf};
 
 fn display(value: Option<impl std::fmt::Display>) -> String {
@@ -90,12 +92,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 track.physical_index + 1,
                 display(track.sequence_candidate),
                 parent
-                    .map(|n| if n.subtracks_candidate {
-                        "Subtracks candidate".into()
-                    } else if let Some(raw) = n.machine_selector_raw {
-                        format!("unresolved (raw {raw})")
-                    } else {
-                        "unresolved".into()
+                    .map(|n| match n.machine_candidate {
+                        Some(SrcMachineCandidate::SinglePlayer) => "Single Player candidate".into(),
+                        Some(SrcMachineCandidate::Subtracks) => "Subtracks candidate".into(),
+                        None => n
+                            .machine_selector_raw
+                            .map(|raw| format!("unresolved (raw {raw})"))
+                            .unwrap_or_else(|| "unresolved".into()),
                     })
                     .unwrap_or_else(|| "unresolved".into()),
                 display(parent.and_then(|n| n.mapping_candidate))

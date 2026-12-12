@@ -117,7 +117,7 @@ impl Snapshot {
                     pattern.length_ticks =
                         self.scalar_u32(&format!("{meta}/data/pattern_length"), &mut out);
                 }
-                // Positional kit binding is a hypothesis until multi-pattern captures.
+                // Observed for A01–A03; a general positional binding is still provisional.
                 pattern.kit_candidate = kit_ids.contains(&id).then_some(id);
                 for track in self.ids(&format!("{p}/data/tracks"), 5) {
                     let key = format!("{p}/data/tracks/{track:05}");
@@ -164,14 +164,22 @@ impl Snapshot {
                     }
                     let selector =
                         self.scalar_f32(&format!("{np}/data/parameters/00000"), &mut out);
-                    let mapping = self.scalar_f32(&format!("{np}/data/parameters/00168"), &mut out);
-                    let mapping_candidate = if selector == Some(2.0) {
-                        mapping
-                            .filter(|v| *v >= 0.0 && *v < u32::MAX as f32 && v.fract() == 0.0)
-                            .map(|v| v as u32)
-                    } else {
-                        None
+                    // Explicit selectors observed in controlled machine changes.
+                    // Missing selectors never imply the default machine.
+                    let machine_candidate = match selector {
+                        Some(0.0) => Some(SrcMachineCandidate::SinglePlayer),
+                        Some(2.0) => Some(SrcMachineCandidate::Subtracks),
+                        _ => None,
                     };
+                    let mapping = self.scalar_f32(&format!("{np}/data/parameters/00168"), &mut out);
+                    let mapping_candidate =
+                        if machine_candidate == Some(SrcMachineCandidate::Subtracks) {
+                            mapping
+                                .filter(|v| *v >= 0.0 && *v < u32::MAX as f32 && v.fract() == 0.0)
+                                .map(|v| v as u32)
+                        } else {
+                            None
+                        };
                     if mapping_candidate.is_some_and(|m| !out.mapping_ids.contains(&m)) {
                         out.warn(
                             &np,
@@ -183,7 +191,9 @@ impl Snapshot {
                         node_id: node,
                         physical_track_candidate: node / 100,
                         machine_selector_raw: selector,
-                        subtracks_candidate: selector == Some(2.0),
+                        machine_candidate,
+                        subtracks_candidate: machine_candidate
+                            == Some(SrcMachineCandidate::Subtracks),
                         mapping_candidate,
                     });
                 }
@@ -429,8 +439,15 @@ pub struct SrcNodeInfo {
     pub node_id: u32,
     pub physical_track_candidate: u32,
     pub machine_selector_raw: Option<f32>,
+    pub machine_candidate: Option<SrcMachineCandidate>,
     pub subtracks_candidate: bool,
     pub mapping_candidate: Option<u32>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SrcMachineCandidate {
+    SinglePlayer,
+    Subtracks,
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct SampleInfo {
@@ -625,7 +642,8 @@ fn compact_sample_path(data: &[u8]) -> Result<String, &'static str> {
 
 fn track_sequence_candidate(data: &[u8]) -> Option<u16> {
     // A deliberately narrow shape match, not a last-byte heuristic for arbitrary
-    // future records. The 32 mask bytes and observed direct-mute bit can vary.
+    // future records. The 32 mask bytes and observed flag at byte 61 can vary.
+    // That flag changed during Subtracks→Single Player; its meaning is unresolved.
     if data.len() != 66
         || data[..5] != [2, 1, 1, 1, 0]
         || data[5] != 19
