@@ -121,6 +121,26 @@ Validation: **2,364 workspace tests**, all eighteen snapshot tests, all-target
 Clippy with warnings denied, scoped formatting and whitespace pass. The complete
 08 snapshot retains and decodes all **142 events**, including the duration override.
 
+Next session: user freshly reconfirmed normal mode, stopped/not recording,
+`DRS Decode 08` / A02, unchanged. Requested two separate saves at track 8 step
+129 (page 9/trig 1), where subtracks 1 and 4 share tick 15,360/group 128:
+09 sets only subtrack 4's held-trig VEL to 127; 10 then sets only subtrack 1's
+held-trig VEL to 1. Preserve lengths and all other notes/settings; save each
+checkpoint before the next edit, then enter USB Disk Mode.
+
+09/10 are now copied and twice hash-verified; Tonverk is safely ejected. Both
+have 3,004 records and retain all 142 events. 09 changes only event 17's velocity
+to raw **255** (displayed 127), plus one empty tick at 480. 10 changes only event
+8's velocity to raw **2** (displayed 1). Both notes remain on tick 15,360/group
+128, retaining independent overrides and shared tick references `[8, 17]`.
+Step 1's previous velocity/duration override, A01 and kits remain untouched.
+The empty tick has no note; its cause is not inferred. Added two native fixtures
+and two tests without decoder logic changes. Displayed/raw pairs 1→2, 64→129,
+127→255 do not justify a general velocity conversion. Further hardware steps
+have not been requested; recheck device state before continuing.
+Validation for 09/10: **2,366 workspace tests**, all twenty snapshot tests,
+all-target Clippy with warnings denied, scoped formatting and whitespace pass.
+
 ## Completed kit-builder milestone
 
 - Tonverk Kit Builder imports `.eldrum` and portable DRS kit drafts; exports a

@@ -134,3 +134,10 @@ Absent overrides stay absent. No effective-duration fallback, special/infinite
 duration interpretation or general velocity conversion is applied. Unknown
 layouts and malformed duration options/varints still remain opaque. Two native
 fixture subsets and three tests cover these observations and their bounds.
+
+09/10 further verify independent velocities for subtracks 1 and 4 sharing step
+129/tick 15,360/group 128. VEL 127 on subtrack 4 stores raw 255; the subsequent
+VEL 1 edit on subtrack 1 stores raw 2 without changing its neighbor. These are
+observations, not a general conversion formula. An incidental empty tick at 480
+is retained as an empty list, never turned into a note. Two native fixtures and
+tests cover these cases; no decoder logic changed for this follow-up.

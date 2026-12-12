@@ -61,5 +61,19 @@
     "source_records_sha256": "5d4565a5f32baa2eb98bcb8f093acc10c8ec11bd897dd5b2af1b01f84ac2894d",
     "fixture_records": 185,
     "fixture_sha256": "5139fc09d3e019c886b305cd021adf20ad82ade941579ecbfdec3c9f1f0c35dc"
+  },
+  {
+    "checkpoint": "09-shared-child4",
+    "source_records": 3004,
+    "source_records_sha256": "3aaa1affe95cf01faf7edcc38f50b5359d89ef7cf52e579bc6d0394a1555ca18",
+    "fixture_records": 186,
+    "fixture_sha256": "ae829e0fac4b873a79f330d6b506d327214b329baa132141509cb51fe2c3e8e5"
+  },
+  {
+    "checkpoint": "10-shared-child1",
+    "source_records": 3004,
+    "source_records_sha256": "a36576d276216928565c780e5b9059c58855ae66b91694f7104a45b719a37236",
+    "fixture_records": 186,
+    "fixture_sha256": "4583ac9ac58b3d72f836d554a889974756bae6806d85d3d1c2252edf92e56b0b"
   }
 ]

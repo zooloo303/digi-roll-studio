@@ -75,3 +75,22 @@ Tests retain raw velocity rather than extrapolating a conversion from one point,
 keep explicit duration separate from defaults, and reject malformed duration
 options/varints without losing raw records. Infinite/special duration values and
 pitch/modifier precedence remain unverified. `provenance.json` records hashes.
+
+## Independent velocities at step 129 (09–10)
+
+The user confirmed unchanged 08/A02 in normal mode, stopped/not recording, then
+set track 8/subtrack 4/step 129 VEL to 127 (09), followed by subtrack 1 on the same
+step to VEL 1 (10). Each full snapshot has 3,004 records. The fixture selection
+extends 08's with all sequence 23 records, retaining the newly added empty tick;
+each fixture has 186 unchanged native records with hashes in `provenance.json`.
+
+09 changes only event 17's velocity to raw 255 and adds tick 480 = `0200` (empty
+event list). 10 changes only event 8's velocity to raw 2. Both notes keep their
+shared tick 15,360/group 128, and that tick retains references `[8, 17]`. Step 1's
+raw 129 velocity and 1,200-tick duration remain unchanged. Sequence 23 has twenty
+events and twenty tick records, including the empty tick. No cause is assigned
+to that incidental empty record and no phantom note is synthesized from it.
+
+Tests verify independent child overrides and exact preservation of all other
+retained bytes. Observed UI/raw velocities 1→2, 64→129, 127→255 disprove a simple
+double-plus-one rule; no general velocity converter is derived from these points.

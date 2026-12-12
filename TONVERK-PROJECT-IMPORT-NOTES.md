@@ -128,6 +128,34 @@ Two additional 185-record native subsets and three regression tests cover the
 velocity observation, explicit/default duration distinction and malformed input.
 Full velocity conversion and effective pitch/modifier precedence remain open.
 
+### Independent child velocities on one tick: 09–10
+
+The user reconfirmed normal mode, stopped/not recording, 08/A02 unchanged. At
+track 8 step 129 (page 9/trig 1), subtracks 1 and 4 already shared tick 15,360 and
+group candidate 128. The user set only subtrack 4 VEL to 127 and saved 09, then
+only subtrack 1 VEL to 1 and saved 10. Both complete eight-file projects were
+copied and hash-verified twice before safe ejection. Each has 3,004 records;
+project sizes are 261,902 and 261,903 bytes respectively.
+
+- 08→09 changes event **17** (pitch 65) to raw velocity **255**, preserving
+  event 8 (pitch 60) with no velocity override. One additional tick record at
+  tick **480** contains `0200`, an empty event list. Its cause is not inferred;
+  it is preserved and never treated as an extra note.
+- 09→10 changes only event **8** to raw velocity **2**, retaining event 17's
+  raw 255. Both keep their schedule, group and absent duration overrides.
+- The shared tick continues to reference `[8, 17]`. The earlier step-1 note
+  retains raw velocity 129 and duration 1,200. A01, kits/mappings, all other
+  notes and modifier collections remain unchanged. Each full capture still
+  contains 142 events; sequence 23 has twenty events and twenty tick records
+  (nineteen populated, one empty).
+
+Observed displayed/raw velocity pairs are now **1→2, 64→129, 127→255**. These
+exclude a universal `2 * displayed + 1` rule; they do not establish the full
+conversion or quantization behavior. Keep raw bytes. The two 186-record native
+fixture subsets and two tests verify independent child edits despite a shared
+tick/group, preservation of previous overrides, and the empty tick record.
+No production decoder change was needed for these captures.
+
 ## Capture and preservation
 
 The user confirmed Tonverk stopped/not recording, saved the loaded work as a

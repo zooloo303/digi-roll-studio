@@ -16,6 +16,108 @@ const INSTRUMENT_CHANGE: &str =
     include_str!("../fixtures/tonverk-os151-controlled/06-instrument-change.json");
 const VELOCITY_CHANGE: &str = include_str!("../fixtures/tonverk-os151-controlled/07-velocity.json");
 const DURATION_CHANGE: &str = include_str!("../fixtures/tonverk-os151-controlled/08-duration.json");
+const SHARED_CHILD4: &str =
+    include_str!("../fixtures/tonverk-os151-controlled/09-shared-child4.json");
+const SHARED_CHILD1: &str =
+    include_str!("../fixtures/tonverk-os151-controlled/10-shared-child1.json");
+
+#[test]
+fn tonverk_project_native_shared_tick_keeps_child_velocities_independent() {
+    let mut before = Snapshot::from_json(DURATION_CHANGE).unwrap();
+    for (fixture, changed_id, child1_velocity) in
+        [(SHARED_CHILD4, 17, None), (SHARED_CHILD1, 8, Some(2))]
+    {
+        let snapshot = Snapshot::from_json(fixture).unwrap();
+        let changed_key = format!("/project/data/sequences/00023/data/events/{changed_id:010}");
+        for (key, value) in before.records().iter().filter(|(k, _)| *k != &changed_key) {
+            assert_eq!(snapshot.records().get(key), Some(value));
+        }
+        let inv = snapshot.inspect();
+        let seq = inv.sequences.iter().find(|s| s.id == 23).unwrap();
+        assert_eq!(seq.events.len(), 20);
+        assert_eq!(seq.default_velocity_raw, Some(201));
+        for (id, pitch, velocity) in [(8, 60, child1_velocity), (17, 65, Some(255))] {
+            let note = seq
+                .events
+                .iter()
+                .find(|e| e.id == id)
+                .unwrap()
+                .candidate
+                .as_ref()
+                .unwrap();
+            assert_eq!(
+                note.shape,
+                EventShape::NoteCandidate {
+                    duration_ticks: None,
+                    explicit_pitch: Some(pitch),
+                    velocity_raw: velocity,
+                }
+            );
+            assert_eq!(note.schedule_ticks, 15360);
+            assert_eq!(note.group_candidate, Some(128));
+        }
+        let shared = seq
+            .ticks
+            .iter()
+            .find(|t| t.position_ticks == 15360)
+            .unwrap();
+        assert_eq!(shared.event_ids, Some(vec![8, 17]));
+        // The previous step-1 duration/velocity override survives both later edits.
+        let first = seq
+            .events
+            .iter()
+            .find(|e| e.id == 0)
+            .unwrap()
+            .candidate
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            first.shape,
+            EventShape::NoteCandidate {
+                duration_ticks: Some(1200),
+                explicit_pitch: Some(60),
+                velocity_raw: Some(129),
+            }
+        );
+        assert_eq!(
+            Snapshot::from_json(&snapshot.to_json().unwrap()).unwrap(),
+            snapshot
+        );
+        before = snapshot;
+    }
+}
+
+#[test]
+fn tonverk_project_native_empty_tick_added_in_09_never_becomes_a_note() {
+    let before = Snapshot::from_json(DURATION_CHANGE).unwrap();
+    for fixture in [SHARED_CHILD4, SHARED_CHILD1] {
+        let snapshot = Snapshot::from_json(fixture).unwrap();
+        let added: Vec<_> = snapshot
+            .records()
+            .keys()
+            .filter(|k| !before.records().contains_key(*k))
+            .collect();
+        assert_eq!(
+            added,
+            vec!["/project/data/sequences/00023/data/ticks/0000000480"]
+        );
+        assert_eq!(snapshot.records()[added[0]], [2, 0]);
+        let inv = snapshot.inspect();
+        let seq = inv.sequences.iter().find(|s| s.id == 23).unwrap();
+        assert_eq!(seq.ticks.len(), 20);
+        assert_eq!(seq.events.len(), 20);
+        let empty = seq.ticks.iter().find(|t| t.position_ticks == 480).unwrap();
+        assert_eq!(empty.event_ids, Some(vec![]));
+        assert!(!seq.events.iter().any(|e| e
+            .candidate
+            .as_ref()
+            .is_some_and(|n| n.schedule_ticks == 480)));
+        assert!(inv.diagnostics.iter().all(|d| matches!(
+            d.code.as_str(),
+            "missing_mapping_candidate" | "partial_decoder"
+        )));
+    }
+}
 
 #[test]
 fn tonverk_project_native_velocity64_preserves_raw129_without_inventing_a_scale() {
