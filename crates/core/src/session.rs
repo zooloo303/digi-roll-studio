@@ -17,7 +17,7 @@ use crate::model::{ModelError, Pattern, Track};
 use crate::song::{Song, SongRow};
 
 /// A pattern slot, addressed the way the box addresses it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PatternRef {
     pub bank: u8,

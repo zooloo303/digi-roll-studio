@@ -59,7 +59,7 @@ pub fn gm_drum_name(pitch: u8) -> String {
 /// about the file, like the `Score`, not a choice the dialog toggles.
 #[derive(Debug, Clone)]
 pub struct Options {
-    /// Bars per pattern: 1, 2, 4 or 8. [`default_pattern_bars`] computes the
+    /// Bars per pattern: 1, 2, 4, 8 or 16. [`default_pattern_bars`] computes the
     /// default; the dialog shows it and lets the user lower it (§4.2).
     pub pattern_bars: u8,
     /// Start at the bar containing the first note of any mapped part rather
@@ -165,6 +165,7 @@ pub struct ImportReport {
 /// placed** — partial imports are not offered (§4.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanError {
+    PatternTooLong { device: DeviceId, steps: u16, limit: u16 },
     UnsupportedNoteTrack { device: DeviceId, track: usize },
     NoFreeSlots {
         device: DeviceId,
@@ -184,6 +185,7 @@ pub enum PlanError {
 impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::PatternTooLong { device, steps, limit } => write!(f, "device {device:?} holds {limit} steps, but the import needs {steps}. Choose fewer bars."),
             Self::UnsupportedNoteTrack { device, track } => write!(f, "device {device:?} track {} is not a supported note destination", track + 1),
             Self::NoFreeSlots {
                 device,
@@ -210,7 +212,7 @@ impl std::fmt::Display for PlanError {
 
 impl std::error::Error for PlanError {}
 
-/// The largest of 8, 4, 2, 1 with `pattern_bars × max steps_per_bar ≤ min
+/// The largest of 16, 8, 4, 2, 1 with `pattern_bars × max steps_per_bar ≤ min
 /// max_steps` over the destination boxes (§4.2). A DT2 alone in 4/4 defaults
 /// to 8 bars; a desk with an A4 (64 steps) defaults to 4; 3/4 on a digi still
 /// gets 8 (96 steps).
@@ -224,7 +226,7 @@ pub fn default_pattern_bars(score: &Score, destinations: &[&DeviceModel]) -> u8 
         .map(|m| m.max_steps)
         .min()
         .unwrap_or(128);
-    for bars in [8u8, 4, 2, 1] {
+    for bars in [16u8, 8, 4, 2, 1] {
         if f64::from(bars) * max_bar <= f64::from(min_steps) {
             return bars;
         }
@@ -549,6 +551,12 @@ pub fn fit(
         0
     };
     let segments = segments_of(score, options.pattern_bars.max(1), origin_tick);
+    for &device in &destinations {
+        let limit = model_of(session, device)?.max_steps;
+        if let Some(steps) = segments.iter().map(|s| s.steps).find(|&s| s > limit) {
+            return Err(PlanError::PatternTooLong { device, steps, limit });
+        }
+    }
     report.segments = segments.len();
 
     // ---- §4.2/§4.3: build every (segment, box) pattern, dedupe by canonical
@@ -725,7 +733,7 @@ fn take_slot(
         if blank || overwrite_occupied {
             if !blank {
                 let old = &dev.patterns[scan];
-                let old_notes: usize = old.tracks().iter().map(|t| t.notes.len()).sum();
+                let old_notes: usize = old.tracks().iter().map(|t| t.note_count()).sum();
                 report.replacing.push((
                     device,
                     PatternRef::from_slot(scan),
@@ -1080,6 +1088,23 @@ mod tests {
     const BAR: u64 = 96 * 4; // one 4/4 bar at 96 TPQN
 
     // ---- §4.9 segmenting ----
+
+    #[test]
+    fn tonverk_import_keeps_the_sixteenth_bar_and_rejects_an_oversized_legacy_plan() {
+        use crate::device::TONVERK;
+        let score = score_with(&[(255 * 24, 256 * 24, 60)], 16 * BAR);
+        assert_eq!(default_pattern_bars(&score, &[&TONVERK]), 16);
+        assert_eq!(default_pattern_bars(&score, &[&TONVERK, &DT2]), 8);
+        let mut session = Session::default();
+        session.add_device(crate::Device::new("TV", &TONVERK, 1));
+        let plan = fit(&score, &track_mapping(&session), &options(16), "song", &session).unwrap();
+        let track = plan.patterns[0].2.track(0).unwrap();
+        assert_eq!(track.length_steps, 256);
+        assert_eq!(track.notes[0].step, 255.0);
+        let legacy = two_box_session();
+        assert!(matches!(fit(&score, &track_mapping(&legacy), &options(16), "song", &legacy),
+            Err(PlanError::PatternTooLong { limit: 128, .. })));
+    }
 
     #[test]
     fn ninety_bars_at_eight_is_twelve_segments_the_last_two_bars() {

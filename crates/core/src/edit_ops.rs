@@ -121,6 +121,7 @@ pub fn set_selection_length(entries: &[LenEntry], len: f64, o: &ResizeOpts) -> V
 /// A note on the clipboard: no id, because ids are reissued when it lands.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClipNote {
+    pub source: Option<std::sync::Arc<crate::lanes::NoteSource>>,
     pub step: f64,
     pub pitch: u8,
     pub len: f64,
@@ -134,6 +135,7 @@ pub struct ClipNote {
 impl From<&Note> for ClipNote {
     fn from(n: &Note) -> Self {
         Self {
+            source: n.source.clone(),
             step: n.step,
             pitch: n.pitch,
             len: n.len,
@@ -150,6 +152,7 @@ impl ClipNote {
     /// Into a real note, with a fresh id.
     pub fn into_note(self) -> Note {
         let mut n = Note::new(self.step, self.pitch, self.len, self.velocity, self.micro);
+        n.source = self.source;
         n.prob = self.prob;
         n.fill = self.fill;
         n.cond = self.cond;
@@ -308,8 +311,12 @@ pub fn adopt_step_trig(notes: &mut [Note], arriving: &[u32]) -> usize {
 /// own [`PLOCK_STEPS`] — a note dragged past the wrap line is representable
 /// here, but a lock on it would have nowhere to sit.
 pub fn lane_slot(step: f64) -> Option<usize> {
+    lane_slot_for(step, PLOCK_STEPS)
+}
+
+pub fn lane_slot_for(step: f64, capacity: usize) -> Option<usize> {
     let s = step.round();
-    (s >= 0.0 && s < PLOCK_STEPS as f64).then_some(s as usize)
+    (s >= 0.0 && s < capacity as f64).then_some(s as usize)
 }
 
 /// The p-lock lanes as a move found them, so the locks can ride along with the
@@ -369,12 +376,17 @@ impl PLockShift {
     /// What a move of `moving` (note ids) would have to carry. Cheap and
     /// allocation-free on a track with no lanes, which is most of them.
     pub fn capture(track: &Track, moving: &[u32]) -> Self {
-        if track.plocks.is_empty() || moving.is_empty() {
+        Self::capture_lanes(&track.notes, &track.plocks, moving)
+    }
+
+    pub fn capture_lanes(notes: &[Note], lanes: &[crate::PLockLane], moving: &[u32]) -> Self {
+        let capacity = lanes.iter().map(|lane| lane.values.len()).max().unwrap_or(0);
+        if capacity == 0 || moving.is_empty() {
             return Self::default();
         }
         let mut sources: Vec<Source> = Vec::new();
-        for note in track.notes.iter().filter(|n| moving.contains(&n.id)) {
-            let Some(slot) = lane_slot(note.step) else {
+        for note in notes.iter().filter(|n| moving.contains(&n.id)) {
+            let Some(slot) = lane_slot_for(note.step, capacity) else {
                 continue;
             };
             if sources.iter().any(|s| s.slot == slot) {
@@ -382,18 +394,16 @@ impl PLockShift {
             }
             // Anything staying behind on this slot keeps the trig — and with it
             // the locks — where they are.
-            let vacated = !track
-                .notes
+            let vacated = !notes
                 .iter()
-                .any(|n| !moving.contains(&n.id) && lane_slot(n.step) == Some(slot));
+                .any(|n| !moving.contains(&n.id) && lane_slot_for(n.step, capacity) == Some(slot));
             sources.push(Source { slot, vacated });
         }
         if sources.is_empty() {
             return Self::default();
         }
         Self {
-            lanes: track
-                .plocks
+            lanes: lanes
                 .iter()
                 .map(|lane| (!lane.trigless).then(|| lane.values.clone()))
                 .collect(),
@@ -418,12 +428,16 @@ impl PLockShift {
     /// is nowhere to store it. The trig is off the end of what the box can name
     /// too, and `export::notes_for_device` is the one that says so.
     pub fn apply(&self, track: &mut Track, step_delta: f64) -> bool {
+        self.apply_lanes(&mut track.plocks, step_delta)
+    }
+
+    pub fn apply_lanes(&self, lanes: &mut [crate::PLockLane], step_delta: f64) -> bool {
         if self.is_empty() {
             return false;
         }
         let delta = step_delta.round() as i64;
         let mut changed = false;
-        for (lane, base) in track.plocks.iter_mut().zip(&self.lanes) {
+        for (lane, base) in lanes.iter_mut().zip(&self.lanes) {
             let Some(base) = base else {
                 continue;
             };
@@ -445,7 +459,7 @@ impl PLockShift {
                 // `PLockLane::new` gives one, not a length the type enforces —
                 // so a lane built by hand can be shorter, and a move at the end
                 // of a long pattern would index past it.
-                if dest >= PLOCK_STEPS || dest >= wanted.len() {
+                if dest >= wanted.len() {
                     continue;
                 }
                 // An incumbent lock stays. A slot being vacated has no
@@ -536,8 +550,8 @@ pub fn clamp_micro(micro: f64) -> f64 {
 /// gesture is for.
 pub const BAR_STEPS: u16 = 16;
 
-/// The longest a track can be, which is the boxes' own limit: 128 steps.
-pub const MAX_STEPS: u16 = 128;
+/// Legacy default for callers without a destination model.
+pub const MAX_STEPS: u16 = PLOCK_STEPS as u16;
 
 /// Copy the last bar onto the end, lengthening the track by a bar.
 ///
@@ -548,7 +562,7 @@ pub const MAX_STEPS: u16 = 128;
 /// just given.
 ///
 /// Returns `(source bar, destination bar)`, both 1-based for saying out loud, or
-/// `None` when the track is already [`MAX_STEPS`] long and there is nowhere to
+/// `None` when the track is already at its limit and there is nowhere to
 /// put it.
 ///
 /// One case the JS cannot reach and this can: a trig already **past** the wrap
@@ -556,7 +570,14 @@ pub const MAX_STEPS: u16 = 128;
 /// at or beyond the new end, so it is dropped rather than pushed with a length
 /// the JS's arithmetic would have made zero or negative.
 pub fn duplicate_last_bar(track: &mut crate::model::Track) -> Option<(u16, u16)> {
-    if track.length_steps >= MAX_STEPS {
+    duplicate_last_bar_up_to(track, MAX_STEPS)
+}
+
+/// The legacy entry point defaults to 128. Device-aware callers pass the
+/// model's limit, and a child cannot independently extend the parent loop.
+pub fn duplicate_last_bar_up_to(track: &mut Track, max_steps: u16) -> Option<(u16, u16)> {
+    let max_steps = max_steps.min(crate::model::TONVERK_STEPS);
+    if track.length_steps >= max_steps || track.children().is_some() {
         return None;
     }
     // A track shorter than a bar still duplicates: the source is everything it
@@ -568,7 +589,22 @@ pub fn duplicate_last_bar(track: &mut crate::model::Track) -> Option<(u16, u16)>
         .filter(|n| n.step >= f64::from(from))
         .cloned()
         .collect();
-    track.length_steps = (track.length_steps + BAR_STEPS).min(MAX_STEPS);
+    let old_end = track.length_steps;
+    track.length_steps = (old_end + BAR_STEPS).min(max_steps);
+    for lane in &mut track.plocks {
+        for i in from..old_end {
+            let dest = usize::from(i + BAR_STEPS);
+            if dest < usize::from(track.length_steps) && dest < lane.values.len() && lane.values[dest].is_none() {
+                lane.values[dest] = lane.values[usize::from(i)];
+            }
+        }
+    }
+    if let Some(tv) = &mut track.tonverk {
+        let copies: Vec<_> = tv.lock_trigs.iter().filter(|t| t.step >= f64::from(from))
+            .cloned().map(|mut t| { t.step += f64::from(BAR_STEPS); t })
+            .filter(|t| t.step < f64::from(track.length_steps)).collect();
+        tv.lock_trigs.extend(copies);
+    }
     let end = f64::from(track.length_steps);
     for mut note in copies {
         note.reissue_id();
@@ -596,7 +632,11 @@ pub fn duplicate_last_bar(track: &mut crate::model::Track) -> Option<(u16, u16)>
 /// Returns whether anything went, so a clear on an empty track leaves no undo
 /// step and reports nothing.
 pub fn clear_track(track: &mut crate::model::Track) -> bool {
-    if track.notes.is_empty() && track.plocks.is_empty() {
+    if track.children().is_some() {
+        return false;
+    }
+    let had_trigs = track.tonverk.as_mut().is_some_and(|tv| !std::mem::take(&mut tv.lock_trigs).is_empty());
+    if !had_trigs && track.notes.is_empty() && track.plocks.is_empty() {
         return false;
     }
     track.notes.clear();

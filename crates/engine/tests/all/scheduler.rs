@@ -38,6 +38,18 @@ fn tonverk_plays_only_eight_audio_tracks_and_emits_no_default_clock_or_transport
     assert!(!events.iter().any(|e| matches!(e.msg, MidiMsg::Clock | MidiMsg::Start | MidiMsg::Stop)));
 }
 
+#[test]
+fn tonverk_flat_track_schedules_all_late_pages_and_wraps_at_256() {
+    let (mut session, device) = one_box(&digi_core::device::TONVERK, "TV");
+    let steps = [0.0, 127.0, 128.0, 254.0, 255.0];
+    set_track(&mut session, device.id, 0, 256, steps.map(|s| note_at(s, 60)).to_vec());
+    let (mut scheduler, _) = prepared(&session);
+    let events = run(&mut scheduler, &session, STEP * 256.5);
+    assert_eq!(note_ons(&events).iter().map(|(at, _, _)| at / STEP).collect::<Vec<_>>(),
+        [0.0, 127.0, 128.0, 254.0, 255.0, 256.0]);
+    assert_eq!(note_offs(&events).len(), 5);
+}
+
 fn port(name: &str) -> PortRef {
     PortRef { id: format!("id-{name}"), name: name.to_string() }
 }

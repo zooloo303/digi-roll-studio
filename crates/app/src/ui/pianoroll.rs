@@ -95,7 +95,7 @@ use std::sync::Arc;
 use crate::ui::plocklane::{self, PLockStrip};
 use crate::ui::triglane::{self, TrigLane};
 
-const COLS: usize = 256; // 2 bars @ 128 steps
+const COLS: usize = digi_core::model::TONVERK_STEPS as usize;
 
 /// The rows the roll draws by default, as `js/pianoroll.js` draws them: C2 up to
 /// C8, seventy-three of them, rather than the prototype's 128. Five of the
@@ -1428,6 +1428,7 @@ impl PianoRoll {
             return Vec::new();
         }
         let step = grid.step_at(pos.x).max(0.0);
+        if step >= COLS as f64 { return Vec::new(); }
         chord_for_cell(
             &track.notes,
             step,
@@ -1977,10 +1978,10 @@ impl PianoRoll {
                         group.iter().map(|g| g.step).fold(f64::INFINITY, f64::min);
                     let lowest = group.iter().map(|g| g.pitch).min().unwrap_or(0);
                     let highest = group.iter().map(|g| g.pitch).max().unwrap_or(0);
-                    let step_delta = step_delta.max(-min_step);
-                    // No upper step bound, unlike the JS's `lengthSteps - maxEnd`:
-                    // a trig past the wrap line is representable here, the same
-                    // call `core::import` made about not clamping note lengths.
+                    // Allow events past the loop, but keep their starts on the
+                    // grid. A drag past column 256 would lose a carried lock.
+                    let last = group.iter().map(|g| g.step.floor()).fold(0.0, f64::max);
+                    let step_delta = step_delta.max(-min_step).min((COLS as f64 - 1.0 - last).max(0.0));
                     let pitch_delta = pitch_delta.clamp(
                         grid.band.lo as i32 - lowest as i32,
                         grid.band.hi as i32 - highest as i32,
@@ -2331,6 +2332,7 @@ impl PianoRoll {
     ) -> Option<u32> {
         let pitch = grid.pitch_at(pos.y)?;
         let step = grid.step_at(pos.x).max(0.0);
+        if step >= COLS as f64 { return None; }
         let chord = self.chord_at(grid, track, pos, harmony);
         let made: Vec<u32> = if chord.is_empty() {
             // The default the panel's slider holds, which is what makes velocity
@@ -3350,6 +3352,21 @@ mod tests {
         assert_eq!(made.pitch, 84);
         assert_eq!(made.len, 5.0, "the pointer landed on step 5, so five steps long");
         assert_eq!(ids(&roll), vec![made.id], "and it is what is selected");
+    }
+
+    #[test]
+    fn tonverk_roll_creates_the_last_cell_and_refuses_the_space_beyond_it() {
+        let grid = live_grid();
+        let mut roll = PianoRoll::default();
+        let mut track = Track::new(0, TrackKind::Audio);
+        track.length_steps = 256;
+        let harmony = Harmony::default();
+        for step in [127.0, 128.0, 254.0, 255.0] {
+            assert!(roll.create(&grid, &mut track, at(&grid, step, 84), &harmony).is_some());
+            assert_eq!(track.notes.last().unwrap().step, step);
+        }
+        assert!(roll.create(&grid, &mut track, at(&grid, 256.0, 84), &harmony).is_none());
+        assert_eq!(track.notes.len(), 4);
     }
 
     #[test]

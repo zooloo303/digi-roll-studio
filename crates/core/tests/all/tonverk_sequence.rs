@@ -1,0 +1,458 @@
+//! Model acceptance. Only the explicitly selected event facts below come from
+//! the native fixture. The mixed desk and all editor operations are synthetic.
+use digi_core::{
+    device::{SYNTAKT, TONVERK},
+    edit_ops::{duplicate_last_bar_up_to, ClipNote, PLockShift},
+    lanes::{
+        EventSource, GroupModifier, LockTrig, NoteSource, ObservedSpeed, SequenceSource,
+        TRIGGER_PITCHES,
+    },
+    paste_track, Content, Device, DeviceId, History, LaneAddress,
+    LaneKind::*,
+    Note, PLockLane, PatternRef, Project, ProjectError, Session, TonverkMachine, TonverkTrack,
+    Track, TrackClip, TrackScale, A4, DN2, DT2,
+};
+use digi_protocol::tonverk_project::{EventShape, Snapshot};
+use std::sync::Arc;
+
+const STEPS: [usize; 4] = [127, 128, 254, 255];
+
+fn address(device: DeviceId, parent: usize, lane: digi_core::LaneKind) -> LaneAddress {
+    LaneAddress {
+        device,
+        pattern: PatternRef::new(0, 0),
+        parent,
+        lane,
+    }
+}
+
+fn parent(s: &mut Session, i: usize) -> &mut Track {
+    s.devices[0].pattern_mut(0).unwrap().track_mut(i).unwrap()
+}
+
+fn locks(value: u16) -> PLockLane {
+    let mut lane = PLockLane::new(None, Some(38), Some("TV".into()), false, vec![]).unwrap();
+    for step in STEPS {
+        lane.values[step] = Some(value);
+    }
+    lane
+}
+
+fn mixed() -> (Session, DeviceId) {
+    let mut s = Session::default();
+    let id = s.add_device(Device::new("Tonverk", &TONVERK, 2));
+    for i in [0, 7, 3] {
+        let t = parent(&mut s, i);
+        t.length_steps = 256;
+        let mut tv = if i == 3 {
+            TonverkTrack::new(TonverkMachine::SinglePlayer)
+        } else {
+            TonverkTrack::subtracks(Some(i as u32))
+        };
+        tv.kit_id = Some(1);
+        t.tonverk = Some(Box::new(tv));
+        t.plocks.push(locks(i as u16));
+        if i == 3 {
+            t.scale = TrackScale::Half;
+            for step in STEPS {
+                t.notes.push(Note::new(step as f64, 67, 1.0, 90, 0.0));
+            }
+        } else {
+            for child in 0..8 {
+                let lane = s.lane_mut(address(id, i, Subtrack(child))).unwrap();
+                lane.plocks.push(locks(20 + u16::from(child)));
+                let notes = lane.notes.unwrap();
+                for step in STEPS {
+                    notes.push(Note::new(step as f64, 60, 2.0, child + 1 + i as u8, 0.0));
+                }
+                lane.lock_trigs.unwrap().push(LockTrig {
+                    step: 254.0,
+                    source: None,
+                });
+            }
+        }
+    }
+    (s, id)
+}
+
+fn reopen(s: &Session) -> Session {
+    let p = Project::new(s.clone());
+    assert_eq!(p.format, 3);
+    let json = p.to_json_pretty().unwrap();
+    let back = Project::from_json(&json).unwrap();
+    assert_eq!(back, p);
+    assert_eq!(back.to_json_pretty().unwrap(), json);
+    back.session
+}
+
+#[test]
+fn mixed_parents_are_scoped_by_slot_device_and_child_not_pitch() {
+    let (s, id) = mixed();
+    let mut s = reopen(&s);
+    let a = address(id, 7, Subtrack(7));
+    assert_eq!(s.lane_addresses(id, a.pattern).count(), 24); // 6 main, 2×(8 children + shared)
+    assert_eq!(s.devices[0].pattern(0).unwrap().num_tracks(), 16);
+    assert_eq!(s.lane(a).unwrap().trigger_pitch, Some(72));
+    assert_eq!(s.lane(a).unwrap().notes.unwrap()[3].pitch, 60);
+    assert!(s.lane(address(id, 7, Supertrack)).unwrap().notes.is_none());
+    for invalid in [
+        address(id, 7, Main),
+        address(id, 7, Subtrack(8)),
+        address(id, 3, Supertrack),
+        address(id, 3, Subtrack(0)),
+        address(id, 8, Main),
+        LaneAddress {
+            pattern: PatternRef::new(0, 1),
+            ..a
+        },
+        LaneAddress {
+            pattern: PatternRef::new(0, 16),
+            ..a
+        },
+    ] {
+        assert!(s.lane_mut(invalid).is_none());
+    }
+    let other = s.add_device(Device::new("second", &TONVERK, 1));
+    assert!(s.lane(LaneAddress { device: other, ..a }).is_none());
+    s.scenes[0].slots.insert(id, PatternRef::new(0, 1));
+    let snapshot = s.clone();
+    s.lane_mut(a).unwrap().notes.unwrap()[3].pitch = 43;
+    assert_eq!(s.lane(a).unwrap().trigger_pitch, Some(72));
+    assert_eq!(snapshot.lane(a).unwrap().notes.unwrap()[3].pitch, 60);
+    assert!(s.current_pattern(id).unwrap().is_blank());
+    let before = snapshot.lane(a).unwrap().parent.children().unwrap();
+    let after = s.lane(a).unwrap().parent.children().unwrap();
+    assert!(Arc::ptr_eq(&before[6], &after[6]));
+    assert!(!Arc::ptr_eq(&before[7], &after[7]));
+}
+
+#[test]
+fn single_child_all_children_and_parent_copy_are_individually_undoable() {
+    let (mut s, id) = mixed();
+    let original = s.clone();
+    let mut h = History::default();
+    for (src, dst) in [(Subtrack(0), Subtrack(7)), (Supertrack, Supertrack)] {
+        h.begin(Content::of(&s));
+        s.copy_subtracks(address(id, 0, src), address(id, 7, dst))
+            .unwrap();
+        assert!(h.commit(&s));
+        let copied = reopen(&s);
+        let target = copied.lane(address(id, 7, Subtrack(7))).unwrap();
+        let child = if src == Supertrack { 7 } else { 0 };
+        let source = s.lane(address(id, 0, Subtrack(child))).unwrap();
+        assert_eq!(target.notes.unwrap()[3].velocity, child + 1);
+        assert_ne!(source.notes.unwrap()[3].id, target.notes.unwrap()[3].id);
+        assert_eq!(target.trigger_pitch, Some(72));
+        assert_eq!(target.plocks, source.plocks);
+        assert_eq!(target.parent.plocks[0].values[255], Some(7));
+        assert_eq!(target.parent.channel, 7);
+        assert_eq!(
+            s.lane(address(id, 7, Subtrack(1))).unwrap().notes.unwrap()[0].velocity,
+            if src == Supertrack { 2 } else { 9 }
+        );
+        assert!(h.undo(&mut s));
+        assert_eq!(s, original);
+        assert!(h.redo(&mut s));
+        assert_eq!(s, copied);
+        assert!(h.undo(&mut s));
+    }
+    for i in [0, 3] {
+        let clip = TrackClip::copy_from(parent(&mut s, i), "TV");
+        h.begin(Content::of(&s));
+        let report = paste_track(&clip, parent(&mut s, 1), "TV", 256);
+        assert_eq!(report.notes_pasted, if i == 0 { 32 } else { 4 });
+        assert!(report.warnings.is_empty());
+        assert!(h.commit(&s));
+        let mut back = reopen(&s);
+        let dest = parent(&mut back, 1);
+        assert_eq!(dest.channel, 1);
+        assert_eq!(dest.plocks[0].values[255], Some(i as u16));
+        if i == 0 {
+            assert!(matches!(
+                dest.tonverk.as_ref().unwrap().machine,
+                TonverkMachine::Subtracks {
+                    mapping: Some(0),
+                    ..
+                }
+            ));
+            assert_ne!(
+                dest.children().unwrap()[0].notes[0].id,
+                parent(&mut s, i).children().unwrap()[0].notes[0].id
+            );
+        }
+        assert!(h.undo(&mut s));
+        assert_eq!(s, original);
+    }
+}
+
+#[test]
+fn captured_shared_tick_keeps_distinct_source_ids_and_overrides() {
+    let inv = Snapshot::from_json(include_str!(
+        "../../../protocol/tests/fixtures/tonverk-os151-controlled/31-child-velocity.json"
+    ))
+    .unwrap()
+    .inspect();
+    let seq = &inv.sequences[0];
+    let (mut s, id) = mixed();
+    for (child, event, display) in [(0, 8, 1), (3, 17, 127)] {
+        let e = seq.events.iter().find(|e| e.id == event).unwrap();
+        let c = e.candidate.as_ref().unwrap();
+        let EventShape::NoteCandidate {
+            explicit_pitch,
+            velocity_raw,
+            duration_ticks,
+        } = c.shape
+        else {
+            panic!()
+        };
+        let note = &mut s
+            .lane_mut(address(id, 7, Subtrack(child)))
+            .unwrap()
+            .notes
+            .unwrap()[1];
+        note.pitch = explicit_pitch.unwrap();
+        note.velocity = display;
+        note.source = Some(Arc::new(NoteSource {
+            event: EventSource {
+                sequence_id: seq.id,
+                event_id: e.id,
+                schedule_ticks: c.schedule_ticks,
+                group: c.group_candidate,
+                event_modifier_id: None,
+                group_modifier: None,
+            },
+            explicit_pitch,
+            velocity_raw,
+            duration_ticks,
+            modifier_pitch_candidate: e.modifier_pitch_candidate,
+        }));
+    }
+    parent(&mut s, 7).length_steps = 128;
+    s.copy_subtracks(address(id, 7, Supertrack), address(id, 0, Supertrack))
+        .unwrap();
+    let back = reopen(&s);
+    for (child, event, raw) in [(0, 8, 2), (3, 17, 255)] {
+        let n = &back
+            .lane(address(id, 0, Subtrack(child)))
+            .unwrap()
+            .notes
+            .unwrap()[1];
+        let src = n.source.as_ref().unwrap();
+        assert_eq!(src.event.event_id, event);
+        assert_eq!(src.event.schedule_ticks, 15360);
+        assert_eq!(src.event.group, Some(128));
+        assert_eq!(src.velocity_raw, Some(raw));
+        assert_eq!(src.explicit_pitch, Some(TRIGGER_PITCHES[child as usize]));
+        assert_eq!(n.step, 128.0);
+    }
+}
+
+#[test]
+fn note_provenance_and_lock_only_trigs_survive_out_of_loop_paste_and_edits() {
+    let (mut s, id) = mixed();
+    let track = parent(&mut s, 3);
+    track.length_steps = 128;
+    let tv = track.tonverk.as_mut().unwrap();
+    tv.source = Some(SequenceSource {
+        sequence_id: 39,
+        length_ticks: 30720,
+        default_note: Some(62),
+        default_duration_ticks: Some(480),
+        default_velocity_raw: Some(201),
+        speed: Some(ObservedSpeed::Half),
+    });
+    let event = EventSource {
+        sequence_id: 39,
+        event_id: 20,
+        schedule_ticks: 245,
+        group: Some(2),
+        event_modifier_id: Some(20),
+        group_modifier: Some(GroupModifier {
+            id: 2,
+            pan_raw: Some(f32::from_bits(0x3f418306)),
+            duration_raw: Some(2.5),
+            velocity_raw: Some(0.5),
+        }),
+    };
+    tv.lock_trigs.push(LockTrig {
+        step: 255.0,
+        source: Some(Arc::new(EventSource {
+            event_id: 21,
+            group: Some(3),
+            schedule_ticks: 360,
+            group_modifier: None,
+            event_modifier_id: None,
+            sequence_id: 39,
+        })),
+    });
+    let n = &mut track.notes[1];
+    n.source = Some(Arc::new(NoteSource {
+        event,
+        explicit_pitch: None,
+        modifier_pitch_candidate: Some(67),
+        velocity_raw: None,
+        duration_ticks: None,
+    }));
+    let copy = ClipNote::from(&*n).into_note();
+    assert_ne!(n.id, copy.id);
+    assert_eq!(n.source, copy.source);
+    for _ in 0..5 {
+        track.notes.push(Note::new(127.0, 62, 1.0, 90, 0.0));
+    }
+    let clip = TrackClip::copy_from(track, "TV");
+    let report = paste_track(&clip, parent(&mut s, 4), "TV", 256);
+    assert_eq!(report.notes_pasted, 9);
+    let back = reopen(&s);
+    let lane = back.lane(address(id, 4, Main)).unwrap();
+    assert_eq!(lane.lock_trigs[0].step, 255.0);
+    assert_eq!(lane.out_of_loop().count(), 3);
+    assert_eq!(lane.notes.unwrap()[1].source, copy.source);
+    assert_eq!(lane.parent.scale, TrackScale::Half);
+}
+
+#[test]
+fn migration_preserves_flat_tracks_drafts_and_device_limits() {
+    for has_kit in [false, true] {
+        let mut s = Session::default();
+        let id = s.add_device(Device::new("T", &TONVERK, 1));
+        if has_kit {
+            s.tonverk_kit = Some(Arc::new(Default::default()));
+        }
+        let t = parent(&mut s, 0);
+        t.notes.push(Note::new(1.0, 60, 2.0, 80, 0.0));
+        let mut project = Project::new(s.clone());
+        assert_eq!(project.format, if has_kit { 2 } else { 1 });
+        let mut back = Project::from_json(&project.to_json().unwrap()).unwrap();
+        assert_eq!(back.session, s);
+        assert!(back.session.lane(address(id, 0, Subtrack(0))).is_none());
+        let mut old = locks(31);
+        old.values.truncate(128);
+        parent(&mut back.session, 0).plocks.push(old);
+        let migrated = Project::from_json(&back.to_json().unwrap()).unwrap();
+        let values = &migrated.session.lane(address(id, 0, Main)).unwrap().plocks[0].values;
+        assert_eq!(values.len(), 256);
+        assert_eq!(values[127], Some(31));
+        assert!(values[128..].iter().all(Option::is_none));
+        assert_eq!(migrated.session.tonverk_kit, s.tonverk_kit);
+        parent(&mut project.session, 0).length_steps = 256;
+        let json = project.to_json().unwrap();
+        assert_eq!(Project::from_json(&json).unwrap().format, 3);
+        assert!(matches!(
+            Project::from_json(&json.replace("\"format\":3", "\"format\":2")),
+            Err(ProjectError::InvalidFormat { .. })
+        ));
+    }
+    for (model, limit) in [(&A4, 64), (&SYNTAKT, 64), (&DT2, 128), (&DN2, 128)] {
+        assert_eq!(model.max_steps, limit);
+        let mut s = Session::default();
+        s.add_device(Device::new("legacy", model, 1));
+        parent(&mut s, 0).length_steps = 256;
+        assert!(Project::new(s.clone()).to_json().is_err());
+        parent(&mut s, 0).length_steps = limit;
+        parent(&mut s, 0).tonverk = Some(Box::new(TonverkTrack::subtracks(None)));
+        assert!(s.validate().is_err());
+    }
+}
+
+#[test]
+fn malformed_shapes_and_oversized_lanes_are_refused_without_truncation() {
+    for (kind, size) in [("TV", 257), ("DT2", 129)] {
+        assert!(
+            PLockLane::new(None, Some(1), Some(kind.into()), false, vec![Some(1); size]).is_err()
+        );
+    }
+    let (s, id) = mixed();
+    let mut bad = serde_json::to_value(Project::new(s.clone())).unwrap();
+    bad["session"]["devices"][0]["patterns"][0]["tracks"][0]["tonverk"]["machine"]["children"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    assert!(Project::from_json(&bad.to_string()).is_err());
+    let mut invalid = s.clone();
+    parent(&mut invalid, 8).tonverk = Some(Box::new(TonverkTrack::subtracks(None)));
+    assert!(invalid.validate().is_err());
+    let mut invalid = s.clone();
+    invalid
+        .lane_mut(address(id, 0, Subtrack(3)))
+        .unwrap()
+        .plocks[0]
+        .values
+        .push(Some(12));
+    assert!(invalid.validate().is_err());
+    let mut invalid = s.clone();
+    parent(&mut invalid, 0)
+        .notes
+        .push(Note::new(0.0, 60, 1.0, 100, 0.0));
+    assert!(invalid.validate().is_err());
+    let mut dest = Track::new(0, DT2.default_track_kind);
+    let before = dest.clone();
+    let clip = TrackClip::copy_from(s.lane(address(id, 0, Supertrack)).unwrap().parent, "TV");
+    assert!(!paste_track(&clip, &mut dest, "DT2", 128)
+        .warnings
+        .is_empty());
+    assert_eq!(dest, before);
+}
+
+#[test]
+fn only_compatible_copy_scopes_can_change_a_parent() {
+    let (mut s, id) = mixed();
+    let original = s.clone();
+    let from = address(id, 0, Subtrack(1));
+    for target in [
+        address(id, 7, Supertrack),
+        address(id, 7, Subtrack(8)),
+        address(id, 3, Main),
+        from,
+    ] {
+        assert!(s.copy_subtracks(from, target).is_err());
+        assert_eq!(s, original);
+    }
+    let clip = TrackClip::copy_from(parent(&mut s, 3), "TV");
+    assert!(paste_track(&clip, parent(&mut s, 0), "TV", 256).refused);
+    assert_eq!(s, original);
+}
+
+#[test]
+fn late_flat_notes_and_non_drum_machine_settings_also_gate_the_format() {
+    let mut s = Session::default();
+    s.add_device(Device::new("TV", &TONVERK, 1));
+    parent(&mut s, 0)
+        .notes
+        .push(Note::new(128.0, 64, 1.0, 90, 0.0));
+    let json = Project::new(s.clone()).to_json().unwrap();
+    let legacy = json.replacen(r#""format":3"#, r#""format":1"#, 1);
+    assert_ne!(json, legacy);
+    let migrated = Project::from_json(&legacy).unwrap();
+    assert_eq!(migrated.session, s);
+    assert_eq!(migrated.format, 3);
+    parent(&mut s, 0).notes.clear();
+    for machine in [
+        TonverkMachine::MultiPlayer { mapping: Some(5) },
+        TonverkMachine::Unknown { selector: Some(42) },
+    ] {
+        parent(&mut s, 0).tonverk = Some(Box::new(TonverkTrack::new(machine)));
+        assert!(!s.devices[0].pattern(0).unwrap().is_blank());
+        reopen(&s);
+    }
+}
+
+#[test]
+fn late_lock_moves_and_duplicate_bar_use_actual_capacity() {
+    let (mut s, id) = mixed();
+    let lane = s.lane_mut(address(id, 7, Subtrack(1))).unwrap();
+    let notes = lane.notes.unwrap();
+    lane.plocks[0].values[255] = None;
+    let shift = PLockShift::capture_lanes(notes, lane.plocks, &[notes[2].id]);
+    assert!(shift.apply_lanes(lane.plocks, 1.0));
+    assert_eq!(lane.plocks[0].values[254], None);
+    assert_eq!(lane.plocks[0].values[255], Some(21));
+    let t = parent(&mut s, 3);
+    t.length_steps = 240;
+    t.notes = vec![Note::new(239.0, 70, 1.0, 90, 0.0)];
+    t.plocks[0].values[239] = Some(72);
+    t.plocks[0].values[255] = None;
+    assert_eq!(duplicate_last_bar_up_to(t, 256), Some((15, 16)));
+    assert_eq!(t.notes[1].step, 255.0);
+    assert_eq!(t.plocks[0].values[255], Some(72));
+    assert_eq!(duplicate_last_bar_up_to(t, 256), None);
+}

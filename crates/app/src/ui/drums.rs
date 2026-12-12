@@ -499,6 +499,27 @@ mod tests {
     }
 
     #[test]
+    fn tonverk_flat_midi_grid_edits_pages_eight_nine_and_sixteen() {
+        let mut h = Harness::new();
+        h.session.add_device(digi_core::Device::new("TV", &digi_core::device::TONVERK, 1));
+        h.selection.device = 2;
+        tracks::track_mut(&mut h.session, h.selection).unwrap().length_steps = 256;
+        h.frame(vec![], egui::Modifiers::NONE);
+        assert_eq!(page_count(&h.session, h.selection), 16);
+        for step in [127, 128, 254, 255] {
+            h.drums.page = step / PAGE;
+            h.frame(vec![], egui::Modifiers::NONE);
+            h.click(0, step % PAGE, false);
+            assert_eq!(h.track().notes.last().unwrap().step, step as f64);
+        }
+        assert_eq!(h.track().notes.len(), 4);
+        assert!(h.history.undo(&mut h.session));
+        assert_eq!(h.track().notes.len(), 3);
+        assert!(h.history.redo(&mut h.session));
+        assert_eq!(h.track().notes[3].step, 255.0);
+    }
+
+    #[test]
     fn page_two_addresses_step_seventeen_and_short_rows_remain_disabled() {
         let mut h = Harness::new();
         tracks::track_mut(&mut h.session, h.selection)
@@ -603,7 +624,7 @@ fn cell_notes(track: &Track, step: usize) -> Vec<u32> {
 }
 
 fn set_cell(track: &mut Track, step: usize, add: bool, pitch: u8, velocity: u8) -> bool {
-    if step >= usize::from(track.length_steps) {
+    if track.children().is_some() || step >= usize::from(track.length_steps) {
         return false;
     }
     let occupied = track.notes.iter().any(|n| in_cell(n, step));
@@ -1149,7 +1170,7 @@ impl DrumSequencer {
                     Vec2::new(cell_w, ROW_H),
                 );
                 let pad = cell.shrink2(Vec2::new(2.5, 4.0));
-                let live = step < usize::from(track.length_steps);
+                let live = track.children().is_none() && step < usize::from(track.length_steps);
                 let notes: Vec<_> = track.notes.iter().filter(|n| in_cell(n, step)).collect();
                 let occupied = !notes.is_empty();
                 let fill = if !live {
@@ -1314,7 +1335,7 @@ impl DrumSequencer {
                 Vec2::new(cols.cell_w, grid.height()),
             );
             painter.rect_filled(cell.shrink(1.0), 0.0, super::INSET_BG);
-            if step >= usize::from(track.length_steps) {
+            if track.children().is_some() || step >= usize::from(track.length_steps) {
                 continue;
             }
             let notes: Vec<_> = track.notes.iter().filter(|n| in_cell(n, step)).collect();

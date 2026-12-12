@@ -247,6 +247,12 @@ pub struct DeviceModel {
 }
 
 impl DeviceModel {
+    /// Storage width in DRS. Legacy 64-step boxes use padded lanes in session
+    /// files. Wire layouts and editable lengths still use their own limits.
+    pub fn plock_capacity(&self) -> usize {
+        usize::from(self.max_steps).max(crate::model::PLOCK_STEPS)
+    }
+
     /// Whether this box has a gen-2 `Spec` — so it can be fetched with a `0x60`
     /// request and written through `safe_write`.
     ///
@@ -452,8 +458,7 @@ pub static TONVERK: DeviceModel = DeviceModel {
     slug: Some("tonverk"),
     num_tracks: 16,
     note_tracks: 8,
-    // Current DRS editor limit, NOT the hardware's 256-step sequencer limit.
-    max_steps: 128,
+    max_steps: crate::model::TONVERK_STEPS,
     // Live MIDI can address all pitches; this makes no stored-trig claim.
     notes_per_trig: 128,
     default_track_kind: TrackKind::Audio,
@@ -643,6 +648,9 @@ impl Device {
                     expected: self.model.num_tracks,
                     found: p.num_tracks(),
                 });
+            }
+            for (index, track) in p.tracks().iter().enumerate() {
+                track.validate_lanes(self.model, index)?;
             }
         }
         Ok(())

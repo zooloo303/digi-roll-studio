@@ -4,6 +4,57 @@ Branch: `codex/tonverk-project-import`, based on `0785d03` (merged PR #16).
 The kit-builder milestone is merged; this branch starts the read-only saved-project
 decoder. No release has been published or installed by this continuation.
 
+## Sequencing model and session migration — December 12
+
+Local continuation on top of `ba5bc8a`. The decoder and native records are
+unchanged. The controlled saves below establish a shared parent sequence,
+independent child overrides and a stored schedule distinct from group identity
+and speed. Capture 31 supplies two events on tick 15,360 for a model test.
+The mixed desk and editing tests use synthetic sessions.
+
+- [Lane model](crates/core/src/lanes.rs) — `LaneAddress` binds a device ID,
+  pattern slot, physical parent and Main, Subtrack(0–7) or Supertrack lane.
+  Existing tracks stay flat by default. An explicit Subtracks machine has
+  eight copy-on-write child sequences, each with local name, mute, solo,
+  notes, lock-only trigs and p-lock lanes. The physical parent owns timing,
+  routing and shared locks. An empty Subtracks parent still occupies a slot.
+- Single Player, Multi Player, Subtracks and unknown selectors are distinct.
+  Kit and active mapping references belong to the parent. Zero is a valid
+  mapping. The offline Kit Builder draft remains unassigned. A trigger pitch
+  comes from the addressed child independently of the note's pitch.
+- Source sequence, event, stored tick, group, modifiers, explicit pitch,
+  candidate pitch, raw overrides and defaults remain separate from DRS note
+  IDs and editable positions. A copied note gets a new DRS ID. Out-of-loop
+  events stay visible through `Lane::out_of_loop`. No velocity law, modifier
+  precedence or new hardware speed ratio is assumed.
+- [Project format](crates/core/src/project.rs) — ordinary sessions still save
+  as 1 and standalone kit sessions as 2. Nested data, Tonverk source metadata,
+  extended lanes or positions beyond step 128 need **format 3**. Older builds
+  refuse these files. Use Save As to keep an older copy. Existing flat Tonverk
+  tracks remain flat. Short Tonverk lock arrays are padded without moving
+  values. Oversized arrays are rejected. Legacy padded storage stays intact.
+- Tonverk flat MIDI tracks support up to 256 steps in LEN, Duplicate bar,
+  Piano Roll, Drum Steps, MIDI import and generation. DT2/DN2 remain at 128,
+  A4/Syntakt at 64 for new edits. The previous editor allowed saved 128-step
+  studio loops on 64-step boxes. Those files remain readable. No wire layout
+  changed.
+- [Acceptance tests](crates/core/tests/all/tonverk_sequence.rs) cover two
+  drum parents and one pitched track, steps 128/129/255/256, child, all-child
+  and parent copies, undo/redo, save/reopen, malformed data and migration.
+  Separate tests exercise recovery, both flat editors, MIDI import, generation,
+  recording and scheduler wrap. **2,400 workspace tests passed**, plus four
+  Python snapshot tests, all-target Clippy with warnings denied, scoped
+  formatting and whitespace checks. The existing port-list test used macOS
+  CoreMIDI access. No MIDI sent, hardware test, app restart, installation,
+  packaging or release. The user's working session and multisample proposal
+  were left alone.
+
+**Next** — P2 is a separate saved-project conversion step. Preserve opaque
+records in the immutable snapshot and report unresolved events. P3 still needs
+parent selection, child Drum Steps and Kit Builder controls, addressed
+playback and recording. The current app protects nested parents from flat
+note editing. It does not schedule children or perform live Tonverk writes.
+
 ## Latest controlled experiments
 
 Read the [December 12 comparisons](TONVERK-PROJECT-IMPORT-NOTES.md#controlled-follow-up--2026-12-12)
@@ -42,13 +93,13 @@ with warnings denied, scoped formatting and whitespace. All 32 archived
 projects, extracted records and structural subsets passed hash and subset
 checks. The four-platform packaging run predates these experiments.
 
-**Next** — review the decoder changes, then build the 256-step parent/child
+**Decoder handoff before the model work above** — review the decoder changes, then build the 256-step parent/child
 model and versioned session migration. Keep the stored tick, group, event
 identity and modifier sources separate. Ambiguous overrides, unobserved speed
 ratios and a universal velocity conversion remain unresolved. No app importer,
 playback changes or native writes were introduced.
 
-### Starting the next session
+### Original December 12 starting prompt (completed above)
 
 > Continue from the December 12 checkpoint on `codex/tonverk-project-import`.
 > Review the decoder and the model audit in TONVERK-PROJECT-IMPORT-NOTES.md.
@@ -282,10 +333,10 @@ These are finite observations on the session's OS 1.5.1 hardware, not exhaustive
 randomness or reset guarantees. Other MIDI channels/input, clock/transport,
 power-cycle resets and a general exact internal tie law remain separate coverage.
 
-Not implemented: saved Tonverk project/pattern import, live pattern fetch/write,
+At the kit-builder checkpoint, pending work included saved Tonverk project/pattern import, live pattern fetch/write,
 256-step editing, parent-scoped Subtracks lanes and kit association, audio preview,
-audio conversion, or live kit assignment. Current DRS sequencing is limited to
-128 steps and triggers a loaded Subtracks kit via its parent MIDI channel.
+audio conversion, or live kit assignment. At that checkpoint DRS sequencing was limited to
+128 steps and triggered a loaded Subtracks kit via its parent MIDI channel.
 
 ## Builds and local state
 

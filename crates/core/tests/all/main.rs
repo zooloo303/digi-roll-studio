@@ -20,3 +20,4 @@ mod session;
 mod syntakt_write;
 mod tonverk_kit;
 mod tonverk_connection;
+mod tonverk_sequence;

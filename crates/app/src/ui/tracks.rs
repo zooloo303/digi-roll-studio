@@ -239,8 +239,8 @@ pub fn track_tooltip_text(track_number: usize, track: &Track, pattern_source: Op
          Shift+Up or Shift+Down moves it an octave · hold Alt instead for a semitone",
         track.name,
         patch_line(track, pattern_source),
-        track.notes.len(),
-        if track.notes.len() == 1 { "" } else { "s" },
+        track.note_count(),
+        if track.note_count() == 1 { "" } else { "s" },
         track.length_steps,
         scale_label(track.scale),
         track.channel as u16 + 1,
@@ -566,8 +566,9 @@ fn try_paste(session: &mut Session, source: Option<Selection>, target: Selection
     let clip = TrackClip::copy_from(source_track, source_kind);
     let source_label = cell_label(session, source);
 
-    let Some((target_kind, target_max_steps)) =
-        session.devices.get(target.device).map(|d| (d.model.key, d.model.max_steps))
+    let Some((target_kind, target_max_steps)) = session.devices.get(target.device)
+        .filter(|d| target.track < d.model.note_tracks)
+        .map(|d| (d.model.key, d.model.max_steps))
     else {
         return PasteOutcome::NoTarget;
     };
@@ -583,6 +584,9 @@ fn try_paste(session: &mut Session, source: Option<Selection>, target: Selection
 /// didn't, in one sentence a person reads once rather than a table they have
 /// to parse.
 fn paste_message(source_label: &str, target_label: &str, report: &digi_core::PasteReport) -> String {
+    if report.refused {
+        return report.warnings.join(" ");
+    }
     let mut message = format!(
         "Pasted {source_label} onto {target_label} — {} note{}, {} lane{}.",
         report.notes_pasted,
@@ -672,7 +676,7 @@ fn handle_clipboard_shortcuts(ui: &Ui, session: &mut Session, selection: Selecti
     } else {
         match try_paste(session, state.copied, selection) {
             PasteOutcome::Pasted { report, source_label, target_label } => {
-                edited = true;
+                edited = !report.refused;
                 console::post(ui.ctx(), paste_message(&source_label, &target_label, &report));
             }
             PasteOutcome::SourceGone => {
@@ -748,6 +752,10 @@ fn handle_clear_shortcut(ui: &Ui, session: &mut Session, selection: Selection) -
         // `PasteOutcome::NoTarget` keeps.
         return false;
     };
+    if track.children().is_some() {
+        console::post(ui.ctx(), "Subtracks are protected from flat-track clearing.");
+        return false;
+    }
     let notes = track.notes.len();
     let lanes = track.plocks.len();
     let cleared = digi_core::edit_ops::clear_track(track);
@@ -1228,7 +1236,7 @@ fn paint_cell(
         painter.text(
             Pos2::new(inner.max.x, inner.min.y),
             Align2::RIGHT_TOP,
-            format!("{}T", track.notes.len()),
+            format!("{}T", track.note_count()),
             FontId::proportional(9.0),
             super::TEXT_DIM,
         );
@@ -1662,6 +1670,7 @@ fn param_row(
     // per-model, and a `&'static str` key is all it needs to survive
     // the borrow.
     let model_key = session.devices.get(selection.device).map(|d| d.model.key);
+    let max_steps = session.devices.get(selection.device).map_or(1, |d| d.model.max_steps);
     let Some(track) = track_mut(session, selection) else {
         ui.weak("no track selected");
         return false;
@@ -1717,7 +1726,7 @@ fn param_row(
 
         ui.label("LEN");
         if ui
-            .add(egui::DragValue::new(&mut track.length_steps).range(1..=128))
+            .add(egui::DragValue::new(&mut track.length_steps).range(1..=max_steps).clamp_existing_to_range(false))
             .on_hover_text("Steps before this track wraps — its own, not the pattern's")
             .changed()
         {
@@ -1762,7 +1771,7 @@ fn param_row(
                 .on_hover_text(why);
         }
 
-        ui.label(egui::RichText::new(format!("{} trigs", track.notes.len())).color(super::TRIG_GREEN));
+        ui.label(egui::RichText::new(format!("{} trigs", track.note_count())).color(super::TRIG_GREEN));
     });
 
     // **Out of the closure, because sending reads the session** — which the

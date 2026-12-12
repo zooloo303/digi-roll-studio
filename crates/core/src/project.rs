@@ -11,30 +11,83 @@ use crate::session::Session;
 
 /// Bumped only for a change a previous build could not read correctly. Adding a
 /// field with `#[serde(default)]` does not need it.
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
     pub format: u32,
     pub session: Session,
 }
 
+// Project.session is public and can change after construction. Recheck the
+// version on every serialization, including recovery and direct serde users.
+impl Serialize for Project {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut out = serializer.serialize_struct("Project", 2)?;
+        out.serialize_field(
+            "format",
+            &self.format.max(Self::required_format(&self.session)),
+        )?;
+        out.serialize_field("session", &self.session)?;
+        out.end()
+    }
+}
+
 impl Project {
+    /// Save the oldest lossless format. A flat MIDI track does not imply
+    /// any particular machine, even if its pitches happen to fit a drum kit.
+    pub fn required_format(session: &Session) -> u32 {
+        Self::minimum_format(session, true)
+    }
+
+    fn minimum_format(session: &Session, writing: bool) -> u32 {
+        // Older rolls allowed notes past the loop. Accept those in v1/v2,
+        // then gate a new save containing late Tonverk positions.
+        if session.devices.iter().any(|d| {
+            let late_notes = writing && d.model == &crate::device::TONVERK;
+            d.patterns
+                .iter()
+                .flat_map(|p| p.tracks())
+                .any(|t| t.requires_v3(late_notes))
+        }) {
+            3
+        } else if session.tonverk_kit.is_some() {
+            2
+        } else {
+            1
+        }
+    }
+
     pub fn new(session: Session) -> Self {
         Self {
-            // Older builds would silently drop an instrument draft. Keep
-            // legacy-only sessions interoperable, but gate kit-bearing files.
-            format: if session.tonverk_kit.is_some() { 2 } else { 1 },
+            format: Self::required_format(&session),
             session,
         }
     }
 
+    fn validate(&self) -> Result<(), ProjectError> {
+        if self.format > FORMAT_VERSION {
+            return Err(ProjectError::FromTheFuture {
+                found: self.format,
+                supported: FORMAT_VERSION,
+            });
+        }
+        self.session.validate().map_err(ProjectError::Model)?;
+        if let Some(kit) = &self.session.tonverk_kit {
+            kit.validate().map_err(ProjectError::Instrument)?;
+        }
+        Ok(())
+    }
+
     pub fn to_json(&self) -> Result<String, ProjectError> {
+        self.validate()?;
         serde_json::to_string(self).map_err(ProjectError::Json)
     }
 
     pub fn to_json_pretty(&self) -> Result<String, ProjectError> {
+        self.validate()?;
         serde_json::to_string_pretty(self).map_err(ProjectError::Json)
     }
 
@@ -45,17 +98,53 @@ impl Project {
     /// invent tracks that were never played, and silently truncating would throw
     /// notes away.
     pub fn from_json(json: &str) -> Result<Self, ProjectError> {
-        let project: Self = serde_json::from_str(json).map_err(ProjectError::Json)?;
-        if project.format > FORMAT_VERSION {
-            return Err(ProjectError::FromTheFuture {
+        let mut project: Self = serde_json::from_str(json).map_err(ProjectError::Json)?;
+        project.validate()?;
+        let required = Self::minimum_format(&project.session, false);
+        if project.format < required {
+            return Err(ProjectError::InvalidFormat {
                 found: project.format,
-                supported: FORMAT_VERSION,
+                required,
             });
         }
-        project.session.validate().map_err(ProjectError::Model)?;
-        if let Some(kit) = &project.session.tonverk_kit {
-            kit.validate().map_err(ProjectError::Instrument)?;
+        // A legacy TV track stays flat. Expand only its short lock arrays,
+        // never the loop or the device's track count. No pitch-based splitting.
+        for d in &mut project.session.devices {
+            if d.model != &crate::device::TONVERK {
+                continue;
+            }
+            let width = d.model.plock_capacity();
+            for pattern in &mut d.patterns {
+                let pattern = std::sync::Arc::make_mut(pattern);
+                for index in 0..pattern.num_tracks() {
+                    let track = pattern.track_mut(index).expect("existing physical track");
+                    // Validation above rejects oversized lanes before resize.
+                    for lane in &mut track.plocks {
+                        lane.values.resize(width, None);
+                    }
+                    if let Some(children) = track.tonverk.as_mut().and_then(|tv| tv.children_mut())
+                    {
+                        for child in children {
+                            for lane in &mut std::sync::Arc::make_mut(child).plocks {
+                                lane.values.resize(width, None);
+                            }
+                        }
+                    }
+                }
+            }
         }
+        project.format = project.format.max(Self::required_format(&project.session));
+        let highest_note = project
+            .session
+            .devices
+            .iter()
+            .flat_map(|d| &d.patterns)
+            .flat_map(|p| p.tracks())
+            .flat_map(|t| t.all_notes())
+            .map(|n| n.id)
+            .max()
+            .unwrap_or_default();
+        crate::Note::reserve_past(highest_note);
         // Device ids came off disk, so the in-process counter must not hand out
         // one of them again to a device added later.
         DeviceId::reserve_past(project.session.highest_device_id());
@@ -79,16 +168,27 @@ impl Project {
 
 #[derive(Debug)]
 pub enum ProjectError {
+    InvalidFormat {
+        found: u32,
+        required: u32,
+    },
     Instrument(String),
     Json(serde_json::Error),
     Model(ModelError),
     /// Written by a newer build than this one.
-    FromTheFuture { found: u32, supported: u32 },
+    FromTheFuture {
+        found: u32,
+        supported: u32,
+    },
 }
 
 impl std::fmt::Display for ProjectError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::InvalidFormat { found, required } => write!(
+                f,
+                "project marked as format {found} contains data requiring format {required}"
+            ),
             Self::Instrument(e) => write!(f, "invalid Tonverk kit draft: {e}"),
             Self::Json(e) => write!(f, "project file is not readable: {e}"),
             Self::Model(e) => write!(f, "project file is inconsistent: {e}"),
@@ -106,7 +206,7 @@ impl std::error::Error for ProjectError {
             Self::Json(e) => Some(e),
             Self::Model(e) => Some(e),
             Self::FromTheFuture { .. } => None,
-            Self::Instrument(_) => None,
+            Self::Instrument(_) | Self::InvalidFormat { .. } => None,
         }
     }
 }

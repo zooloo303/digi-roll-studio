@@ -181,6 +181,12 @@ fn plock_lanes_for_target(lanes: &[PLockLane], source_kind: &str, target_kind: &
     let mut warnings = Vec::new();
 
     for lane in lanes {
+        let capacity = crate::device::model_for_key(target_kind)
+            .map_or(crate::model::PLOCK_STEPS, crate::DeviceModel::plock_capacity);
+        if lane.values.len() > capacity {
+            warnings.push(format!("A {}-step p-lock lane exceeds the {target_kind} capacity and wasn't copied.", lane.values.len()));
+            continue;
+        }
         let lane_kind = lane.device_kind.as_deref().unwrap_or(source_kind);
         if lane_kind == target_kind {
             let mut carried = lane.clone();
@@ -231,6 +237,7 @@ fn plock_lanes_for_target(lanes: &[PLockLane], source_kind: &str, target_kind: &
 /// of box; a same-kind paste never consults it beyond the lane short-circuit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackClip {
+    pub tonverk: Option<Box<crate::TonverkTrack>>,
     pub source_kind: String,
     pub notes: Vec<Note>,
     pub plocks: Vec<PLockLane>,
@@ -247,6 +254,7 @@ impl TrackClip {
     pub fn copy_from(track: &Track, source_kind: impl Into<String>) -> Self {
         Self {
             source_kind: source_kind.into(),
+            tonverk: track.tonverk.clone(),
             notes: track.notes.clone(),
             plocks: track.plocks.clone(),
             length_steps: track.length_steps,
@@ -260,6 +268,8 @@ impl TrackClip {
 /// caller can count.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PasteReport {
+    /// A role mismatch leaves the destination untouched.
+    pub refused: bool,
     pub notes_pasted: usize,
     pub lanes_pasted: usize,
     pub chord_drops: Vec<ChordDrop>,
@@ -285,18 +295,21 @@ impl PasteReport {
 /// Paste `clip` onto `target`, replacing exactly the fields
 /// [`TrackClip::copy_from`] read and nothing else.
 ///
-/// `target_kind` is the destination box's device model key, used only to
-/// translate p-lock lanes when it differs from `clip.source_kind`.
-/// `target_max_steps` is the destination device's `DeviceModel::max_steps` —
-/// today always 128, since DT2 and DN2 share that figure, but taken as a
-/// parameter rather than the constant so a future smaller-stepped device (a
-/// case `PLAN.md` §2 already reserves room for) degrades to a reported drop
-/// instead of a track carrying a note past its own end. No test built off
-/// today's two device profiles can reach that branch — both cap at 128 — so
-/// the coverage for it constructs the shorter length by hand, the same
-/// answer `DEVELOPMENT.md` lesson 6 gives for a claim nothing today can
-/// exercise honestly.
+/// `target_kind` selects lane translation and Tonverk copy semantics.
+/// The destination model supplies the length limit. A complete Tonverk
+/// parent carries its machine and child lanes but keeps destination routing.
 pub fn paste_track(clip: &TrackClip, target: &mut Track, target_kind: &str, target_max_steps: u16) -> PasteReport {
+    let tv = target_kind == crate::device::TONVERK.key;
+    let same_tv = tv && clip.source_kind == target_kind;
+    if (!tv && (clip.tonverk.is_some() || clip.notes.iter().any(|n| n.source.is_some())))
+        || (target.children().is_some() && clip.tonverk.as_ref().and_then(|t| t.children()).is_none())
+    {
+        return PasteReport {
+            refused: true,
+            warnings: vec!["Cannot paste across incompatible Tonverk track roles. Destination unchanged.".into()],
+            ..Default::default()
+        };
+    }
     let length_steps = clip.length_steps.clamp(1, target_max_steps.max(1));
 
     let mut off_end = 0usize;
@@ -304,7 +317,8 @@ pub fn paste_track(clip: &TrackClip, target: &mut Track, target_kind: &str, targ
         .notes
         .iter()
         .filter(|n| {
-            let fits = n.step < f64::from(length_steps);
+            // Tonverk retains stored events beyond the active wrap line.
+            let fits = n.step < f64::from(if same_tv { target_max_steps } else { length_steps });
             if !fits {
                 off_end += 1;
             }
@@ -320,7 +334,11 @@ pub fn paste_track(clip: &TrackClip, target: &mut Track, target_kind: &str, targ
         note.reissue_id();
     }
 
-    let (kept, drops) = truncate_chords(&notes, MAX_CHORD_NOTES_PRECEDENT);
+    let (kept, drops) = if tv {
+        (notes, Vec::new())
+    } else {
+        truncate_chords(&notes, MAX_CHORD_NOTES_PRECEDENT)
+    };
 
     let mut warnings = Vec::new();
     if off_end > 0 {
@@ -336,8 +354,12 @@ pub fn paste_track(clip: &TrackClip, target: &mut Track, target_kind: &str, targ
     let (lanes, lane_warnings) = plock_lanes_for_target(&clip.plocks, &clip.source_kind, target_kind);
     warnings.extend(lane_warnings);
 
-    let notes_pasted = kept.len();
-    let lanes_pasted = lanes.len();
+    target.tonverk.clone_from(&clip.tonverk);
+    if let Some(tv) = &mut target.tonverk {
+        tv.reissue_ids();
+    }
+    let notes_pasted = kept.len() + target.children().into_iter().flatten().map(|c| c.notes.len()).sum::<usize>();
+    let lanes_pasted = lanes.len() + target.children().into_iter().flatten().map(|c| c.plocks.len()).sum::<usize>();
     target.notes = kept;
     target.plocks = lanes;
     target.length_steps = length_steps;
@@ -345,6 +367,7 @@ pub fn paste_track(clip: &TrackClip, target: &mut Track, target_kind: &str, targ
     target.track_prob = clip.track_prob;
 
     PasteReport {
+        refused: false,
         notes_pasted,
         lanes_pasted,
         chord_drops: drops,

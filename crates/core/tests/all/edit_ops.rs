@@ -18,6 +18,7 @@ fn clip(entries: &[(f64, u8, f64)]) -> Vec<ClipNote> {
     entries
         .iter()
         .map(|&(step, pitch, len)| ClipNote {
+            source: None,
             step,
             pitch,
             len,
@@ -95,6 +96,7 @@ fn shifts_a_chord_as_one_block_not_note_by_note() {
 #[test]
 fn carries_velocity_micro_timing_and_the_trig_conditions_across() {
     let src = vec![ClipNote {
+        source: None,
         step: 1.0,
         pitch: 60,
         len: 2.0,

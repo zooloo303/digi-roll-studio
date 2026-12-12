@@ -270,14 +270,14 @@ fn resolve_target(session: &Session, selection: Selection) -> Option<(DeviceId, 
     // Resolved through the pattern rather than through the model's track count,
     // so a selection naming a track the sounding scene does not have is `None`
     // here and not a panic later.
-    session.current_pattern(device.id)?.track(selection.track)?;
+    session.current_pattern(device.id)?.track(selection.track).filter(|t| t.children().is_none())?;
     Some((device.id, selection.track))
 }
 
 fn target_track(session: &mut Session, target: (DeviceId, usize)) -> Option<&mut digi_core::Track> {
     let (device, track) = target;
     let slot = session.slot_in_scene(session.current_scene, device)?.slot();
-    session.device_mut(device)?.pattern_mut(slot)?.track_mut(track)
+    session.device_mut(device)?.pattern_mut(slot)?.track_mut(track).filter(|t| t.children().is_none())
 }
 
 /// Everything the rules need that lives outside them: the box's polyphony cap,

@@ -56,7 +56,7 @@ use crate::genres::{genre_profile, role_profile, GenreId, GenreProfile, Role, Ro
 use crate::progressions::default_progression_for;
 use crate::theory::{bar_slots, parse_progression, progression_bars, ChordParseError, ChordSlot, Key};
 
-pub const GEN_BARS: [u32; 4] = [1, 2, 4, 8];
+pub const GEN_BARS: [u32; 5] = [1, 2, 4, 8, 16];
 
 fn clamp_u8(v: u8, lo: u8, hi: u8) -> u8 {
     v.max(lo).min(hi)

@@ -117,7 +117,7 @@ impl SongImport {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| name.clone());
         let parts = auto_map(&score, session);
-        // The allowed set is {1,2,4,8} and the default is the largest that
+        // The allowed set is {1,2,4,8,16} and the default is the largest that
         // fits every destination box (§4.2, §5.2's options row).
         let destinations: Vec<&'static digi_core::DeviceModel> = session
             .devices
@@ -137,7 +137,7 @@ impl SongImport {
             .iter()
             .flat_map(|d| d.patterns.iter())
             .flat_map(|p| p.tracks().iter())
-            .any(|t| !t.notes.is_empty());
+            .any(|t| t.note_count() > 0);
         let pattern_bars = default_pattern_bars(&score, &destinations);
         Self {
             name,
@@ -882,7 +882,10 @@ fn default_fan_out(part: &Part, device: DeviceId, session: &Session) -> Vec<Drum
 fn options_row(ui: &mut Ui, session: &Session, import: &mut SongImport) {
     ui.horizontal_wrapped(|ui| {
         ui.label("pattern length");
-        for bars in [1u8, 2, 4, 8] {
+        for bars in [1u8, 2, 4, 8, 16] {
+            if bars == 16 && !session.devices.iter().any(|d| d.model.max_steps >= 256) {
+                continue;
+            }
             ui.selectable_value(
                 &mut import.options.pattern_bars,
                 bars,

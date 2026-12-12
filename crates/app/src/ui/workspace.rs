@@ -94,7 +94,12 @@ impl Workspace {
                 return edited;
             }
             if device.model.key == "TV" {
-                ui.weak("Tonverk MIDI · DRS notes only (up to 128 steps). Hardware patterns and subtrack lanes have not been imported. For a loaded Subtracks kit, trigger notes are C4, D4, E4, F4, G4, A4, B4, C5 (60, 62, 64, 65, 67, 69, 71, 72). Drum Steps currently shows parent tracks.");
+                if tracks::track(session, *selection).is_some_and(|t| t.children().is_some()) {
+                    self.cancel_gesture();
+                    ui.weak("This Subtracks parent is preserved in the session. Child editing and playback are unavailable in this build.");
+                    return edited;
+                }
+                ui.weak("Tonverk MIDI · DRS notes only (up to 256 steps). Hardware patterns and subtrack lanes have not been imported. For a loaded Subtracks kit, trigger notes are C4, D4, E4, F4, G4, A4, B4, C5 (60, 62, 64, 65, 67, 69, 71, 72). Drum Steps currently shows parent tracks.");
             }
         }
 

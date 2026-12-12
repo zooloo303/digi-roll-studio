@@ -947,6 +947,9 @@ impl SessionPanel {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 super::section_header(ui, "FILE", None);
+                if Project::required_format(session) >= 3 {
+                    ui.label("This session needs format 3 for Tonverk sequencing. Older builds cannot open it. Use Save As to keep your original file.");
+                }
                 ui.add_space(4.0);
                 ui.label(
                     egui::RichText::new(
@@ -1186,7 +1189,7 @@ fn describe(e: &ProjectError) -> String {
             format!("{e}. It was probably edited by hand, or written by a build whose \
                      device table differs from this one's.")
         }
-        ProjectError::Json(_) | ProjectError::Instrument(_) => format!("{e}"),
+        ProjectError::Json(_) | ProjectError::Instrument(_) | ProjectError::InvalidFormat { .. } => format!("{e}"),
     }
 }
 
