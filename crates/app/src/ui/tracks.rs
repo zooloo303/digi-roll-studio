@@ -71,7 +71,7 @@
 use digi_core::model::{PatchSound, TrackScale};
 use digi_core::session::PatternRef;
 use digi_core::track_clip::{paste_track, TrackClip};
-use digi_core::{Device, DeviceId, Pattern, Session, Source, Track, TrackKind};
+use digi_core::{Device, DeviceId, LaneAddress, LaneKind, Pattern, Session, Source, Track, TrackKind};
 use digi_generator::context::Destination;
 use eframe::egui::{self, Align, Align2, FontId, Layout, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
@@ -202,6 +202,18 @@ pub fn patch_line(track: &Track, pattern_source: Option<&Source>) -> String {
 /// the same studio facts the parameter row below the grid already shows for
 /// the selected track — kind, note count, length, scale, channel and out port.
 pub fn track_tooltip_text(track_number: usize, track: &Track, pattern_source: Option<&Source>) -> String {
+    if track.children().is_some() {
+        return format!(
+            "Track {track_number} — {}\nDrum parent · 8 rows · {} hits · LEN {} · {} · CH{}\n\
+             Shift+C copies this parent from its pattern. Shift+V replaces the destination music and keeps its routing.\n\
+             Use Copy into in Drum Steps to copy individual rows.",
+            track.name,
+            track.note_count(),
+            track.length_steps,
+            scale_label(track.scale),
+            u16::from(track.channel) + 1,
+        );
+    }
     let kind = match track.kind {
         TrackKind::Audio => "Audio",
         TrackKind::Midi => "MIDI",
@@ -443,19 +455,82 @@ fn ghost_tooltip_line(layer_on: bool, selected: bool, hidden: bool) -> Option<&'
 // `memory.json`, which is right for this: a clipboard that outlived a restart
 // would be surprising, not useful.
 //
-// **The clipboard holds a `Selection`, not a copy of the track's notes.** Both
-// `track` and `track_mut` above already resolve a `Selection` through the
-// *current* scene rather than remembering a `Pattern`, on purpose — "switching
-// scene moves the roll onto the pattern that is now playing". Pasting follows
-// the same rule: it re-reads the source at paste time, so a copy behaves
-// exactly as well across a scene change as the selection mechanism it is built
-// on, and a copied device that gets removed from the session fails exactly the
-// way any other stale `Selection` already fails elsewhere in this file — `None`,
-// caught and reported here rather than panicking.
+// Resolve music at paste time so deleted devices and undone imports cannot
+// leave dangling source references. Legacy devices follow the current scene.
+// A Tonverk parent belongs to a specific pattern and lane role.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CopiedTrack {
+    Current { device: DeviceId, track: usize },
+    Tonverk(LaneAddress),
+}
+
+impl CopiedTrack {
+    fn capture(session: &Session, selection: Selection) -> Option<Self> {
+        let device = session.devices.get(selection.device)?;
+        if selection.track >= device.model.note_tracks {
+            return None;
+        }
+        let t = track(session, selection)?;
+        if device.model != &digi_core::device::TONVERK {
+            return Some(Self::Current {
+                device: device.id,
+                track: selection.track,
+            });
+        }
+        let address = LaneAddress {
+            device: device.id,
+            pattern: session.slot_in_scene(session.current_scene, device.id)?,
+            parent: selection.track,
+            lane: if t.children().is_some() {
+                LaneKind::Supertrack
+            } else {
+                LaneKind::Main
+            },
+        };
+        session.lane(address)?;
+        Some(Self::Tonverk(address))
+    }
+
+    fn resolve(self, session: &Session) -> Option<(&Device, &Track)> {
+        match self {
+            Self::Current { device, track } => {
+                let d = session.device(device)?;
+                if d.model == &digi_core::device::TONVERK {
+                    return None;
+                }
+                Some((d, session.current_pattern(device)?.track(track)?))
+            }
+            Self::Tonverk(a) => {
+                let d = session.device(a.device)?;
+                if d.model != &digi_core::device::TONVERK {
+                    return None;
+                }
+                Some((d, session.lane(a)?.parent))
+            }
+        }
+    }
+
+    fn visible(self, session: &Session) -> Option<Selection> {
+        let (id, track) = match self {
+            Self::Current { device, track } => (device, track),
+            Self::Tonverk(a) => (a.device, a.parent),
+        };
+        let device = session.devices.iter().position(|d| d.id == id)?;
+        let selection = Selection { device, track };
+        (Self::capture(session, selection) == Some(self)).then_some(selection)
+    }
+
+    fn label(self, device: &Device) -> String {
+        match self {
+            Self::Current { track, .. } => format!("{} T{:02}", device.name, track + 1),
+            Self::Tonverk(a) => {
+                format!("{} {} T{:02}", device.name, a.pattern.label(), a.parent + 1)
+            }
+        }
+    }
+}
 
 /// What the pane remembers between frames, kept in `ui.ctx()`'s per-id memory.
-/// See the section header above for why here and why a `Selection` rather than
-/// a snapshot of the music.
 ///
 /// **It used to hold a status line too, and that was the bug.** Copy, paste,
 /// clear and transpose all reported into one sentence drawn under this pane's
@@ -467,7 +542,7 @@ fn ghost_tooltip_line(layer_on: bool, selected: bool, hidden: bool) -> Option<&'
 #[derive(Clone, Debug, Default)]
 struct PaneState {
     /// The cell Shift+C last copied, if any.
-    copied: Option<Selection>,
+    copied: Option<CopiedTrack>,
 }
 
 /// A fixed id, not one derived from `ui.id()`: this state has to keep meaning
@@ -476,6 +551,11 @@ struct PaneState {
 /// that never changes.
 fn pane_state_id() -> egui::Id {
     egui::Id::new("digi-roll-studio::tracks::pane-state")
+}
+
+/// Device IDs and pattern slots are local to the loaded session.
+pub fn clear_clipboard(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<PaneState>(pane_state_id()));
 }
 
 /// The interaction id of one track cell.
@@ -548,36 +628,38 @@ enum PasteOutcome {
     NoTarget,
 }
 
-/// The pure decision, `core::track_clip::paste_track`, wired to two
-/// `Selection`s. Never mutates `session` on any branch except `Pasted`.
-fn try_paste(session: &mut Session, source: Option<Selection>, target: Selection) -> PasteOutcome {
+/// Resolve the source address before borrowing the destination for editing.
+fn try_paste(
+    session: &mut Session,
+    source: Option<CopiedTrack>,
+    target: Selection,
+) -> PasteOutcome {
     let Some(source) = source else {
         return PasteOutcome::NothingCopied;
     };
-    if source == target {
-        return PasteOutcome::SameCell;
-    }
-    let Some(source_kind) = session.devices.get(source.device).map(|d| d.model.key) else {
+    let Some((device, source_track)) = source.resolve(session) else {
         return PasteOutcome::SourceGone;
     };
-    let Some(source_track) = track(session, source) else {
-        return PasteOutcome::SourceGone;
-    };
-    let clip = TrackClip::copy_from(source_track, source_kind);
-    let source_label = cell_label(session, source);
-
-    let Some((target_kind, target_max_steps)) = session.devices.get(target.device)
-        .filter(|d| target.track < d.model.note_tracks)
-        .map(|d| (d.model.key, d.model.max_steps))
-    else {
+    let Some(destination) = CopiedTrack::capture(session, target) else {
         return PasteOutcome::NoTarget;
     };
-    let target_label = cell_label(session, target);
+    if source == destination {
+        return PasteOutcome::SameCell;
+    }
+    let clip = TrackClip::copy_from(source_track, device.model.key);
+    let source_label = source.label(device);
+    let dest = &session.devices[target.device];
+    let target_label = destination.label(dest);
+    let (target_kind, target_max_steps) = (dest.model.key, dest.model.max_steps);
     let Some(target_track) = track_mut(session, target) else {
         return PasteOutcome::NoTarget;
     };
     let report = paste_track(&clip, target_track, target_kind, target_max_steps);
-    PasteOutcome::Pasted { report, source_label, target_label }
+    PasteOutcome::Pasted {
+        report,
+        source_label,
+        target_label,
+    }
 }
 
 /// The status line for a completed paste: what landed, and anything that
@@ -666,11 +748,11 @@ fn handle_clipboard_shortcuts(ui: &Ui, session: &mut Session, selection: Selecti
         // A copy over a selection naming no track (nothing there to copy) is
         // silent and leaves whatever was already on the clipboard alone,
         // rather than clearing a working copy on a stray keypress.
-        if track(session, selection).is_some() {
-            state.copied = Some(selection);
+        if let Some(source) = CopiedTrack::capture(session, selection) {
+            state.copied = Some(source);
             console::post(
                 ui.ctx(),
-                format!("Copied {} — Shift+V onto another cell to paste it.", cell_label(session, selection)),
+                format!("Copied {} — Shift+V onto another cell to paste it.", source.label(&session.devices[selection.device])),
             );
         }
     } else {
@@ -1584,6 +1666,7 @@ pub fn ui(ui: &mut Ui, session: &mut Session, selection: &mut Selection, engine:
                             // The right-click menu's answer, if a cell gave one
                             // this frame: which box's row, and which track.
                             let mut ghost_toggle: Option<(usize, usize)> = None;
+                            let copied = state.copied.and_then(|c| c.visible(session));
                             for (index, device) in session.devices.iter().enumerate() {
                                 let Some(pattern) = session.current_pattern(device.id) else {
                                     continue;
@@ -1601,7 +1684,7 @@ pub fn ui(ui: &mut Ui, session: &mut Session, selection: &mut Selection, engine:
                                     pattern,
                                     index,
                                     selection,
-                                    state.copied,
+                                    copied,
                                     position_steps,
                                     drop_aim.as_ref(),
                                     ghost_layer_on,
@@ -2440,7 +2523,7 @@ mod tests {
         let edited = run_clipboard(&ctx, egui::Key::C, &mut session, sel);
 
         assert!(!edited, "a copy alone is never an edit");
-        assert_eq!(read_state(&ctx).copied, Some(sel));
+        assert_eq!(read_state(&ctx).copied.and_then(|c| c.visible(&session)), Some(sel));
         assert_eq!(said(&ctx).as_deref(), Some("Copied DT2 T01 — Shift+V onto another cell to paste it."));
     }
 
@@ -2952,7 +3035,7 @@ mod tests {
 
         frame(&ctx, vec![], &mut session, &mut selection, &engine);
         frame(&ctx, vec![shift_key(egui::Key::C)], &mut session, &mut selection, &engine);
-        assert_eq!(read_state(&ctx).copied, Some(selection));
+        assert_eq!(read_state(&ctx).copied.and_then(|c| c.visible(&session)), Some(selection));
 
         selection = Selection { device: 1, track: 3 };
         frame(&ctx, vec![], &mut session, &mut selection, &engine);

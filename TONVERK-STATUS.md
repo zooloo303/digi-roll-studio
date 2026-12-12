@@ -4,6 +4,35 @@ Branch: `codex/tonverk-project-import`, based on `0785d03` (merged PR #16).
 The kit-builder milestone is merged; this branch starts the read-only saved-project
 decoder. No release has been published or installed by this continuation.
 
+## Sequencing and migration follow-up — December 12
+
+Reviewed `ba5bc8a` against the controlled comparisons. The branch already
+contained the 256-step model (`cf7f7d6`), importer (`0511f64`) and Drum Steps
+(`c3b7548`). The follow-up keeps the decoder unchanged. In particular, a
+stored tick, group, native event ID and modifier remain separate when
+copying music. Tested speeds remain 1× and ½×.
+
+- **Shift+C / Shift+V** in Tracks now remembers the Tonverk device, pattern,
+  physical parent and lane role. You can paste T8 into T8 of another pattern.
+  Paste reads the source at that moment and keeps destination routing.
+  Other devices continue to follow the current scene. Opening a session
+  clears the clipboard.
+- **Duplicate bar** in Drum Steps extends the selected drum parent by up to
+  16 steps through step 256. All eight rows, shared locks and child locks
+  copy together in one undo step. If the extension already has hidden hits
+  or locks, increase LEN to reveal them first.
+- Session loading repairs duplicate editor IDs within a Tonverk lane.
+  Native IDs remain unchanged. Fractional timing now round-trips exactly,
+  including the tested −59 through +59 ticks in 1/120-step units. Flat
+  formats 1 and 2 remain readable. Use Save As to keep an older copy before
+  saving nested or extended data in format 3.
+
+**Offline checks** — 2,431 workspace tests, the separate 44-save archive
+test, five Python reader tests and all-target Clippy passed. The workspace
+run required macOS port enumeration. No MIDI was sent. The running app,
+hardware, saved sessions and multisample work were left alone. P3 hardware
+acceptance remains open.
+
 ## P3 — Drum Steps and MIDI, offline implementation
 
 Local work above `0511f64` and the measured P2 conversions below. The

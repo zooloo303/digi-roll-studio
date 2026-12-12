@@ -525,6 +525,9 @@ impl eframe::App for App {
         // A load or a history move abandons any open step rather than committing
         // it: it would be measured against music no longer in the window.
         if reloaded {
+            digi_roll_studio::ui::tracks::clear_clipboard(ui.ctx());
+            self.roll.clear_selection();
+            self.workspace.cancel_gesture();
             self.mixer.reset();
             self.history.clear();
             // The session on screen is a different one, so the Generate panel's

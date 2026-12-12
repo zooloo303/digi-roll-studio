@@ -460,3 +460,180 @@ fn late_lock_moves_and_duplicate_bar_use_actual_capacity() {
     assert_eq!(t.plocks[0].values[255], Some(72));
     assert_eq!(duplicate_last_bar_up_to(t, 256), None);
 }
+
+#[test]
+fn drum_bar_duplicates_all_lanes_and_shared_locks_in_one_edit() {
+    let (mut s, id) = mixed();
+    let shared = address(id, 7, Supertrack);
+    let t = parent(&mut s, 7);
+    t.length_steps = 240;
+    t.scale = TrackScale::Half;
+    t.plocks[0].values[240..].fill(None);
+    t.plocks[0].values[239] = Some(17);
+    t.tonverk.as_mut().unwrap().lock_trigs.push(LockTrig {
+        step: 236.25,
+        source: None,
+    });
+    for i in 0..8 {
+        let c = s.subtrack_mut(address(id, 7, Subtrack(i))).unwrap();
+        c.notes[2].step = 238.0;
+        c.notes[3].step = 239.0;
+        c.notes[3].micro = -5.0 / 120.0;
+        c.mute = i == 2;
+        c.lock_trigs[0].step = 237.0;
+        c.plocks[0].values[240..].fill(None);
+        c.plocks[0].values[239] = Some(31 + u16::from(i));
+    }
+    let original = s.clone();
+    let mut history = History::default();
+    history.begin(Content::of(&s));
+    assert_eq!(
+        duplicate_last_bar_up_to(parent(&mut s, 7), 256),
+        Some((15, 16))
+    );
+    assert!(history.commit(&s));
+    let copy = reopen(&s);
+    let lane = copy.lane(shared).unwrap();
+    assert_eq!(lane.parent.length_steps, 256);
+    assert_eq!(lane.parent.scale, TrackScale::Half);
+    assert_eq!(lane.plocks[0].values[255], Some(17));
+    assert_eq!(lane.lock_trigs[1].step, 252.25);
+    assert_eq!(lane.parent.note_count(), 48);
+    for i in 0..8 {
+        let c = copy
+            .lane(address(id, 7, Subtrack(i)))
+            .unwrap()
+            .child
+            .unwrap();
+        assert_eq!(c.mute, i == 2);
+        assert_eq!(c.plocks[0].values[255], Some(31 + u16::from(i)));
+        assert_eq!(c.lock_trigs[1].step, 253.0);
+        assert_eq!((c.notes[4].step, c.notes[5].step), (254.0, 255.0));
+        assert_eq!(c.notes[5].len, 1.0);
+        assert_eq!(c.notes[5].micro, -5.0 / 120.0);
+        assert_ne!(c.notes[5].id, c.notes[3].id);
+    }
+    for i in [0, 3] {
+        assert_eq!(
+            copy.devices[0].pattern(0).unwrap().track(i),
+            original.devices[0].pattern(0).unwrap().track(i)
+        );
+    }
+    assert!(history.undo(&mut s));
+    assert_eq!(s, original);
+    assert!(history.redo(&mut s));
+    assert_eq!(s, copy);
+    assert_eq!(duplicate_last_bar_up_to(parent(&mut s, 7), 256), None);
+}
+
+#[test]
+fn hidden_drum_events_block_the_entire_extension_before_any_lane_changes() {
+    for kind in 0..4 {
+        let mut s = Session::default();
+        let id = s.add_device(Device::new("TV", &TONVERK, 1));
+        let t = parent(&mut s, 0);
+        t.length_steps = 128;
+        t.tonverk = Some(Box::new(TonverkTrack::subtracks(None)));
+        let c = s.subtrack_mut(address(id, 0, Subtrack(7))).unwrap();
+        c.notes.push(Note::new(112.0, 72, 1.0, 70, 0.0));
+        let lock = LockTrig {
+            step: 128.0,
+            source: None,
+        };
+        match kind {
+            0 => c.notes.push(Note::new(128.0, 72, 1.0, 80, 0.0)),
+            1 => c.lock_trigs.push(lock),
+            2 => c.plocks.push(locks(21)),
+            _ => parent(&mut s, 0)
+                .tonverk
+                .as_mut()
+                .unwrap()
+                .lock_trigs
+                .push(lock),
+        }
+        let before = s.clone();
+        assert_eq!(duplicate_last_bar_up_to(parent(&mut s, 0), 256), None);
+        assert_eq!(s, before);
+    }
+}
+
+#[test]
+fn format_three_preserves_every_fractional_tick_within_a_step() {
+    let (mut s, id) = mixed();
+    let c = s.subtrack_mut(address(id, 7, Subtrack(7))).unwrap();
+    for tick in -59..=59 {
+        c.notes.push(Note::new(
+            (tick + 128) as f64,
+            72,
+            1.0,
+            100,
+            f64::from(tick) / 120.0,
+        ));
+    }
+    let project = Project::new(s);
+    let restored = Project::from_json(&project.to_json().unwrap()).unwrap();
+    let a = address(id, 7, Subtrack(7));
+    for (n, old) in restored
+        .session
+        .lane(a)
+        .unwrap()
+        .notes
+        .unwrap()
+        .iter()
+        .zip(project.session.lane(a).unwrap().notes.unwrap())
+    {
+        assert_eq!(n.micro, old.micro, "step {}", n.step);
+    }
+}
+
+#[test]
+fn old_flat_sessions_repair_ambiguous_note_ids_without_changing_the_other_boxes() {
+    for format in [1, 2] {
+        let mut session = Session::default();
+        let tv = session.add_device(Device::new("TV", &TONVERK, 1));
+        let t = parent(&mut session, 0);
+        let first = Note::new(0.0, 60, 1.0, 80, -28.0 / 120.0);
+        t.notes.push(first.clone());
+        t.notes.push(Note {
+            step: 127.0,
+            pitch: 72,
+            ..first.clone()
+        });
+        for model in [&A4, &SYNTAKT, &DT2, &DN2] {
+            let mut d = Device::new(model.key, model, 1);
+            let t = d.pattern_mut(0).unwrap().track_mut(0).unwrap();
+            // Historical 128-step studio storage even on 64-step hardware.
+            t.length_steps = 128;
+            t.notes.push(Note::new(127.0, 62, 1.0, 70, 0.0));
+            let mut lane =
+                PLockLane::new(None, Some(38), Some(model.key.into()), false, vec![]).unwrap();
+            lane.values[127] = Some(23);
+            t.plocks.push(lane);
+            session.add_device(d);
+        }
+        if format == 2 {
+            session.tonverk_kit = Some(Arc::new(Default::default()));
+        }
+        let json = Project::new(session.clone()).to_json().unwrap();
+        let mut migrated = Project::from_json(&json).unwrap();
+        assert_eq!(migrated.format, format);
+        let lane = migrated.session.lane(address(tv, 0, Main)).unwrap();
+        let notes = lane.notes.unwrap();
+        assert_eq!(notes[0], first);
+        assert_ne!(notes[1].id, first.id);
+        assert_eq!(
+            notes[1],
+            Note {
+                id: notes[1].id,
+                step: 127.0,
+                pitch: 72,
+                ..first
+            }
+        );
+        assert!(lane.parent.tonverk.is_none());
+        parent(&mut migrated.session, 1).tonverk = Some(Box::new(TonverkTrack::subtracks(Some(0))));
+        let back = reopen(&migrated.session);
+        assert_eq!(back.devices[1..], session.devices[1..]);
+        assert_eq!(back.tonverk_kit, session.tonverk_kit);
+    }
+}

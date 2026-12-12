@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use digi_core::device::DeviceId;
-use digi_core::edit_ops::nudge_velocities;
+use digi_core::edit_ops::{duplicate_bar_blocker, duplicate_last_bar_up_to, nudge_velocities};
 use digi_core::lanes::{CHILDREN, TRIGGER_PITCHES};
 use digi_core::{LaneAddress, LaneKind, Note, PatternRef, Session, Track};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
@@ -58,6 +58,7 @@ mod tests {
         roll: PianoRoll,
         history: History,
         position: Option<f64>,
+        duplicate_button: Option<Pos2>,
     }
 
     impl Harness {
@@ -70,6 +71,7 @@ mod tests {
                 roll: PianoRoll::default(),
                 history: History::default(),
                 position: None,
+                duplicate_button: None,
             };
             this.frame(vec![], egui::Modifiers::NONE);
             this
@@ -98,6 +100,12 @@ mod tests {
                 },
             );
             output.textures_delta.clear();
+            self.duplicate_button = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Duplicate bar" => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            });
             if changed {
                 if let Some(before) = before {
                     self.history.begin(before);
@@ -546,6 +554,27 @@ mod tests {
         h.selection.track = 7;
         assert_eq!(h.track().note_count(), 4);
         assert!(h.session.validate().is_ok());
+    }
+
+    #[test]
+    fn duplicate_bar_button_extends_the_visible_drum_parent_in_one_gesture() {
+        let mut h = nested_grid();
+        h.selection.track = 0;
+        h.frame(vec![], egui::Modifiers::NONE);
+        h.drums.page = 1;
+        h.frame(vec![], egui::Modifiers::NONE);
+        h.click(2, 15, false);
+        h.click(5, 15, false);
+        let before = h.session.clone();
+        let pos = h.duplicate_button.expect("visible Duplicate bar button");
+        h.button(pos, true, false, false);
+        assert!(h.button(pos, false, false, false));
+        assert_eq!(h.track().length_steps, 48);
+        for i in [2, 5] {
+            assert_eq!(h.track().children().unwrap()[i].notes[1].step, 47.0);
+        }
+        assert!(h.history.undo(&mut h.session));
+        assert_eq!(h.session, before);
     }
 
     #[test]
@@ -1692,6 +1721,8 @@ fn parent_tools(ui: &mut Ui, session: &mut Session, target: LaneAddress) -> bool
                 && t.out_port.as_deref().or(default_port) == port
         });
     let mut action = None;
+    let mut duplicate = false;
+    let limit = device.model.max_steps;
     ui.horizontal_wrapped(|ui| {
         ui.strong("DRUM STEPS").on_hover_text("REC and keyboard thru follow MIDI notes 60, 62, 64, 65, 67, 69, 71 and 72 on this parent.");
         if track.mute {
@@ -1706,6 +1737,12 @@ fn parent_tools(ui: &mut Ui, session: &mut Session, target: LaneAddress) -> bool
         }
         ui.weak(format!("Shared · {} locks · {} lanes", tv.lock_trigs.len(), track.plocks.len()))
             .on_hover_text("Shared automation stays on the parent. Native locks are preserved without MIDI output.");
+        let blocked = duplicate_bar_blocker(track, limit);
+        duplicate = ui
+            .add_enabled(blocked.is_none(), egui::Button::new("Duplicate bar"))
+            .on_hover_text("Extend this parent by up to 16 steps, copying all eight rows and shared locks.")
+            .on_disabled_hover_text(blocked.unwrap_or_default())
+            .clicked();
         ui.menu_button(format!("Copy into T{} · S{}…", target.parent+1, index+1), |ui| {
             ui.weak("Replace from this pattern · Undo available");
             for (i, t) in pattern.tracks().iter().enumerate() {
@@ -1732,6 +1769,14 @@ fn parent_tools(ui: &mut Ui, session: &mut Session, target: LaneAddress) -> bool
             }
         });
     });
+    if duplicate {
+        return session
+            .device_mut(target.device)
+            .and_then(|d| d.pattern_mut(target.pattern.slot()))
+            .and_then(|p| p.track_mut(target.parent))
+            .and_then(|t| duplicate_last_bar_up_to(t, limit))
+            .is_some();
+    }
     let Some((src, dst, whole)) = action else {
         return false;
     };

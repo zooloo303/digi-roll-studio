@@ -573,51 +573,108 @@ pub fn duplicate_last_bar(track: &mut crate::model::Track) -> Option<(u16, u16)>
     duplicate_last_bar_up_to(track, MAX_STEPS)
 }
 
-/// The legacy entry point defaults to 128. Device-aware callers pass the
-/// model's limit, and a child cannot independently extend the parent loop.
+/// A drum parent extends all eight rows at once. A saved note or lock in
+/// the extension would be hidden before the edit. Let the user expose it
+/// with LEN first, so duplication cannot overwrite it or double-trigger it.
+pub fn duplicate_bar_blocker(track: &Track, max_steps: u16) -> Option<&'static str> {
+    let limit = max_steps.min(crate::model::TONVERK_STEPS);
+    let start = track.length_steps;
+    if start >= limit {
+        return Some("The track is at its step limit.");
+    }
+    let tv = track.tonverk.as_ref()?;
+    let children = tv.children()?;
+    let end = (start + BAR_STEPS).min(limit);
+    let range = f64::from(start)..f64::from(end);
+    let locks_in_range = |lanes: &[crate::PLockLane], trigs: &[crate::lanes::LockTrig]| {
+        trigs.iter().any(|t| range.contains(&t.step))
+            || lanes.iter().any(|l| {
+                l.values
+                    .iter()
+                    .take(usize::from(end))
+                    .skip(usize::from(start))
+                    .any(Option::is_some)
+            })
+    };
+    let shared = locks_in_range(&track.plocks, &tv.lock_trigs);
+    let occupied = shared
+        || children.iter().any(|child| {
+            child.notes.iter().any(|n| range.contains(&n.step))
+                || locks_in_range(&child.plocks, &child.lock_trigs)
+        });
+    occupied.then_some("The next bar already contains hits or locks. Increase LEN to reveal them.")
+}
+
+/// Copy one loop's last bar across the parent and every child, retaining
+/// source coordinates. Copies get fresh IDs and lengths clipped to the new end.
 pub fn duplicate_last_bar_up_to(track: &mut Track, max_steps: u16) -> Option<(u16, u16)> {
-    let max_steps = max_steps.min(crate::model::TONVERK_STEPS);
-    if track.length_steps >= max_steps || track.children().is_some() {
+    if duplicate_bar_blocker(track, max_steps).is_some() {
         return None;
     }
-    // A track shorter than a bar still duplicates: the source is everything it
-    // has, which is what `lengthSteps - 16` clamped at zero comes to.
-    let from = track.length_steps.saturating_sub(BAR_STEPS);
-    let copies: Vec<Note> = track
-        .notes
-        .iter()
-        .filter(|n| n.step >= f64::from(from))
-        .cloned()
-        .collect();
     let old_end = track.length_steps;
-    track.length_steps = (old_end + BAR_STEPS).min(max_steps);
-    for lane in &mut track.plocks {
-        for i in from..old_end {
-            let dest = usize::from(i + BAR_STEPS);
-            if dest < usize::from(track.length_steps) && dest < lane.values.len() && lane.values[dest].is_none() {
-                lane.values[dest] = lane.values[usize::from(i)];
+    let from = old_end.saturating_sub(BAR_STEPS);
+    let end = (old_end + BAR_STEPS)
+        .min(max_steps)
+        .min(crate::model::TONVERK_STEPS);
+    let shift = f64::from(BAR_STEPS);
+    let fits = |step: f64| step >= f64::from(from) && step + shift < f64::from(end);
+    let copy_notes = |notes: &mut Vec<Note>| {
+        for i in 0..notes.len() {
+            if fits(notes[i].step) {
+                let mut note = notes[i].clone();
+                note.reissue_id();
+                note.step += shift;
+                note.len = note
+                    .len
+                    .min(f64::from(end) - note.step)
+                    .max(crate::lengths::LEN_MIN);
+                notes.push(note);
+            }
+        }
+    };
+    let copy_locks = |lanes: &mut [crate::PLockLane]| {
+        for lane in lanes {
+            for i in from..old_end {
+                let dest = usize::from(i + BAR_STEPS);
+                if dest < usize::from(end)
+                    && dest < lane.values.len()
+                    && lane.values[dest].is_none()
+                {
+                    lane.values[dest] = lane.values[usize::from(i)];
+                }
+            }
+        }
+    };
+    let copy_trigs = |trigs: &mut Vec<crate::lanes::LockTrig>| {
+        for i in 0..trigs.len() {
+            if fits(trigs[i].step) {
+                let mut trig = trigs[i].clone();
+                trig.step += shift;
+                trigs.push(trig);
+            }
+        }
+    };
+    copy_notes(&mut track.notes);
+    copy_locks(&mut track.plocks);
+    if let Some(tv) = &mut track.tonverk {
+        copy_trigs(&mut tv.lock_trigs);
+        if let Some(children) = tv.children_mut() {
+            for child in children {
+                if child.plocks.is_empty()
+                    && !child.notes.iter().any(|n| fits(n.step))
+                    && !child.lock_trigs.iter().any(|t| fits(t.step))
+                {
+                    continue;
+                }
+                let child = std::sync::Arc::make_mut(child);
+                copy_notes(&mut child.notes);
+                copy_locks(&mut child.plocks);
+                copy_trigs(&mut child.lock_trigs);
             }
         }
     }
-    if let Some(tv) = &mut track.tonverk {
-        let copies: Vec<_> = tv.lock_trigs.iter().filter(|t| t.step >= f64::from(from))
-            .cloned().map(|mut t| { t.step += f64::from(BAR_STEPS); t })
-            .filter(|t| t.step < f64::from(track.length_steps)).collect();
-        tv.lock_trigs.extend(copies);
-    }
-    let end = f64::from(track.length_steps);
-    for mut note in copies {
-        note.reissue_id();
-        note.step += f64::from(BAR_STEPS);
-        // Clipped against the new end. `js/main.js` writes the same clamp as
-        // `Math.min(n.len, p.lengthSteps - n.step - 16)`, which is this with the
-        // shift already applied.
-        note.len = note.len.min(end - note.step).max(crate::lengths::LEN_MIN);
-        if note.step < end {
-            track.notes.push(note);
-        }
-    }
-    Some((from / BAR_STEPS + 1, track.length_steps / BAR_STEPS))
+    track.length_steps = end;
+    Some((from / BAR_STEPS + 1, end / BAR_STEPS))
 }
 
 /// Empty a track of music, keeping everything about it that is not music.

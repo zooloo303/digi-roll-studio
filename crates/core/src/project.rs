@@ -112,33 +112,6 @@ impl Project {
                 required,
             });
         }
-        // A legacy TV track stays flat. Expand only its short lock arrays,
-        // never the loop or the device's track count. No pitch-based splitting.
-        for d in &mut project.session.devices {
-            if d.model != &crate::device::TONVERK {
-                continue;
-            }
-            let width = d.model.plock_capacity();
-            for pattern in &mut d.patterns {
-                let pattern = std::sync::Arc::make_mut(pattern);
-                for index in 0..pattern.num_tracks() {
-                    let track = pattern.track_mut(index).expect("existing physical track");
-                    // Validation above rejects oversized lanes before resize.
-                    for lane in &mut track.plocks {
-                        lane.values.resize(width, None);
-                    }
-                    if let Some(children) = track.tonverk.as_mut().and_then(|tv| tv.children_mut())
-                    {
-                        for child in children {
-                            for lane in &mut std::sync::Arc::make_mut(child).plocks {
-                                lane.values.resize(width, None);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        project.format = project.format.max(Self::required_format(&project.session));
         let highest_note = project
             .session
             .devices
@@ -150,6 +123,48 @@ impl Project {
             .max()
             .unwrap_or_default();
         crate::Note::reserve_past(highest_note);
+        // Builds before format 3 could reuse a saved note ID after a restart.
+        // Keep the first occurrence in a lane. A selection must address just
+        // one note, even when several hits share a tick. Native IDs live in
+        // NoteSource and are never changed here.
+        let mut seen = std::collections::HashSet::new();
+        let mut migrate_lane =
+            |notes: &mut [crate::Note], lanes: &mut [crate::PLockLane], width| {
+                seen.clear();
+                for note in notes {
+                    while !seen.insert(note.id) {
+                        note.reissue_id();
+                    }
+                }
+                // Validation above rejects oversized lanes before resize.
+                for lane in lanes {
+                    lane.values.resize(width, None);
+                }
+            };
+
+        // A legacy TV track stays flat. Expand only its short lock arrays,
+        // never the loop or the device's track count. No pitch-based splitting.
+        for d in &mut project.session.devices {
+            if d.model != &crate::device::TONVERK {
+                continue;
+            }
+            let width = d.model.plock_capacity();
+            for pattern in &mut d.patterns {
+                let pattern = std::sync::Arc::make_mut(pattern);
+                for index in 0..pattern.num_tracks() {
+                    let track = pattern.track_mut(index).expect("existing physical track");
+                    migrate_lane(&mut track.notes, &mut track.plocks, width);
+                    if let Some(children) = track.tonverk.as_mut().and_then(|tv| tv.children_mut())
+                    {
+                        for child in children {
+                            let child = std::sync::Arc::make_mut(child);
+                            migrate_lane(&mut child.notes, &mut child.plocks, width);
+                        }
+                    }
+                }
+            }
+        }
+        project.format = project.format.max(Self::required_format(&project.session));
         // Device ids came off disk, so the in-process counter must not hand out
         // one of them again to a device added later.
         DeviceId::reserve_past(project.session.highest_device_id());
