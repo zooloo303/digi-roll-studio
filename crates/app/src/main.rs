@@ -445,6 +445,12 @@ impl eframe::App for App {
         if reloaded || stepped {
             self.workspace.cancel_gesture();
         }
+        if digi_roll_studio::ui::tracks::track(&self.session, self.selection)
+            .is_some_and(|t| t.children().is_some())
+        {
+            self.workspace
+                .focus_kit_slot(self.presets.tonverk_slot(), &mut self.roll);
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             edited |= self.workspace.ui(
                 ui,
@@ -455,6 +461,12 @@ impl eframe::App for App {
                 self.recorder.take_open(),
             );
         });
+
+        if digi_roll_studio::ui::tracks::track(&self.session, self.selection)
+            .is_some_and(|t| t.children().is_some())
+        {
+            self.presets.focus_tonverk_slot(self.workspace.kit_slot());
+        }
 
         // One change-tracking path, not two: the flag the engine snapshot is
         // keyed off is the flag the session file is keyed off. An undo counts —

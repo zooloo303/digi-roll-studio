@@ -86,9 +86,12 @@ root versions produce no interpreted patterns/sequences. Unsupported child
 versions or compact layouts remain opaque; no defaults or empty music are
 invented to fill gaps. The summary is not a replacement for the raw snapshot.
 
-The private acceptance test uses the app reader on both December capture
-directories. It requires the full local archives. The normal workspace suite
-uses only the committed structural fixtures.
+The private acceptance test uses the app reader on all 44 saved projects
+under `local/tonverk-controlled-captures-20261211/` (00–13),
+`local/tonverk-controlled-captures-20261212/` (14–31) and
+`local/tonverk-p2-validation-20261212/` (32–43). The normal workspace suite
+uses only structural fixtures, including the
+[P2 measurements](../crates/protocol/tests/fixtures/tonverk-os151-p2/README.md).
 
 ```sh
 DRS_TONVERK_PYTHON="$PWD/local/tonverk-reader-venv/bin/python" \

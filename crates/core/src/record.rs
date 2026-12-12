@@ -195,9 +195,48 @@ impl Take {
 
     /// Take one placed event into `track`. Returns whether the track changed.
     pub fn push(&mut self, ev: PlacedEvent, track: &mut Track, o: &TakeOptions) -> bool {
+        if track.children().is_some() {
+            return false; // Nested takes must resolve the input pitch to a child first.
+        }
+        self.push_notes(ev, &mut track.notes, false, o)
+    }
+
+    /// Child lanes have a fixed wire pitch, even if a copied note retains
+    /// another stored pitch. Overdub replaces the hit on that child alone.
+    pub fn push_lane(
+        &mut self,
+        ev: PlacedEvent,
+        session: &mut crate::Session,
+        address: crate::LaneAddress,
+        o: &TakeOptions,
+    ) -> bool {
+        let Some(lane) = session.lane(address) else {
+            return false;
+        };
+        let trigger = lane.trigger_pitch;
+        if trigger.is_some_and(|p| p != ev.kind.pitch())
+            || ev.step >= u64::from(lane.parent.length_steps)
+        {
+            return false;
+        }
+        let Some(notes) = session.lane_mut(address).and_then(|l| l.notes) else {
+            return false;
+        };
+        self.push_notes(ev, notes, trigger.is_some(), o)
+    }
+
+    fn push_notes(
+        &mut self,
+        ev: PlacedEvent,
+        notes: &mut Vec<Note>,
+        child: bool,
+        o: &TakeOptions,
+    ) -> bool {
         match ev.kind {
-            PlacedKind::NoteOn { pitch, velocity } => self.note_on(ev, pitch, velocity, track, o),
-            PlacedKind::NoteOff { pitch } => self.note_off(ev, pitch, track, o),
+            PlacedKind::NoteOn { pitch, velocity } => {
+                self.note_on(ev, pitch, velocity, notes, child, o)
+            }
+            PlacedKind::NoteOff { pitch } => self.note_off(ev, pitch, notes, o),
         }
     }
 
@@ -216,7 +255,8 @@ impl Take {
         ev: PlacedEvent,
         pitch: u8,
         velocity: u8,
-        track: &mut Track,
+        notes: &mut Vec<Note>,
+        child: bool,
         o: &TakeOptions,
     ) -> bool {
         let step = ev.step as f64;
@@ -228,10 +268,9 @@ impl Take {
         // of decision 3: overdub means playing the same note again on the same
         // step *corrects* it, so re-playing one of the four notes on a full step
         // must not be refused as a fifth.
-        if let Some(note) = track
-            .notes
+        if let Some(note) = notes
             .iter_mut()
-            .find(|n| n.pitch == pitch && n.step.floor() == step)
+            .find(|n| (child || n.pitch == pitch) && n.step.floor() == step)
         {
             note.step = step;
             note.micro = micro;
@@ -249,7 +288,7 @@ impl Take {
         // `step.floor()` rather than equality, because a note nudged off its
         // step by micro-timing is still that step's trig — which is what the box
         // stores and what `export::notes_for_device` reads back.
-        let on_step = track.notes.iter().filter(|n| n.step.floor() == step).count();
+        let on_step = notes.iter().filter(|n| n.step.floor() == step).count();
         if on_step >= o.notes_per_trig {
             self.report.dropped_full += 1;
             if !self.report.full_steps.contains(&ev.step) {
@@ -260,17 +299,23 @@ impl Take {
 
         let note = Note::new(step, pitch, provisional, velocity, micro);
         let id = note.id;
-        track.notes.push(note);
+        notes.push(note);
         // PROB/FILL/COND are per trig on the box, so a note joining an occupied
         // step adopts that step's conditions — exactly as a click, a paste or a
         // drag into that step does. The roll calls this; so does a take.
-        adopt_step_trig(&mut track.notes, &[id]);
+        adopt_step_trig(notes, &[id]);
         self.held[pitch as usize] = Some(Held { id, at: ev.at });
         self.count_placed(ev.pass);
         true
     }
 
-    fn note_off(&mut self, ev: PlacedEvent, pitch: u8, track: &mut Track, o: &TakeOptions) -> bool {
+    fn note_off(
+        &mut self,
+        ev: PlacedEvent,
+        pitch: u8,
+        notes: &mut [Note],
+        o: &TakeOptions,
+    ) -> bool {
         // **A release with nothing held is ignored**, not an error. Two ways to
         // get one, both ordinary: the key was already down when the take opened,
         // and a keyboard that sends a note-off for a key it never sent an on for
@@ -278,7 +323,7 @@ impl Take {
         let Some(held) = self.held[pitch as usize].take() else {
             return false;
         };
-        let Some(note) = track.notes.iter_mut().find(|n| n.id == held.id) else {
+        let Some(note) = notes.iter_mut().find(|n| n.id == held.id) else {
             // The note was deleted under the take — the roll is live while this
             // runs. Nothing to measure.
             return false;

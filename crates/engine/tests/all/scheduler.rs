@@ -1732,3 +1732,187 @@ fn a_scene_switch_between_two_scales_lands_where_it_was_taken() {
         "the incoming pattern starts at the switch, not at twice the step count"
     );
 }
+
+mod tonverk_children {
+    use super::*;
+    use digi_core::{
+        lanes::TRIGGER_PITCHES, DeviceId, LaneAddress, LaneKind, PatternRef, TonverkTrack, Track,
+    };
+
+    fn address(id: DeviceId, parent: usize, child: u8) -> LaneAddress {
+        LaneAddress {
+            device: id,
+            pattern: PatternRef::new(0, 0),
+            parent,
+            lane: LaneKind::Subtrack(child),
+        }
+    }
+
+    fn parent(s: &mut Session, index: usize) -> &mut Track {
+        s.devices[0]
+            .pattern_mut(0)
+            .unwrap()
+            .track_mut(index)
+            .unwrap()
+    }
+
+    fn desk() -> (Session, DeviceId) {
+        let (mut s, d) = one_box(&digi_core::device::TONVERK, "TV");
+        for (i, channel) in [(0, 6), (7, 3)] {
+            let t = parent(&mut s, i);
+            t.tonverk = Some(Box::new(TonverkTrack::subtracks(Some(0))));
+            t.length_steps = 256;
+            t.channel = channel;
+        }
+        (s, d.id)
+    }
+
+    fn hits(s: &mut Session, a: LaneAddress, notes: Vec<Note>) {
+        s.subtrack_mut(a).unwrap().notes = notes;
+    }
+
+    #[test]
+    fn sibling_triggers_ignore_stored_pitch_and_share_parent_timing_and_route() {
+        let (mut s, id) = desk();
+        parent(&mut s, 7).scale = TrackScale::Half;
+        parent(&mut s, 7).out_port = Some("second".into());
+        for child in 0..8 {
+            hits(
+                &mut s,
+                address(id, 7, child),
+                vec![Note::new(128.0, 10, 1.5, 80 + child, 0.25)],
+            );
+        }
+        hits(&mut s, address(id, 0, 0), vec![note_at(255.0, 99)]);
+        set_track(&mut s, id, 1, 256, vec![note_at(254.0, 42)]);
+        let (mut scheduler, ports) = prepared(&s);
+        let mut out = run(&mut scheduler, &s, STEP * 260.0);
+        assert_eq!(note_ons(&out).len(), 10);
+        for (i, pitch) in TRIGGER_PITCHES.iter().enumerate() {
+            for (step, msg) in [
+                (
+                    256.5,
+                    MidiMsg::NoteOn {
+                        channel: 3,
+                        pitch: *pitch,
+                        velocity: 80 + i as u8,
+                    },
+                ),
+                (
+                    259.5 - 0.008 / STEP,
+                    MidiMsg::NoteOff {
+                        channel: 3,
+                        pitch: *pitch,
+                    },
+                ),
+            ] {
+                assert!(out.iter().any(|e| e.port == ports.get("second").unwrap()
+                    && close(e.at, STEP * step)
+                    && e.msg == msg));
+            }
+        }
+        assert!(out.iter().any(|e| e.msg
+            == MidiMsg::NoteOn {
+                channel: 6,
+                pitch: 60,
+                velocity: 100
+            }));
+        assert!(note_ons(&out).contains(&(STEP * 254.0, 0, 42)));
+        scheduler.stop(STEP * 260.0, &mut out);
+        assert_eq!(note_offs(&out).len(), 10);
+    }
+
+    #[test]
+    fn child_solo_is_local_and_never_bypasses_parent_mute_or_desk_solo() {
+        let (mut s, id) = desk();
+        for i in [0, 7] {
+            for c in 0..2 {
+                hits(&mut s, address(id, i, c), vec![note_at(0.0, 42)]);
+            }
+        }
+        s.subtrack_mut(address(id, 0, 1)).unwrap().solo = true;
+        s.subtrack_mut(address(id, 7, 1)).unwrap().mute = true;
+        let pitches = |s: &Session| {
+            note_ons(&run(&mut prepared(s).0, s, STEP))
+                .into_iter()
+                .map(|e| e.2)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(pitches(&s), [60, 62]);
+        parent(&mut s, 0).mute = true;
+        assert_eq!(pitches(&s), [60]);
+        parent(&mut s, 0).solo = true;
+        assert!(pitches(&s).is_empty());
+        parent(&mut s, 0).mute = false;
+        assert_eq!(pitches(&s), [62]);
+    }
+
+    #[test]
+    fn conditions_are_local_and_a_scene_can_change_machine_and_channel() {
+        let (mut s, id) = desk();
+        let conditional = |step, kind: &str| {
+            let mut n = note_at(step, 99);
+            n.cond = Some(kind.into());
+            n
+        };
+        hits(
+            &mut s,
+            address(id, 0, 0),
+            vec![conditional(0.0, "!1ST"), conditional(1.0, "PRE")],
+        );
+        hits(
+            &mut s,
+            address(id, 0, 1),
+            vec![conditional(0.0, "1ST"), conditional(1.0, "PRE")],
+        );
+        hits(&mut s, address(id, 0, 2), vec![conditional(1.0, "NEI")]);
+        hits(&mut s, address(id, 0, 7), vec![conditional(0.0, "!1ST")]);
+        hits(&mut s, address(id, 7, 0), vec![conditional(1.0, "NEI")]);
+        let scene = s.add_scene("Pitched", Some(0));
+        s.set_slot_in_scene(scene, id, PatternRef::new(0, 1));
+        let t = s.devices[0].pattern_mut(1).unwrap().track_mut(0).unwrap();
+        t.channel = 9;
+        t.notes.push(note_at(0.0, 45));
+        let (mut scheduler, _) = prepared(&s);
+        let first = run(&mut scheduler, &s, STEP * 2.0);
+        assert_eq!(
+            note_ons(&first).iter().map(|e| e.2).collect::<Vec<_>>(),
+            [62, 60, 62, 64]
+        );
+        scheduler.commit_scene(&s, scene);
+        let next = run(&mut scheduler, &s, STEP * 3.0);
+        assert_eq!(note_ons(&next), [(STEP * 2.0, 0, 45)]);
+        assert!(next
+            .iter()
+            .any(|e| matches!(e.msg, MidiMsg::NoteOn { channel: 9, .. })));
+    }
+
+    #[test]
+    fn overlapping_same_wire_voice_releases_before_retrigger_and_on_stop() {
+        let (mut s, id) = desk();
+        parent(&mut s, 7).channel = 6;
+        for i in [0, 7] {
+            hits(
+                &mut s,
+                address(id, i, 0),
+                vec![Note::new(if i == 0 { 0.0 } else { 1.0 }, 99, 8.0, 90, 0.0)],
+            );
+        }
+        let (mut scheduler, _) = prepared(&s);
+        let mut events = run(&mut scheduler, &s, STEP * 2.0);
+        scheduler.stop(STEP * 2.0, &mut events);
+        assert_eq!(note_offs(&events), [(STEP, 60), (2.0 * STEP, 60)]);
+        let at_one: Vec<_> = events
+            .iter()
+            .filter(|e| {
+                e.at == STEP && matches!(e.msg, MidiMsg::NoteOn { .. } | MidiMsg::NoteOff { .. })
+            })
+            .map(|e| e.msg)
+            .collect();
+        assert!(matches!(
+            at_one.as_slice(),
+            [MidiMsg::NoteOff { .. }, MidiMsg::NoteOn { .. }]
+        ));
+        assert!(scheduler.active_notes().is_empty());
+    }
+}

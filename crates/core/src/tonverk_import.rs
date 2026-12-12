@@ -484,8 +484,9 @@ fn convert_pattern(
     }
 }
 
-// Discrete readbacks in captures 07–10, 21–27 and 31. Deliberately no
-// interpolation or priority between simultaneous event and group overrides.
+// Discrete readbacks in captures 07–10, 21–27 and 31–41. Different bytes
+// can display the same VEL. Keep each source byte and never interpolate
+// or prioritize simultaneous event and group overrides.
 fn expression(
     seq: &SequenceInfo,
     src: &NoteSource,
@@ -500,7 +501,11 @@ fn expression(
     ) {
         (Some(2), None) => 1,
         (Some(127), None) | (None, Some(0x3efeff01)) => 63,
-        (Some(129), None) | (None, Some(0x3f008082)) => 64,
+        (Some(128 | 129), None) | (None, Some(0x3f008082)) => 64,
+        (Some(145), None) => 72,
+        (Some(172), None) => 86,
+        (Some(174 | 175), None) => 87,
+        (Some(177), None) => 88,
         (Some(255), None) => 127,
         (None, None) if seq.default_velocity_raw == Some(201) => 100,
         (raw, bits) => {
@@ -523,6 +528,7 @@ fn expression(
         seq.default_note_duration_ticks,
     ) {
         (None, Some(2.5), _) => 10.0,
+        (None, Some(16.0), _) => 64.0,
         (None, Some(32.0), _) => 128.0,
         // Finite values on the observed 120-tick grid. Do not turn an
         // unknown long/special value into the length of the editor.

@@ -33,7 +33,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use digi_core::device::DeviceId;
+use digi_core::lanes::TRIGGER_PITCHES;
 use digi_core::session::Session;
+use digi_core::{LaneAddress, LaneKind};
 use digi_midi::live_input::{LiveEvent, LiveKind};
 
 use crate::event::{MidiMsg, PortId, PortTable, ScheduledEvent};
@@ -52,6 +54,15 @@ pub const SPIN_MARGIN: Duration = Duration::from_micros(1500);
 /// The longest the thread will sleep with nothing to do, so a command is never
 /// waiting more than this to be noticed.
 pub const IDLE_POLL: Duration = Duration::from_millis(5);
+
+/// Keep drum parent identity even when two tracks share a wire channel.
+/// Changing parent releases held input before filtering the next keyboard hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MonitorRoute {
+    pub port: PortId,
+    pub channel: u8,
+    pub drum_parent: Option<(DeviceId, usize)>,
+}
 
 /// What the UI tells the engine to do. Everything crosses this channel; the UI
 /// never touches the scheduler.
@@ -91,7 +102,7 @@ pub enum TransportCommand {
     /// knows none of this. Changing it releases anything the old monitor is
     /// holding: without that, moving track with a chord under your hands leaves
     /// it ringing on the box you just left, with nothing that could stop it.
-    SetMonitor(Option<(PortId, u8)>),
+    SetMonitor(Option<MonitorRoute>),
     /// Arm or disarm, naming the track a take would land on, and QUANTIZE.
     ///
     /// Arming alone captures nothing — the transport also has to be running,
@@ -328,7 +339,7 @@ impl Transport {
         state: Arc<TransportState>,
         plocks: Box<dyn PLockMap + Send>,
         live_rx: Receiver<LiveEvent>,
-        placed_tx: Sender<PlacedEvent>,
+        placed_tx: Sender<(LaneAddress, PlacedEvent)>,
     ) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
         let thread_state = Arc::clone(&state);
@@ -407,9 +418,9 @@ struct EngineThread {
     /// note-on and one per note-off; a fast player makes perhaps twenty a
     /// second, which is why this is an `mpsc` and not the fixed-capacity ring
     /// the design names as its replacement if [`JitterStats`] ever moves.
-    placed_tx: Sender<PlacedEvent>,
+    placed_tx: Sender<(LaneAddress, PlacedEvent)>,
     /// Where thru goes, or nowhere.
-    monitor: Option<(PortId, u8)>,
+    monitor: Option<MonitorRoute>,
     /// Which pitches thru is currently holding down on `monitor`. A 128-slot
     /// array rather than a list, because it is written from this thread on every
     /// arrival and read whole only when something has to release it.
@@ -770,15 +781,21 @@ impl EngineThread {
     /// discarded it — so what goes out is the track's, which is what makes
     /// "select a track, play the keyboard, hear that box" true.
     fn thru(&mut self, kind: LiveKind) {
-        let Some((port, channel)) = self.monitor else {
+        let Some(MonitorRoute { port, channel, drum_parent }) = self.monitor else {
             return;
         };
+        if drum_parent.is_some() && !TRIGGER_PITCHES.contains(&placed_kind(kind).pitch()) {
+            return;
+        }
         let msg = match kind {
             LiveKind::NoteOn { pitch, velocity } => {
                 self.held_thru[pitch as usize] = true;
                 MidiMsg::NoteOn { channel, pitch, velocity }
             }
             LiveKind::NoteOff { pitch } => {
+                if drum_parent.is_some() && !self.held_thru[pitch as usize] {
+                    return;
+                }
                 self.held_thru[pitch as usize] = false;
                 MidiMsg::NoteOff { channel, pitch }
             }
@@ -795,7 +812,7 @@ impl EngineThread {
     /// you left, with nothing in the app that could release it — the one class
     /// of failure a user cannot fix from the UI.
     fn release_thru(&mut self) {
-        let Some((port, channel)) = self.monitor else {
+        let Some(MonitorRoute { port, channel, .. }) = self.monitor else {
             // Nothing could have been sent, so nothing can be sounding. The
             // table is cleared anyway: a monitor that goes to `None` and comes
             // back must not resurrect stale pitches.
@@ -839,13 +856,43 @@ impl EngineThread {
         // A closed receiver means the UI has rebuilt the engine around us and
         // this thread is about to be joined. Nothing useful can be done with the
         // event, and nothing here may block.
-        let _ = self.placed_tx.send(PlacedEvent {
-            kind: placed_kind(event.kind),
-            step: placement.step,
-            micro: placement.micro,
-            pass: placement.pass,
-            at,
-        });
+        // Bind to the sounding slot before crossing the UI queue. A later
+        // parent/scene selection must never redirect a queued hit.
+        let Some(pattern) = self.session.slot_in_scene(self.scheduler.scene(), device) else {
+            return;
+        };
+        let Some(parent) = self
+            .session
+            .pattern_in_scene(self.scheduler.scene(), device)
+            .and_then(|p| p.track(track))
+        else {
+            return;
+        };
+        let kind = placed_kind(event.kind);
+        let lane = if parent.children().is_some() {
+            let Some(i) = TRIGGER_PITCHES.iter().position(|&p| p == kind.pitch()) else {
+                return;
+            };
+            LaneKind::Subtrack(i as u8)
+        } else {
+            LaneKind::Main
+        };
+        let address = LaneAddress {
+            device,
+            pattern,
+            parent: track,
+            lane,
+        };
+        let _ = self.placed_tx.send((
+            address,
+            PlacedEvent {
+                kind,
+                step: placement.step,
+                micro: placement.micro,
+                pass: placement.pass,
+                at,
+            },
+        ));
     }
 
     /// Send everything in `scratch` immediately, deadlines ignored. Stop and

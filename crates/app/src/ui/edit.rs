@@ -642,7 +642,7 @@ impl EditPanel {
             return out;
         };
         if ctx.track.children().is_some() {
-            ui.weak("Subtracks editing is unavailable in this build.");
+            ui.weak("Edit the selected child in Drum Steps. Shift-click hits for velocity, length and timing.");
             return out;
         }
         let (track_name, device, swing) = (ctx.track.name.clone(), ctx.device, ctx.swing);

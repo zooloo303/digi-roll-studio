@@ -4,6 +4,111 @@ Branch: `codex/tonverk-project-import`, based on `0785d03` (merged PR #16).
 The kit-builder milestone is merged; this branch starts the read-only saved-project
 decoder. No release has been published or installed by this continuation.
 
+## P3 — Drum Steps and MIDI, offline implementation
+
+Local work above `0511f64` and the measured P2 conversions below. The
+running DRS session and existing archives are preserved. No installation,
+app restart, native write or live MIDI test. Hardware acceptance is open.
+
+### Using the editor
+
+1. Open an imported pattern and select a **Drum Parent** in the workspace.
+   An empty flat Tonverk audio track also offers **Create eight subtracks**.
+   This changes the DRS session only. Pitched tracks retain the previous
+   editor preference, initially Piano Roll.
+2. Each row edits one child. The parent determines LEN, speed and output.
+   Click or paint hits, Shift-click to select, Shift-drag for velocity.
+   Edit length and signed microtiming in the detail row. The PROB, COND
+   and FILL strip uses the same child notes. Pages follow the parent up
+   to step 256. Changing device, pattern or parent cancels held brushes.
+3. M and S affect the child locally. Parent mute and desk solo still apply.
+   **Copy into** replaces one sequence, all eight sequences or a complete
+   parent from the current pattern. The last option includes shared data
+   and machine settings, keeping destination routing. Undo restores the edit.
+4. Kit Builder and the selected row share slot focus. The draft stays
+   independent. No sample assignment, audio transfer or hardware loading
+   happens when selecting a row.
+
+### Playback and recording
+
+DRS plays the notes on the parent's configured output and channel. Use
+a matching kit, dedicated receive channels and a destination that will
+not also play the hardware pattern. The editor warns about shared routes
+within the selected Tonverk. DRS does not query hardware routing. The
+existing parent mute silences scheduled notes. Keyboard thru follows
+the selected route separately. An unbound output permits silent recording.
+
+- All eight children share the parent's cursor, swing, scale and wrap.
+  S1–S8 always send 60, 62, 64, 65, 67, 69, 71 and 72 respectively,
+  including after copying from a different child. PRE history is per
+  child. NEI reads the preceding sibling within the same parent. These are
+  DRS playback rules. Native condition equivalence is unverified.
+- REC arms the parent. Incoming trigger pitch picks the child, allowing
+  simultaneous hits in one undoable take. Other keys are filtered on
+  drums. Events carry the sounding slot and lane across the thread queue.
+  A changed destination cannot divert queued hits into the new lane.
+- Native automation, lock-only playback, child NRPN output, retrigs,
+  hardware sound recall and automatic suppression of duplicate hardware
+  playback remain outside this implementation. Shared lock counts are
+  displayed separately. Missing selectors stay Unknown and initially muted.
+
+### Offline verification and next hardware check
+
+**2,425 workspace tests passed**, plus the private 44-save archive test.
+All-target Clippy with warnings denied, scoped formatting and whitespace
+checks passed. Original archive receipts and follow-up copies still match.
+Headless egui tests cover parent selection, eight-row editing, late pages,
+mute/solo, gesture cancellation and undo/redo. Simulated MIDI tests include
+two drum parents, a pitched track, half speed, local conditions, shared
+note-offs, scene changes, thru filtering and eight-child recording. Reopening
+the 31 subset scheduled both A02 T8 step 129 hits at velocities 1 and 127.
+
+**Next** — verify the new build separately from the running session.
+Reconfirm device state and routing before any live work. Use a disposable
+destination with the matching kit and the hardware sequencer stopped.
+Check all eight sounds, concurrent parents, a pitched track, late-page
+timing, mute/solo, Stop and a recorded pass. Earlier diagnostic playback
+predates this scheduler and cannot establish its hardware result.
+
+## P2 hardware follow-up — Decode 32–43, December 12
+
+[Controlled comparisons and limits](TONVERK-PROJECT-IMPORT-NOTES.md#p2-hardware-follow-up--2026-12-12)
+from `0511f64`. Both batches were verified and safely ejected. The last
+reported save was **DRS Decode 43**, A01 T2 back on Single Player. The
+disposable project still contains test edits. Recheck the active hardware
+state before further work. Original archives and the DRS session were left
+alone. Private evidence is in `local/tonverk-p2-validation-20261212/`.
+
+- Observed T1 raw → displayed VEL pairs were 145 → 72, 172 → 86,
+  174 and 175 → 87, 177 → 88. Both 128 and 129 displayed 64.
+- T4 held LEN 10, 64 and 128 yielded group 2.5, 16.0 and 32.0.
+  The LEN 64 payload matched all three original T2 boundary note groups.
+- T2 and T4 showed Single Player with absent selectors. T2 switched to
+  Multi Player with Anemone (selector 1) and back (explicit 0). Mapping 5
+  persisted as inactive. Other absent selectors remain unverified.
+
+### Importer follow-up
+
+New imports use the measured velocity pairs above and convert group 16.0
+to LEN 64. Raw values remain intact. No interpolation or event/group
+precedence rule was added. Missing selectors still yield Unknown and a
+muted track. Explicit zero is Single Player even with a stale mapping.
+Reopening an existing DRS session preserves its editable notes. To apply
+these conversions to an earlier snapshot, re-import into untouched slots.
+
+- All **44 saved projects** matched their extracted snapshots. The private
+  archive test accounted for **8,291 event instances** after undo, redo and
+  format 3 save/reopen, with zero velocity or duration placeholders. The
+  totals include repeated material. On 31, all 51 measured T1 velocities
+  and three T2 boundary lengths survived reopening.
+- [Four native subsets](crates/protocol/tests/fixtures/tonverk-os151-p2/README.md)
+  cover the measured pairs, T4 length and T2 selector changes. Separate
+  synthetic cases retain warnings for unmeasured or conflicting values.
+- **2,414 workspace tests passed**, plus the opt-in archive test and five
+  Python tests. All-target workspace Clippy with warnings denied, scoped
+  rustfmt and whitespace checks passed. No app restart, installation,
+  hardware writes or MIDI messages.
+
 ## P2 complete — read-only saved-project import, December 12
 
 Built on `cf7f7d6` and `ba5bc8a`. In **Setup → + Add a box**, add a Tonverk
@@ -75,9 +180,9 @@ entries. The last column below counts a subset of the main notes.
   remains unverified. Three T1 lock trigs are held on their parents because
   their child scope is unknown.
 - Only measured velocity pairs and group values receive display conversions.
-  The 51 T1 velocity bytes 145/172/174/175/177 use a flagged DRS placeholder
-  of 100. The three T2 boundary notes with group duration 16.0 use a flagged
-  one-step placeholder. Event and group conflicts also receive placeholders.
+  At `0511f64`, 51 T1 notes used velocity 100 and three T2 boundary notes
+  used a one-step placeholder. The follow-up above resolves these cases.
+  Event and group conflicts still receive flagged placeholders.
   The editor uses finite tick durations within the grid, including the stored
   450-tick default as 3.75 steps. This is a timing projection. Event modifiers,
   special durations, conditions, routing and sound recall can affect hardware
@@ -95,16 +200,7 @@ entries. The last column below counts a subset of the main notes.
   rustfmt and whitespace checks passed. Workspace-wide `cargo fmt --all -- --check`
   still reports pre-existing differences in 184 files. Comparing the touched
   Rust files against `cf7f7d6` found no new formatting differences.
-- **Next — P3**. Add a parent picker, child Drum Steps and addressed playback
-  and recording. Keep source values and editable values distinct. Before
-  extending conversions, use a disposable copy in a separately authorized
-  hardware session. Read held VEL on A01 T1 child 3 steps 1 and 13, child 5
-  steps 3 and 11 and child 8 step 3 (raw 172, 175, 174, 177 and 145). Save a
-  baseline and change one held value per save. On a separate Single Player
-  track, compare the same held trig at LEN 10, 64 and 128, changing only LEN.
-  Verify whether 64 produces group 16.0. Read T2's machine before an isolated
-  machine switch and switch back to test the missing selector. These checks
-  can proceed independently of the P3 editor.
+- The subsequent P2 measurements and P3 editor work are recorded above.
 
 ## Sequencing model and session migration — December 12
 

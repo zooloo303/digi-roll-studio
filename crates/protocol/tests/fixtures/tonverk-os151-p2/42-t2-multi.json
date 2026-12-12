@@ -1,0 +1,150 @@
+[
+  {
+    "key": "/project/data/kits/00000/data/presets/00204/data/parameters/00000",
+    "value_hex": "0000803f"
+  },
+  {
+    "key": "/project/data/kits/00000/data/presets/00204/data/parameters/00086",
+    "value_hex": "0000a040"
+  },
+  {
+    "key": "/project/data/kits/00000/data/presets/00204/tag",
+    "value_hex": "4e6f64655072657365745633"
+  },
+  {
+    "key": "/project/data/kits/00000/tag",
+    "value_hex": "4b69745632"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/pattern_length",
+    "value_hex": "000f0000"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/tag",
+    "value_hex": "5061747465726e4d657461646174615632"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/tracks/00001",
+    "value_hex": "0201010100136269747665633a3a6f726465723a3a4c7362300800800200000000000000000000000000000000000000000000000000000000000000000001007801"
+  },
+  {
+    "key": "/project/data/patterns/00000/tag",
+    "value_hex": "5061747465726e5632"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/bpm",
+    "value_hex": "80700000"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/default_chance/data/value",
+    "value_hex": "64"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/default_chance/tag",
+    "value_hex": "4368616e63655631"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/default_note",
+    "value_hex": "3c"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/default_note_duration",
+    "value_hex": "e0010000"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/default_note_repeat_enabled",
+    "value_hex": "00"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/default_note_repeat_euclidean_density",
+    "value_hex": "08"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/default_note_repeat_euclidean_length",
+    "value_hex": "08"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/default_note_repeat_time",
+    "value_hex": "3c000000"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/default_note_repeat_velocity",
+    "value_hex": "00"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/default_velocity",
+    "value_hex": "c9"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/event_modifiers",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00001/data/events",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00001/data/events/0000000000",
+    "value_hex": "020200013c00010000"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/events/0000000001",
+    "value_hex": "02010140803c"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/events/0000000002",
+    "value_hex": "020200013c000180018078"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/group_modifiers",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00001/data/group_modifiers/00000",
+    "value_hex": "02000000000100000000004200000000000000000000"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/group_modifiers/00064",
+    "value_hex": "02000000000100000000804100000000000000000000"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/group_modifiers/00128",
+    "value_hex": "02000000000100000000804100000000000000000000"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/length",
+    "value_hex": "003c0000"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/pitch_modifiers",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00001/data/tick_modifiers",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00001/data/ticks",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00001/data/ticks/0000000000",
+    "value_hex": "020100"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/ticks/0000007680",
+    "value_hex": "020101"
+  },
+  {
+    "key": "/project/data/sequences/00001/data/ticks/0000015360",
+    "value_hex": "020102"
+  },
+  {
+    "key": "/project/data/sequences/00001/tag",
+    "value_hex": "53657175656e63655633"
+  },
+  {
+    "key": "/project/tag",
+    "value_hex": "50726f6a656374563139"
+  }
+]

@@ -243,7 +243,7 @@ impl Review {
                 .max_height((screen.height() - 380.0).clamp(95.0, 480.0))
                 .show(ui, |ui| self.patterns_ui(ui, session));
             ui.label("Only untouched slots are offered. Scenes, routing and tempo stay unchanged. Use the scene slot picker to view a pattern.");
-            ui.small("Format 3 saves all source records including skipped patterns and paths. Audio files are not loaded or checked. Child playback, native automation and hardware sound recall are unavailable.");
+            ui.small("Format 3 saves all source records including skipped patterns and paths. Audio files are not loaded or checked. DRS sends child trigger notes on the parent channel. Prepare a matching kit and avoid playing the same hardware pattern. Native automation and sound recall are unavailable.");
             let ready = self.ready(session, idle);
             if let Some(message) = ready.as_ref().err().or(self.error.as_ref()) {
                 ui.colored_label(super::WARN_AMBER_BODY, message);

@@ -15,6 +15,9 @@ const ORIGINAL: &str =
 const LAST: &str = include_str!(
     "../../../protocol/tests/fixtures/tonverk-os151-controlled/31-child-velocity.json"
 );
+const BASELINE: &str =
+    include_str!("../../../protocol/tests/fixtures/tonverk-os151-p2/32-baseline.json");
+const LEN64: &str = include_str!("../../../protocol/tests/fixtures/tonverk-os151-p2/40-len64.json");
 
 fn preview(text: &str) -> Preview {
     Preview::new("Capture", Arc::new(Snapshot::from_json(text).unwrap())).unwrap()
@@ -222,14 +225,144 @@ fn unknown_machine_retains_boundary_and_does_not_turn_modifiers_into_notes() {
         src.group_modifier.as_ref().unwrap().duration_raw,
         Some(16.0)
     );
-    assert!(p.patterns()[&0]
-        .diagnostics
-        .iter()
-        .any(|d| d.contains("unresolved duration")));
+    assert_eq!(n.len, 64.0);
+    assert_eq!(p.coverage.duration_placeholders, 0);
     assert_eq!(
         s.tonverk_sources.values().next().unwrap().as_ref(),
         &Snapshot::from_json(ORIGINAL).unwrap()
     );
+}
+
+#[test]
+fn held_velocities_keep_distinct_source_bytes_for_the_same_display_value() {
+    let baseline = preview(BASELINE);
+    let edited = preview(LEN64);
+    for (capture, changed) in [(&baseline, false), (&edited, true)] {
+        let children = capture.patterns()[&0]
+            .pattern
+            .track(0)
+            .unwrap()
+            .children()
+            .unwrap();
+        assert_eq!(capture.coverage.velocity_placeholders, 0);
+        for (child, step, id, original, display, edited_raw) in [
+            (3, 1, 27, 172, 86, 129),
+            (3, 13, 33, 175, 87, 129),
+            (5, 3, 43, 174, 87, 129),
+            (5, 11, 45, 177, 88, 128),
+            (8, 3, 83, 145, 72, 129),
+        ] {
+            let note = children[child - 1]
+                .notes
+                .iter()
+                .find(|n| n.step == f64::from(step - 1))
+                .unwrap();
+            let src = note.source.as_ref().unwrap();
+            assert_eq!(src.event.event_id, id);
+            assert_eq!(
+                src.velocity_raw,
+                Some(if changed { edited_raw } else { original })
+            );
+            assert_eq!(note.velocity, if changed { 64 } else { display });
+        }
+    }
+}
+
+#[test]
+fn finite_length_does_not_infer_a_machine_or_convert_a_lock_into_a_note() {
+    let p = preview(LEN64);
+    let pattern = &p.patterns()[&0].pattern;
+    assert_eq!(p.coverage.duration_placeholders, 0);
+    for (index, step) in [(1, 128.0), (3, 0.0)] {
+        let t = pattern.track(index).unwrap();
+        assert!(t.mute);
+        assert_eq!(
+            t.tonverk.as_ref().unwrap().machine,
+            TonverkMachine::Unknown { selector: None }
+        );
+        let n = t.notes.iter().find(|n| n.step == step).unwrap();
+        assert_eq!(n.len, 64.0);
+        let src = n.source.as_ref().unwrap();
+        assert_eq!(src.duration_ticks, None);
+        assert_eq!(
+            src.event.group_modifier.as_ref().unwrap().duration_raw,
+            Some(16.0)
+        );
+    }
+    let t2 = pattern.track(1).unwrap();
+    assert_eq!(t2.notes.len(), 2);
+    let locks = &t2.tonverk.as_ref().unwrap().lock_trigs;
+    assert_eq!(locks.len(), 1);
+    assert_eq!(locks[0].step, 64.0);
+    assert_eq!(
+        locks[0]
+            .source
+            .as_ref()
+            .unwrap()
+            .group_modifier
+            .as_ref()
+            .unwrap()
+            .duration_raw,
+        Some(16.0)
+    );
+
+    for (text, machine) in [
+        (
+            include_str!("../../../protocol/tests/fixtures/tonverk-os151-p2/42-t2-multi.json"),
+            TonverkMachine::MultiPlayer { mapping: Some(5) },
+        ),
+        (
+            include_str!("../../../protocol/tests/fixtures/tonverk-os151-p2/43-t2-single.json"),
+            TonverkMachine::SinglePlayer,
+        ),
+    ] {
+        let p = preview(text);
+        let t = p.patterns()[&0].pattern.track(1).unwrap();
+        assert_eq!(t.tonverk.as_ref().unwrap().machine, machine);
+        assert_eq!(t.notes.iter().find(|n| n.step == 128.0).unwrap().len, 64.0);
+    }
+}
+
+#[test]
+fn unmeasured_neighbors_keep_raw_values_and_flag_both_placeholders() {
+    let p = modified(LEN64, |rows| {
+        for r in rows {
+            match r.key.as_str() {
+                "/project/data/sequences/00000/data/events/0000000027" => {
+                    r.value_hex.replace_range(12..14, "ad"); // 173, between 172 and 174.
+                }
+                "/project/data/sequences/00003/data/group_modifiers/00000" => {
+                    r.value_hex.replace_range(16..24, "01008041"); // One f32 above 16.
+                }
+                _ => {}
+            }
+        }
+    });
+    assert_eq!(p.coverage.velocity_placeholders, 1);
+    assert_eq!(p.coverage.duration_placeholders, 1);
+    let row = &p.patterns()[&0];
+    let notes = &row.pattern.track(0).unwrap().children().unwrap()[2].notes;
+    let n = notes.iter().find(|n| n.step == 0.0).unwrap();
+    assert_eq!(n.velocity, 100);
+    assert_eq!(n.source.as_ref().unwrap().velocity_raw, Some(173));
+    let n = &row.pattern.track(3).unwrap().notes[0];
+    assert_eq!(n.len, 1.0);
+    assert_eq!(
+        n.source
+            .as_ref()
+            .unwrap()
+            .event
+            .group_modifier
+            .as_ref()
+            .unwrap()
+            .duration_raw,
+        Some(f32::from_bits(16.0_f32.to_bits() + 1))
+    );
+    assert!(row
+        .diagnostics
+        .iter()
+        .any(|d| d.contains("unresolved duration")));
+    assert!(row.diagnostics.iter().any(|d| d.contains("raw byte 173")));
 }
 
 #[test]

@@ -1,5 +1,5 @@
-//! A second editor over the session's ordinary notes: one hardware track per
-//! row, sixteen steps per page. No drum-map conversion or second pattern model.
+//! Sixteen steps per page. Each row addresses either a physical track
+//! or one of the selected Tonverk parent's eight child lanes.
 //!
 //! A cell groups note starts in [step, step + 1), including chords and off-grid
 //! imports. Switching views never quantises them. Toggle/erase removes that
@@ -11,7 +11,8 @@ use std::collections::HashMap;
 
 use digi_core::device::DeviceId;
 use digi_core::edit_ops::nudge_velocities;
-use digi_core::{Note, Session, Track};
+use digi_core::lanes::{CHILDREN, TRIGGER_PITCHES};
+use digi_core::{LaneAddress, LaneKind, Note, PatternRef, Session, Track};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 use super::pianoroll::{note_name, PianoRoll, KEY_W};
@@ -498,12 +499,95 @@ mod tests {
         assert!(h.track().notes.is_empty());
     }
 
+    fn nested_grid() -> Harness {
+        let mut h = Harness::new();
+        h.session
+            .add_device(digi_core::Device::new("TV", &digi_core::device::TONVERK, 2));
+        h.selection.device = 2;
+        for parent in [0, 7] {
+            h.selection.track = parent;
+            let t = tracks::track_mut(&mut h.session, h.selection).unwrap();
+            t.length_steps = if parent == 7 { 256 } else { 32 };
+            t.tonverk = Some(Box::new(digi_core::TonverkTrack::subtracks(Some(0))));
+        }
+        h.frame(vec![], egui::Modifiers::NONE);
+        // read_response first reports the preceding device's sixteen-row grid.
+        h.frame(vec![], egui::Modifiers::NONE);
+        h
+    }
+
+    #[test]
+    fn nested_grid_keeps_parent_focus_and_edits_only_the_addressed_child() {
+        let mut h = nested_grid();
+        assert_eq!(page_count(&h.session, h.selection), 16);
+        for (child, step) in [(0, 127), (3, 128), (6, 254), (7, 255)] {
+            h.drums.page = step / PAGE;
+            h.frame(vec![], egui::Modifiers::NONE);
+            h.click(child, step % PAGE, false);
+            assert_eq!(h.selection.track, 7);
+            assert_eq!(h.drums.child, child);
+            let n = &h.track().children().unwrap()[child].notes[0];
+            assert_eq!((n.pitch, n.step), (TRIGGER_PITCHES[child], step as f64));
+            assert_eq!(h.roll.selection(), vec![n.id]);
+        }
+        assert!(h.track().notes.is_empty());
+        assert!(h.history.undo(&mut h.session));
+        assert_eq!(h.track().note_count(), 3);
+        assert!(h.history.redo(&mut h.session));
+        assert_eq!(h.track().note_count(), 4);
+        h.selection.track = 0;
+        h.frame(vec![], egui::Modifiers::NONE);
+        assert!(h.roll.selection().is_empty());
+        assert_eq!(h.drums.page, 0);
+        assert_eq!(page_count(&h.session, h.selection), 2);
+        h.click(3, 0, false);
+        assert_eq!(h.track().note_count(), 1);
+        assert_eq!(h.track().children().unwrap()[3].notes[0].pitch, 65);
+        h.selection.track = 7;
+        assert_eq!(h.track().note_count(), 4);
+        assert!(h.session.validate().is_ok());
+    }
+
+    #[test]
+    fn child_mute_solo_and_brush_are_scoped_to_the_visible_parent() {
+        let mut h = nested_grid();
+        let start = h.cell(2, 0);
+        let grid = h
+            .ctx
+            .read_response(egui::Id::new("digi-drum-grid"))
+            .unwrap()
+            .rect;
+        assert_eq!(grid.height(), ROW_H * CHILDREN as f32);
+        for offset in [18.0, 44.0] {
+            let pos = Pos2::new(grid.left() - offset, start.y);
+            h.button(pos, true, false, false);
+            h.button(pos, false, false, false);
+        }
+        let c = &h.track().children().unwrap()[2];
+        assert!(c.mute && c.solo);
+        assert!(!h.track().mute && !h.track().solo);
+        h.button(start, true, false, false);
+        h.selection.track = 0;
+        h.frame(
+            vec![egui::Event::PointerMoved(start + Vec2::new(80.0, 0.0))],
+            egui::Modifiers::NONE,
+        );
+        h.button(start, false, false, false);
+        assert!(h.drums.paint.is_none());
+        assert_eq!(h.track().note_count(), 0);
+        let c = &h.track().children().unwrap()[2];
+        assert!(!c.mute && !c.solo);
+    }
+
     #[test]
     fn tonverk_flat_midi_grid_edits_pages_eight_nine_and_sixteen() {
         let mut h = Harness::new();
-        h.session.add_device(digi_core::Device::new("TV", &digi_core::device::TONVERK, 1));
+        h.session
+            .add_device(digi_core::Device::new("TV", &digi_core::device::TONVERK, 1));
         h.selection.device = 2;
-        tracks::track_mut(&mut h.session, h.selection).unwrap().length_steps = 256;
+        tracks::track_mut(&mut h.session, h.selection)
+            .unwrap()
+            .length_steps = 256;
         h.frame(vec![], egui::Modifiers::NONE);
         assert_eq!(page_count(&h.session, h.selection), 16);
         for step in [127, 128, 254, 255] {
@@ -602,8 +686,9 @@ pub struct DrumSequencer {
     paint: Option<Paint>,
     velocity_drag: Option<VelocityDrag>,
     // Scene/slot changes cancel held gestures; no held mouse can edit a new song.
-    context: Option<(DeviceId, usize)>,
-    detail_track: Option<Selection>,
+    context: Option<Grid>,
+    detail_track: Option<LaneAddress>,
+    pub(super) child: usize,
     reveal_track: bool,
     pitches: HashMap<(DeviceId, usize), u8>,
     trig: TrigLane,
@@ -614,22 +699,76 @@ fn in_cell(note: &Note, step: usize) -> bool {
     note.step >= step as f64 && note.step < (step + 1) as f64
 }
 
-fn cell_notes(track: &Track, step: usize) -> Vec<u32> {
-    track
-        .notes
+/// A row index is meaningful only within this pattern and parent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Grid {
+    device: DeviceId,
+    pattern: PatternRef,
+    parent: Option<usize>,
+}
+
+impl Grid {
+    fn address(self, row: usize) -> LaneAddress {
+        LaneAddress {
+            device: self.device,
+            pattern: self.pattern,
+            parent: self.parent.unwrap_or(row),
+            lane: if self.parent.is_some() {
+                LaneKind::Subtrack(row as u8)
+            } else {
+                LaneKind::Main
+            },
+        }
+    }
+
+    fn row(self, selection: Selection, child: usize) -> usize {
+        if self.parent.is_some() {
+            child
+        } else {
+            selection.track
+        }
+    }
+
+    fn select(
+        self,
+        selection: &mut Selection,
+        child: &mut usize,
+        row: usize,
+        roll: &mut PianoRoll,
+    ) {
+        if row != self.row(*selection, *child) {
+            roll.clear_selection();
+        }
+        if self.parent.is_some() {
+            *child = row;
+        } else {
+            selection.track = row;
+        }
+    }
+}
+
+fn cell_notes(notes: &[Note], step: usize) -> Vec<u32> {
+    notes
         .iter()
         .filter(|n| in_cell(n, step))
         .map(|n| n.id)
         .collect()
 }
 
-fn set_cell(track: &mut Track, step: usize, add: bool, pitch: u8, velocity: u8) -> bool {
-    if track.children().is_some() || step >= usize::from(track.length_steps) {
+fn set_cell(
+    notes: &mut Vec<Note>,
+    length: u16,
+    step: usize,
+    add: bool,
+    pitch: u8,
+    velocity: u8,
+) -> bool {
+    if step >= usize::from(length) {
         return false;
     }
-    let occupied = track.notes.iter().any(|n| in_cell(n, step));
+    let occupied = notes.iter().any(|n| in_cell(n, step));
     if add && !occupied {
-        track.notes.push(Note::new(
+        notes.push(Note::new(
             step as f64,
             pitch.min(127),
             1.0,
@@ -638,7 +777,7 @@ fn set_cell(track: &mut Track, step: usize, add: bool, pitch: u8, velocity: u8) 
         ));
         true
     } else if !add && occupied {
-        track.notes.retain(|n| !in_cell(n, step));
+        notes.retain(|n| !in_cell(n, step));
         true
     } else {
         false
@@ -651,6 +790,9 @@ fn play_step(track: &Track, position: f64) -> usize {
 }
 
 fn page_count(session: &Session, selection: Selection) -> usize {
+    if let Some(t) = tracks::track(session, selection).filter(|t| t.children().is_some()) {
+        return usize::from(t.length_steps).div_ceil(PAGE).max(1);
+    }
     session
         .devices
         .get(selection.device)
@@ -685,31 +827,43 @@ impl DrumSequencer {
             self.cancel_gesture();
             roll.clear_selection();
         }
-        if self
-            .velocity_drag
-            .as_ref()
-            .is_some_and(|d| d.row != selection.track)
-        {
-            self.cancel_gesture();
-        }
         let Some(device) = session.devices.get(selection.device) else {
+            self.cancel_gesture();
             ui.weak("Add a box in Setup to start a drum pattern.");
             return false;
         };
         let device_id = device.id;
         let Some(slot) = session.slot_in_scene(session.current_scene, device_id) else {
+            self.cancel_gesture();
             ui.weak("No pattern in this scene.");
             return false;
         };
-        let context = (device_id, slot.slot());
+        let parent = tracks::track(session, *selection)
+            .filter(|t| t.children().is_some())
+            .map(|_| selection.track);
+        let context = Grid {
+            device: device_id,
+            pattern: slot,
+            parent,
+        };
+        let row = context.row(*selection, self.child);
+        let selected_lane = context.address(row);
+        if self.velocity_drag.as_ref().is_some_and(|d| d.row != row)
+            || self.paint.is_some_and(|d| d.row != row)
+        {
+            self.cancel_gesture();
+        }
         if self.context != Some(context) {
+            if self.context.is_some() {
+                roll.clear_selection();
+            }
             self.context = Some(context);
             self.page = 0;
             self.paint = None;
             self.velocity_drag = None;
             self.reset_details();
         }
-        self.sync_details(*selection);
+        self.sync_details(selected_lane);
         let pages = page_count(session, *selection);
         self.page = self.page.min(pages - 1);
         // A fast click can press and release within one frame. Keep the page
@@ -727,7 +881,10 @@ impl DrumSequencer {
                 }
             }
         }
-        let owner = format!("{} · {}", device.name, slot.label());
+        let mut owner = format!("{} · {}", device.name, slot.label());
+        if let Some(index) = parent {
+            owner.push_str(&format!(" · T{}", index + 1));
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new(owner).strong());
             ui.label("PAGE");
@@ -746,18 +903,22 @@ impl DrumSequencer {
             }
             ui.checkbox(&mut self.follow, "Follow")
                 .on_hover_text("Follow the selected track's playhead");
-            ui.label("NEW NOTE");
-            let pitch = self
-                .pitches
-                .entry((device_id, selection.track))
-                .or_insert_with(|| {
-                    tracks::track(session, *selection)
-                        .and_then(|t| t.notes.first())
-                        .map_or(60, |n| n.pitch)
-                });
-            ui.add(egui::DragValue::new(pitch).range(0..=127))
-                .on_hover_text("Pitch for new steps on this track");
-            ui.label(note_name(*pitch));
+            if let Some(pitch) = session.lane(selected_lane).and_then(|l| l.trigger_pitch) {
+                ui.label(format!("S{} · MIDI {pitch}", self.child + 1));
+            } else {
+                ui.label("NEW NOTE");
+                let pitch = self
+                    .pitches
+                    .entry((device_id, selection.track))
+                    .or_insert_with(|| {
+                        tracks::track(session, *selection)
+                            .and_then(|t| t.notes.first())
+                            .map_or(60, |n| n.pitch)
+                    });
+                ui.add(egui::DragValue::new(pitch).range(0..=127))
+                    .on_hover_text("Pitch for new steps on this track");
+                ui.label(note_name(*pitch));
+            }
             ui.label("VEL");
             let mut velocity = roll.default_velocity();
             if ui
@@ -769,13 +930,18 @@ impl DrumSequencer {
         });
 
         let mut changed = false;
+        if parent.is_some() && parent_tools(ui, session, selected_lane) {
+            self.cancel_gesture();
+            roll.clear_selection();
+            ui.ctx().request_repaint();
+            return true;
+        }
         // The shared roll selection lets the existing Edit/Harmony panels and
         // undo shortcuts work in either view. Stale ids never select new notes.
-        if let Some(track) = tracks::track(session, *selection) {
+        if let Some(notes) = session.lane(selected_lane).and_then(|l| l.notes) {
             let selected = roll.selection();
             roll.select(
-                track
-                    .notes
+                notes
                     .iter()
                     .filter(|n| selected.contains(&n.id))
                     .map(|n| n.id),
@@ -787,11 +953,11 @@ impl DrumSequencer {
                     | i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
             });
             if delete {
-                if let Some(track) = tracks::track_mut(session, *selection) {
+                if let Some(notes) = session.lane_mut(selected_lane).and_then(|l| l.notes) {
                     let selected = roll.selection();
-                    let before = track.notes.len();
-                    track.notes.retain(|n| !selected.contains(&n.id));
-                    changed |= before != track.notes.len();
+                    let before = notes.len();
+                    notes.retain(|n| !selected.contains(&n.id));
+                    changed |= before != notes.len();
                     roll.clear_selection();
                 }
             }
@@ -805,6 +971,7 @@ impl DrumSequencer {
             .color(super::TEXT_MUTED),
         );
         let lane_h = tracks::track(session, *selection)
+            .filter(|_| parent.is_none())
             .map_or(0.0, |t| plocklane::strip_height(t).min(68.0));
         let details_h = VELOCITY_H + triglane::LANE_H + lane_h + 35.0;
         // Keep the details reachable in short windows: the whole editor can
@@ -821,12 +988,19 @@ impl DrumSequencer {
                 ui.painter().text(
                     ruler.left_center() + Vec2::new(3.0, 0.0),
                     Align2::LEFT_CENTER,
-                    "TRACK",
+                    if parent.is_some() {
+                        "SUBTRACK"
+                    } else {
+                        "TRACK"
+                    },
                     FontId::proportional(10.0),
                     super::TEXT_MUTED,
                 );
                 ui.painter().text(
-                    Pos2::new(ruler.left() + 131.0, ruler.center().y),
+                    Pos2::new(
+                        ruler.left() + if parent.is_some() { 111.0 } else { 131.0 },
+                        ruler.center().y,
+                    ),
                     Align2::CENTER_CENTER,
                     "LEN / x",
                     FontId::proportional(10.0),
@@ -855,37 +1029,53 @@ impl DrumSequencer {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         changed |= self.matrix(
-                            ui, width, cell_w, session, selection, roll, position, recording,
+                            ui, width, cell_w, session, selection, context, roll, position,
+                            recording,
                         );
                     });
-                self.sync_details(*selection);
-                if let Some(track) = tracks::track_mut(session, *selection) {
+                let address = context.address(context.row(*selection, self.child));
+                self.sync_details(address);
+                if let Some(lane) = session.lane(address) {
                     ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "T{:02}  {} · {} selected",
-                            selection.track + 1,
-                            track.name,
-                            roll.selection().len()
-                        ))
-                        .color(super::TEXT_PRIMARY),
-                    );
+                    let length = lane.parent.length_steps;
+                    let prob = lane.parent.track_prob;
                     let selected = roll.selection();
+                    let name = lane.child.map_or(&lane.parent.name, |c| &c.name);
+                    let label = format!(
+                        "T{:02}  {} · {} selected",
+                        selection.track + 1,
+                        name,
+                        selected.len()
+                    );
+                    let Some(notes) = session.lane_mut(address).and_then(|l| l.notes) else {
+                        return;
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(egui::RichText::new(label).color(super::TEXT_PRIMARY));
+                        if parent.is_some() {
+                            changed |= child_expression(ui, notes, &selected);
+                        }
+                    });
                     let (velocity, _) =
                         ui.allocate_exact_size(Vec2::new(width, VELOCITY_H), Sense::hover());
                     let cols = Cols {
                         origin_x: velocity.left() + GUTTER - (self.page * PAGE) as f32 * cell_w,
                         cell_w,
                     };
-                    changed |= self.velocity(ui, velocity, cols, track, &selected, roll);
+                    changed |= self.velocity(ui, velocity, cols, notes, length, &selected, roll);
                     let (rect, _) =
                         ui.allocate_exact_size(Vec2::new(width, triglane::LANE_H), Sense::hover());
                     let rect = Rect::from_min_max(
                         Pos2::new(rect.left() + GUTTER - KEY_W, rect.top()),
                         rect.max,
                     );
-                    changed |= self.trig.ui(ui, rect, cols, track, &selected);
+                    changed |= self
+                        .trig
+                        .ui_notes(ui, rect, cols, notes, length, prob, &selected);
                     if lane_h > 0.0 {
+                        let Some(track) = tracks::track_mut(session, *selection) else {
+                            return;
+                        };
                         let (rect, _) =
                             ui.allocate_exact_size(Vec2::new(width, lane_h), Sense::hover());
                         let rect = Rect::from_min_max(
@@ -917,7 +1107,7 @@ impl DrumSequencer {
         self.reset_details();
     }
 
-    fn sync_details(&mut self, selection: Selection) {
+    fn sync_details(&mut self, selection: LaneAddress) {
         if self.detail_track != Some(selection) {
             self.detail_track = Some(selection);
             self.reveal_track = true;
@@ -932,6 +1122,7 @@ impl DrumSequencer {
         cell_w: f32,
         session: &mut Session,
         selection: &mut Selection,
+        context: Grid,
         roll: &mut PianoRoll,
         position: Option<f64>,
         recording: bool,
@@ -943,12 +1134,17 @@ impl DrumSequencer {
         let Some(pattern) = session.current_pattern(device_id) else {
             return false;
         };
-        let rows = pattern.num_tracks().min(device.model.note_tracks);
+        let rows = if context.parent.is_some() {
+            CHILDREN
+        } else {
+            pattern.num_tracks().min(device.model.note_tracks)
+        };
+        let selected_row = context.row(*selection, self.child);
         let (_, full) = ui.allocate_space(Vec2::new(width, rows as f32 * ROW_H));
-        if self.reveal_track && selection.track < rows {
+        if self.reveal_track && selected_row < rows {
             ui.scroll_to_rect(
                 Rect::from_min_size(
-                    Pos2::new(full.left(), full.top() + selection.track as f32 * ROW_H),
+                    Pos2::new(full.left(), full.top() + selected_row as f32 * ROW_H),
                     Vec2::new(width, ROW_H),
                 ),
                 None,
@@ -984,10 +1180,7 @@ impl DrumSequencer {
                 .and_then(cell_at)
             {
                 let step = self.page * PAGE + col;
-                let target = Selection {
-                    device: selection.device,
-                    track: row,
-                };
+                let target = context.address(row);
                 let pressed = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
                 if pressed {
                     // Drop TRACKS' clear-track focus before handling any note selection.
@@ -996,13 +1189,15 @@ impl DrumSequencer {
                             m.surrender_focus(id);
                         }
                     });
-                    if *selection != target {
-                        roll.clear_selection();
-                    }
-                    *selection = target;
-                    let track = tracks::track(session, target).unwrap();
-                    if step < usize::from(track.length_steps) {
-                        let ids = cell_notes(track, step);
+                    context.select(selection, &mut self.child, row, roll);
+                    let Some(lane) = session.lane(target) else {
+                        return false;
+                    };
+                    let Some(notes) = lane.notes else {
+                        return false;
+                    };
+                    if step < usize::from(lane.parent.length_steps) {
+                        let ids = cell_notes(notes, step);
                         if ui.input(|i| i.modifiers.shift) {
                             // Defer selection toggling until release so this
                             // press can become a velocity drag, as in Piano Roll.
@@ -1017,8 +1212,7 @@ impl DrumSequencer {
                                     row,
                                     anchor: pointer.unwrap(),
                                     cell_ids: ids,
-                                    items: track
-                                        .notes
+                                    items: notes
                                         .iter()
                                         .filter(|n| group.contains(&n.id))
                                         .map(|n| (n.id, n.velocity))
@@ -1037,18 +1231,34 @@ impl DrumSequencer {
                     }
                 }
                 if let Some(paint) = self.paint.as_mut().filter(|p| p.row == row) {
-                    let track = tracks::track_mut(session, target).unwrap();
-                    let pitch = *self
-                        .pitches
-                        .entry((device_id, row))
-                        .or_insert_with(|| track.notes.first().map_or(60, |n| n.pitch));
+                    let Some(lane) = session.lane_mut(target) else {
+                        return false;
+                    };
+                    let Some(notes) = lane.notes else {
+                        return false;
+                    };
+                    let pitch = if context.parent.is_some() {
+                        TRIGGER_PITCHES[row]
+                    } else {
+                        *self
+                            .pitches
+                            .entry((device_id, row))
+                            .or_insert_with(|| notes.first().map_or(60, |n| n.pitch))
+                    };
                     for s in paint.last.min(step)..=paint.last.max(step) {
-                        changed |= set_cell(track, s, paint.add, pitch, roll.default_velocity());
+                        changed |= set_cell(
+                            notes,
+                            lane.length_steps,
+                            s,
+                            paint.add,
+                            pitch,
+                            roll.default_velocity(),
+                        );
                     }
                     if paint.add {
                         let mut selected = roll.selection();
                         for s in paint.last.min(step)..=paint.last.max(step) {
-                            for id in cell_notes(track, s) {
+                            for id in cell_notes(notes, s) {
                                 if !selected.contains(&id) {
                                     selected.push(id);
                                 }
@@ -1070,19 +1280,17 @@ impl DrumSequencer {
                 drag.active = true;
                 roll.select(drag.items.iter().map(|(id, _)| *id));
             }
-            let track = tracks::track_mut(
-                session,
-                Selection {
-                    device: selection.device,
-                    track: drag.row,
-                },
-            )
-            .unwrap();
+            let Some(notes) = session
+                .lane_mut(context.address(drag.row))
+                .and_then(|l| l.notes)
+            else {
+                return false;
+            };
             if drag.active {
                 let delta = (drag.anchor.y - pos.y).round() as i32;
                 let starts: Vec<u8> = drag.items.iter().map(|(_, v)| *v).collect();
                 for ((id, _), velocity) in drag.items.iter().zip(nudge_velocities(&starts, delta)) {
-                    if let Some(note) = track.notes.iter_mut().find(|n| n.id == *id) {
+                    if let Some(note) = notes.iter_mut().find(|n| n.id == *id) {
                         if note.velocity != velocity {
                             note.velocity = velocity;
                             changed = true;
@@ -1103,24 +1311,38 @@ impl DrumSequencer {
                 }
                 roll.select(selected);
             }
-            if let Some(note) = track.notes.iter().find(|n| drag.cell_ids.contains(&n.id)) {
+            if let Some(note) = notes.iter().find(|n| drag.cell_ids.contains(&n.id)) {
                 roll.set_default_velocity(note.velocity);
             }
         }
 
         for row in 0..rows {
-            let target = Selection {
+            let target = context.address(row);
+            let physical = Selection {
                 device: selection.device,
-                track: row,
+                track: target.parent,
             };
-            let track = tracks::track(session, target).unwrap();
+            let Some(track) = tracks::track(session, physical) else {
+                continue;
+            };
+            let lane = session.lane(target);
+            let trigger = lane.as_ref().and_then(|l| l.trigger_pitch);
+            let child = lane.and_then(|l| l.child);
+            let name = child.map_or(&track.name, |c| &c.name);
+            let row_notes = child.map_or(&track.notes, |c| &c.notes);
+            let excluded = child.is_some_and(|c| {
+                !c.solo
+                    && track
+                        .children()
+                        .is_some_and(|all| all.iter().any(|c| c.solo))
+            });
             let top = full.top() + row as f32 * ROW_H;
             let row_rect =
                 Rect::from_min_size(Pos2::new(full.left(), top), Vec2::new(width, ROW_H));
             if !ui.is_rect_visible(row_rect) {
                 continue;
             }
-            let active = row == selection.track;
+            let active = row == context.row(*selection, self.child);
             let painter = ui.painter_at(ui.clip_rect().intersect(row_rect));
             painter.rect_filled(
                 row_rect,
@@ -1133,9 +1355,17 @@ impl DrumSequencer {
             );
             let name_rect = Rect::from_min_size(
                 Pos2::new(full.left() + 3.0, top + 2.0),
-                Vec2::new(105.0, ROW_H - 4.0),
+                Vec2::new(if child.is_some() { 86.0 } else { 105.0 }, ROW_H - 4.0),
             );
-            let label = format!("{:02}  {}", row + 1, track.name);
+            let label = if let Some(pitch) = trigger {
+                if name.is_empty() || name == &format!("Subtrack {}", row + 1) {
+                    format!("S{} · MIDI {pitch}", row + 1)
+                } else {
+                    format!("S{} · {name}", row + 1)
+                }
+            } else {
+                format!("{:02}  {}", row + 1, name)
+            };
             let selected_name = ui
                 .put(
                     name_rect,
@@ -1143,9 +1373,14 @@ impl DrumSequencer {
                         .selected(active)
                         .truncate(),
                 )
-                .on_hover_text(&track.name);
-            let settings_rect =
-                Rect::from_min_size(Pos2::new(full.left() + 110.0, top), Vec2::new(42.0, ROW_H));
+                .on_hover_text(name);
+            let settings_rect = Rect::from_min_size(
+                Pos2::new(
+                    full.left() + if child.is_some() { 90.0 } else { 110.0 },
+                    top,
+                ),
+                Vec2::new(42.0, ROW_H),
+            );
             painter.text(
                 settings_rect.center(),
                 Align2::CENTER_CENTER,
@@ -1153,7 +1388,16 @@ impl DrumSequencer {
                 FontId::proportional(11.0),
                 super::TEXT_MUTED,
             );
-            let mut mute = track.mute;
+            let mute = child.map_or(track.mute, |c| c.mute);
+            let soloed = child.is_some_and(|c| {
+                let rect = Rect::from_min_size(
+                    Pos2::new(full.left() + 132.0, top + 4.0),
+                    Vec2::new(23.0, ROW_H - 8.0),
+                );
+                ui.put(rect, egui::Button::new("S").selected(c.solo))
+                    .on_hover_text("Solo within this parent")
+                    .clicked()
+            });
             let mute_rect = Rect::from_min_size(
                 Pos2::new(full.left() + 157.0, top + 4.0),
                 Vec2::new(25.0, ROW_H - 8.0),
@@ -1170,13 +1414,14 @@ impl DrumSequencer {
                     Vec2::new(cell_w, ROW_H),
                 );
                 let pad = cell.shrink2(Vec2::new(2.5, 4.0));
-                let live = track.children().is_none() && step < usize::from(track.length_steps);
-                let notes: Vec<_> = track.notes.iter().filter(|n| in_cell(n, step)).collect();
+                let live = (child.is_some() || track.children().is_none())
+                    && step < usize::from(track.length_steps);
+                let notes: Vec<_> = row_notes.iter().filter(|n| in_cell(n, step)).collect();
                 let occupied = !notes.is_empty();
                 let fill = if !live {
                     super::INSET_BG
                 } else if occupied {
-                    if track.mute {
+                    if track.mute || mute || excluded {
                         super::TEXT_DIMMEST
                     } else {
                         super::CYAN_FILL
@@ -1251,10 +1496,12 @@ impl DrumSequencer {
                     );
                 }
                 if response.hovered() && pointer.is_some_and(|p| cell.contains(p)) {
-                    let text = if !live {
+                    let text = if child.is_none() && track.children().is_some() {
+                        "Open this parent's eight subtracks".into()
+                    } else if !live {
                         "Outside this track's length".into()
                     } else if let Some(note) = notes.first() {
-                        format!("Step {} · {} note(s) · {} · velocity {}\nClick removes this cell's notes. Shift-click selects.\n~ = timing offset; dot = trig rule; number = multiple notes.", step + 1, notes.len(), note_name(note.pitch), note.velocity)
+                        format!("Step {} · {} note(s) · {} · velocity {}\nClick removes this cell's notes. Shift-click selects.\n~ = timing offset; dot = trig rule; number = multiple notes.", step + 1, notes.len(), note_name(trigger.unwrap_or(note.pitch)), note.velocity)
                     } else {
                         format!("Step {} · click to add a note", step + 1)
                     };
@@ -1262,14 +1509,15 @@ impl DrumSequencer {
                 }
             }
             if selected_name.clicked() {
-                if *selection != target {
-                    roll.clear_selection();
-                }
-                *selection = target;
+                context.select(selection, &mut self.child, row, roll);
             }
-            if muted {
-                mute = !mute;
-                tracks::track_mut(session, target).unwrap().mute = mute;
+            if muted || soloed {
+                if let Some(c) = session.subtrack_mut(target) {
+                    c.mute ^= muted;
+                    c.solo ^= soloed;
+                } else if let Some(t) = tracks::track_mut(session, physical) {
+                    t.mute ^= muted;
+                }
                 changed = true;
             }
         }
@@ -1281,7 +1529,8 @@ impl DrumSequencer {
         ui: &mut Ui,
         rect: Rect,
         cols: Cols,
-        track: &mut Track,
+        notes: &mut [Note],
+        length: u16,
         selected: &[u32],
         roll: &mut PianoRoll,
     ) -> bool {
@@ -1303,13 +1552,13 @@ impl DrumSequencer {
                 .filter(|p| grid.contains(*p))
             {
                 let step = cols.step_at(pos.x) as usize;
-                let ids = cell_notes(track, step);
-                if step < usize::from(track.length_steps) && !ids.is_empty() {
+                let ids = cell_notes(notes, step);
+                if step < usize::from(length) && !ids.is_empty() {
                     let velocity = (((grid.bottom() - pos.y) / grid.height()) * 127.0)
                         .round()
                         .clamp(1.0, 127.0) as u8;
                     let group = ids.iter().any(|id| selected.contains(id));
-                    for note in &mut track.notes {
+                    for note in notes.iter_mut() {
                         if (group && selected.contains(&note.id)) || ids.contains(&note.id) {
                             changed |= note.velocity != velocity;
                             note.velocity = velocity;
@@ -1335,10 +1584,10 @@ impl DrumSequencer {
                 Vec2::new(cols.cell_w, grid.height()),
             );
             painter.rect_filled(cell.shrink(1.0), 0.0, super::INSET_BG);
-            if track.children().is_some() || step >= usize::from(track.length_steps) {
+            if step >= usize::from(length) {
                 continue;
             }
-            let notes: Vec<_> = track.notes.iter().filter(|n| in_cell(n, step)).collect();
+            let notes: Vec<_> = notes.iter().filter(|n| in_cell(n, step)).collect();
             if let Some(velocity) = notes.iter().map(|n| n.velocity).max() {
                 let h = ((grid.height() - 14.0) * f32::from(velocity) / 127.0).max(3.0);
                 let bar = Rect::from_min_max(
@@ -1367,5 +1616,140 @@ impl DrumSequencer {
             "Drag to set velocity. Touching a selected step applies it to the selection.",
         );
         changed
+    }
+}
+
+fn child_expression(ui: &mut Ui, notes: &mut [Note], selected: &[u32]) -> bool {
+    let Some(first) = notes.iter().find(|n| selected.contains(&n.id)) else {
+        ui.weak("Shift-click a hit to edit length and timing");
+        return false;
+    };
+    let mut length = first.len;
+    let mut ticks = first.micro * 120.0;
+    ui.label("LEN");
+    let len_changed = ui
+        .add(
+            egui::DragValue::new(&mut length)
+                .speed(0.125)
+                .range(digi_core::lengths::LEN_MIN..=256.0),
+        )
+        .changed();
+    ui.label("MICRO");
+    let micro_changed = ui
+        .add(
+            egui::DragValue::new(&mut ticks)
+                .speed(1.0)
+                .range(-58.0..=58.0)
+                .suffix(" /120"),
+        )
+        .changed();
+    if !len_changed && !micro_changed {
+        return false;
+    }
+    for n in notes.iter_mut().filter(|n| selected.contains(&n.id)) {
+        if len_changed {
+            n.len = length;
+        }
+        if micro_changed {
+            n.micro = ticks / 120.0;
+        }
+    }
+    true
+}
+
+/// The destination is always the visible child or its own parent. Resolve
+/// both sides in this pattern on click, without a saved track pointer.
+fn parent_tools(ui: &mut Ui, session: &mut Session, target: LaneAddress) -> bool {
+    let Some(device) = session.device(target.device) else {
+        return false;
+    };
+    let Some(pattern) = device.pattern(target.pattern.slot()) else {
+        return false;
+    };
+    let Some(track) = pattern.track(target.parent) else {
+        return false;
+    };
+    let Some(tv) = track.tonverk.as_deref() else {
+        return false;
+    };
+    let digi_core::TonverkMachine::Subtracks { mapping, .. } = &tv.machine else {
+        return false;
+    };
+    let LaneKind::Subtrack(index) = target.lane else {
+        return false;
+    };
+    let default_port = device.io.output.as_ref().map(|p| p.name.as_str());
+    let port = track.out_port.as_deref().or(default_port);
+    let other = pattern
+        .tracks()
+        .iter()
+        .take(device.model.note_tracks)
+        .enumerate()
+        .find(|(i, t)| {
+            *i != target.parent
+                && t.channel == track.channel
+                && port.is_some()
+                && t.out_port.as_deref().or(default_port) == port
+        });
+    let mut action = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.strong("DRUM STEPS").on_hover_text("REC and keyboard thru follow MIDI notes 60, 62, 64, 65, 67, 69, 71 and 72 on this parent.");
+        if track.mute {
+            ui.colored_label(ui.visuals().warn_fg_color, "Parent muted");
+        }
+        ui.label(mapping.map_or_else(|| "No mapping".into(), |m| format!("Mapping {m}")))
+            .on_hover_text("Load the matching kit on Tonverk. Kit Builder follows row focus only.");
+        ui.label(format!("{} · CH {}", port.unwrap_or("No output"), u16::from(track.channel) + 1))
+            .on_hover_text("Use the parent's dedicated receive channel. Avoid AUTO and duplicate hardware playback.");
+        if let Some((i,_)) = other {
+            ui.colored_label(ui.visuals().warn_fg_color, format!("Shared with T{}", i+1));
+        }
+        ui.weak(format!("Shared · {} locks · {} lanes", tv.lock_trigs.len(), track.plocks.len()))
+            .on_hover_text("Shared automation stays on the parent. Native locks are preserved without MIDI output.");
+        ui.menu_button(format!("Copy into T{} · S{}…", target.parent+1, index+1), |ui| {
+            ui.weak("Replace from this pattern · Undo available");
+            for (i, t) in pattern.tracks().iter().enumerate() {
+                let Some(children) = t.children() else { continue };
+                ui.menu_button(format!("From T{}", i+1), |ui| {
+                    for (j,c) in children.iter().enumerate() {
+                        let src = LaneAddress { parent: i, lane: LaneKind::Subtrack(j as u8), ..target };
+                        if src != target && ui.button(format!("S{} · {} to S{}", j+1, c.name, index+1)).clicked() {
+                            action = Some((src, target, false));
+                            ui.close();
+                        }
+                    }
+                    if i != target.parent {
+                        ui.separator();
+                        for (label, whole) in [("Replace all eight sequences", false), ("Replace entire parent + shared data", true)] {
+                            if ui.button(label).clicked() {
+                                let dest = LaneAddress { lane: LaneKind::Supertrack, ..target };
+                                action = Some((LaneAddress { parent: i, ..dest }, dest, whole));
+                                ui.close();
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    });
+    let Some((src, dst, whole)) = action else {
+        return false;
+    };
+    if whole {
+        let Some(t) = pattern.track(src.parent) else {
+            return false;
+        };
+        let clip = digi_core::track_clip::TrackClip::copy_from(t, device.model.key);
+        let model = device.model;
+        let Some(dest) = session
+            .device_mut(dst.device)
+            .and_then(|d| d.pattern_mut(dst.pattern.slot()))
+            .and_then(|p| p.track_mut(dst.parent))
+        else {
+            return false;
+        };
+        !digi_core::track_clip::paste_track(&clip, dest, model.key, model.max_steps).refused
+    } else {
+        session.copy_subtracks(src, dst).is_ok()
     }
 }

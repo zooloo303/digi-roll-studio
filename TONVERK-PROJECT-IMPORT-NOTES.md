@@ -464,3 +464,84 @@ working-state discrepancy is unexplained. Do not insert a fourth note or
 attribute the light to a particular cause. The user had navigated away, so
 no recapture of that working state was attempted. Local comparison report
 `A02-track3-all-saves.json` is beside the December 12 captures.
+
+## P2 hardware follow-up — 2026-12-12
+
+Starting point `0511f64`. The original 31 archive reproduced all 4,272
+records. After the operator removed the visible A02 T3 subtrack 7 step 3
+trig, the on-card 31 and Save As 32 matched one another exactly at the
+logical level. Compared with archived 31, both have an **empty** tick
+240 (`0200`) in sequence 18 and three changed UI fields. All 218 events
+are identical. The cause of the earlier grid light remains unknown.
+The independent copy of the later card state is in
+`local/tonverk-p2-validation-20261212/card-31-recheck/`.
+
+### A01 track 1 held velocity
+
+The operator read these five values before editing, then set one held
+TRIG VEL per Save As to 64. The table reports the actual event bytes.
+
+| Save | Subtrack | Step | Sequence 0 event | Original VEL | Original byte | New byte |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 33 | 3 | 1 | 27 | 86 | 172 | 129 |
+| 34 | 3 | 13 | 33 | 87 | 175 | 129 |
+| 35 | 5 | 3 | 43 | 87 | 174 | 129 |
+| 36 | 5 | 11 | 45 | 88 | 177 | 128 |
+| 37 | 8 | 3 | 83 | 72 | 145 | 129 |
+
+Each save changed only byte 6 (zero-based) of its target event, plus
+occasional UI selection changes and the switch from A02 to A01 in 33.
+At tick 240, event 28 remained intact while 43 and 83 changed separately.
+The operator rechecked subtrack 5 steps 11 and 3 in 37. Both displayed
+64 despite storing 128 and 129 respectively. Likewise 174 and 175 both
+displayed 87. Preserve the original byte alongside the display value.
+These observations cover all five unresolved T1 bytes across 51 notes
+in archived 31. They do not establish a universal inverse conversion.
+
+### Single Player group length on A01 T4
+
+Before 38, the operator confirmed an empty Single Player track with no
+sample. Step 1 in 38 displayed C5, VEL 100 and LEN 1/4. This added sequence
+3 event 0 (pitch 60, no event velocity or duration), tick 0 and a group 0
+record without an explicit duration. Each subsequent save changed exactly
+one record in the entire project, `sequences/00003/data/group_modifiers/00000`.
+
+| Save | Held LEN | Group duration (f32) | Little-endian bytes |
+| --- | ---: | ---: | --- |
+| 39 | 10 | 2.5 | `00002040` |
+| 40 | 64 | 16.0 | `00008041` |
+| 41 | 128 | 32.0 | `00000042` |
+
+The **entire** group payload in 40 matches archived 31's group 128 on
+sequences 1, 17 and 33. This supports LEN 64 for the three T2 notes at
+step 129. Their position is still outside the loop. Group 64 on the
+lock-only events also matches. Keep those events lock-only. Special
+lengths, audible duration and other playback rates were outside this test.
+
+### Missing machine selector on A01 T2 and T4
+
+In 37 the operator read Single Player on T2 and T4. Kit 0 nodes 204 and
+404 both lacked parameter 0. T4 kept that omission through note entry
+and all three length edits. T2's original sequence remained intact.
+
+- 42 required an instrument choice for Multi Player in this workflow.
+  Loading Anemone reused existing mapping 5. Node 204 parameter 0 appeared
+  as 1.0 and parameter 86 as 5.0. This combined change added 72 fields at
+  node 204 and one at 210, plus two UI selection changes. No sample,
+  mapping, pattern or sequence record changed.
+- 43 returned to Single Player. Only node 204 parameter 0 (1.0 → 0.0)
+  and node 210 parameter 9 changed. Parameter 86 still held 5.0 but was
+  inactive. Compared with 41, 43 retained all 73 added fields. Returning
+  to the original machine did not restore the original preset bytes.
+
+Both absence and explicit zero were observed with Single Player. Only
+these two absent selectors have direct readback. Preserve absence as
+distinct from zero and avoid assigning unknown machines across other kits.
+
+All twelve saves (32–43, 96 native files) and the separately copied
+on-card 31 (12 files) passed source and archive hash checks. Both batches
+were safely ejected. Offline re-extraction reproduced each JSON snapshot,
+and the original 32 archive checks still pass. Local receipts, full diffs,
+inventories and `check_captures.py` are in `local/tonverk-p2-validation-20261212/`.
+The private snapshots include sample paths. No DRS session, MIDI, importer
+or playback changes were made.

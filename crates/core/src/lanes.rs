@@ -201,7 +201,8 @@ impl Track {
                 .sum::<usize>()
     }
 
-    pub(crate) fn all_notes(&self) -> impl Iterator<Item = &Note> {
+    /// All note starts for track summaries. Playback needs the lane as well.
+    pub fn all_notes(&self) -> impl Iterator<Item = &Note> {
         self.notes
             .iter()
             .chain(self.children().into_iter().flatten().flat_map(|c| &c.notes))

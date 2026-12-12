@@ -985,7 +985,7 @@ const FRAME_MARGIN: egui::Margin = egui::Margin { left: 14, right: 14, top: 12, 
 /// track renders none of the three, which is what keeps a `scaleX(1)` overlay
 /// from ever appearing on a track with nothing to show progress *through*.
 fn has_data(track: &Track) -> bool {
-    !track.notes.is_empty()
+    track.note_count() != 0
 }
 
 /// Up to 16 buckets across `track`'s own length, one per bar the step-density
@@ -1006,7 +1006,7 @@ fn step_density(track: &Track) -> Vec<bool> {
     // `f64` chains that keep their `#[allow]`.
     let n = (track.length_steps as usize).clamp(1, 16);
     let mut on = vec![false; n];
-    for note in &track.notes {
+    for note in track.all_notes().filter(|n| n.step < len) {
         let idx = ((note.step / len) * n as f64).floor().clamp(0.0, (n - 1) as f64) as usize;
         on[idx] = true;
     }
@@ -1029,7 +1029,7 @@ fn step_density(track: &Track) -> Vec<bool> {
 /// each sweep at the rate that is actually true for them, against the one
 /// `position_steps()` both read.
 fn overlay_fraction(track: &Track, position_steps: f64) -> Option<f32> {
-    if track.notes.is_empty() || track.length_steps == 0 {
+    if !has_data(track) || track.length_steps == 0 {
         return None;
     }
     let steps = position_steps * track.scale.multiplier();
