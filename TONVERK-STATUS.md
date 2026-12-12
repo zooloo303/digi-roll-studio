@@ -81,9 +81,22 @@ rule, effective pitch overrides, cross-pattern kit associations or app editing.
 Remaining captures: mapping replacement, another pattern/kit, duration/velocity,
 and pitch/modifier precedence. Multisample authoring stays separate.
 
-Next requested checkpoint: in `DRS Decode 04`, with transport stopped and grid
-recording off, copy A01 into the unused A02 slot and save as `DRS Decode 05`.
-This is pending user action; it will test pattern/kit/sequence associations.
+05/06 are now copied and hash-verified, with the newly referenced instrument's
+14-file folder captured too. Tonverk was safely ejected. 05 has 2,998 records:
+A02 uses kit 1 and sequences 16–31 (track 8 is sequence 23); A01's kit 0 and
+sequence 7 stay unchanged. Track 8 event/tick bytes match across the copy.
+06 has 3,003 records: only kit 1/node 804/parameter 168 changes (f32 4 to 0),
+plus a new mapping 0 named **DRS Modes and Boundaries** and four sample records.
+Both patterns' notes and A01's instrument remain unchanged. Mapping zero is
+valid. Two native fixture subsets and regression tests capture this evidence.
+Local evidence: `05-pattern-copy/` and `06-instrument-change/` in the controlled
+capture folder. Remaining gates are duration/velocity, pitch/modifier precedence,
+other machine types and broader allocation/speed behavior. No next hardware edit
+has been requested at this checkpoint; recheck current state before proceeding.
+Validation for 05/06: **2,361 workspace tests**, all fifteen snapshot tests,
+all-target Clippy with warnings denied, scoped formatting and whitespace pass.
+Only fixtures, tests and documentation changed; production decoder behavior is
+unchanged from the four-platform-tested implementation.
 
 ## Completed kit-builder milestone
 

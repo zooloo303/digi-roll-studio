@@ -65,6 +65,38 @@ cover checkpoint progression, native autocopy, and the four late-step notes with
 the shared tick at step 129. The decoder already handled these bytes without
 algorithm changes. App editing remains limited to 128 steps.
 
+### Pattern copy and instrument replacement: 05–06
+
+The user copied A01 to the unused A02 slot, saved `DRS Decode 05`, then changed
+only A02 track 8's Subtracks instrument and saved `DRS Decode 06`. Both complete
+eight-file databases were copied, hash-verified twice and extracted from private
+copies. The newly referenced instrument folder was also copied with verified
+hashes (14 files including its four WAVs, definition, draft, manifest and Apple
+metadata). Tonverk was safely ejected. Local evidence is in `05-pattern-copy/`
+and `06-instrument-change/` alongside the earlier captures.
+
+- **05:** 2,998 records. Copying adds 1,237 records and changes only the existing
+  master pattern id from 0 to 1. A02 is pattern 1 with kit 1 and sequences 16–31;
+  its track 8 references sequence **23**, whereas A01 track 8 still references
+  sequence **7**. Both have twenty events and nineteen ticks at length 30,720.
+  Their track 8 event/tick bytes match exactly after removing the sequence prefix.
+  All A01 pattern, kit and sequence records remain unchanged.
+- **06:** 3,003 records. The only existing record changed is kit 1 / node 804 /
+  parameter 168, f32 **4.0 → 0.0**. Mapping **0** is newly added and identifies
+  **DRS Modes and Boundaries**, plus four new sample references. Mapping zero is
+  therefore valid, not a missing/off sentinel. Both machine selectors stay 2.0;
+  kit 0's track 8 mapping stays 4. All patterns and sequences remain byte-identical
+  to 05, including both copies of the boundary notes.
+
+This is controlled evidence for the A01/A02 kit and sequence associations and
+the track 8 instrument selector in this ProjectV19 layout. It does not prove a
+general sequence-allocation formula, all pattern slots, other machine selectors,
+or effective pitch/modifier precedence. The full snapshots retain all mapping
+and asset bytes; the two 185-record test subsets omit personal mapping/sample
+bodies and contain only both pattern headers/track-8 records, both sequences,
+and each kit's track-8 selector fields. Two native regression tests cover the
+separate parents, copied notes, unchanged source kit, and valid mapping id zero.
+
 ## Capture and preservation
 
 The user confirmed Tonverk stopped/not recording, saved the loaded work as a

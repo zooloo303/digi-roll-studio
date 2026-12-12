@@ -116,3 +116,10 @@ from the synthetic cases. See the fixture README and import notes for hashes,
 exact changes, and limitations. The user separately confirmed track 8 SPEED is
 **1 (1×)**, with external clock at 170 BPM. Other speed settings and capture
 gates above remain open; no app import or editing behavior changed.
+
+Two subsequent native saves cover copying A01 to A02 and replacing only A02's
+track 8 instrument. A01 retains kit 0/sequence 7/mapping 4; A02 gets kit 1 and
+sequence 23, with mapping 4 changing to **0** on replacement. The sequence bytes
+remain unchanged, and zero is a valid mapping id. Curated fixtures and two more
+tests cover these observed associations. Broader slot allocation, speed scaling,
+duration/velocity and pitch overrides remain open; no native writer is added.

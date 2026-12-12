@@ -34,3 +34,23 @@ conversion, note duration, speed changes, mapping replacement, and multi-pattern
 kit associations are not established here. Synthetic fractional-tick and corrupt
 record tests remain separate in the test module. No app 256-step editing or
 hardware-equivalent playback is implied by decoder acceptance.
+
+## Pattern copy and instrument change (05–06)
+
+05 copies A01 to A02; 06 changes only A02 track 8's instrument to the mapping
+whose native name is `DRS Modes and Boundaries`. These fixtures include both
+pattern tags/metadata and track-8 records, sequences 7 and 23 in full, kit 0/1
+tags, and node 804's tag plus machine selector 0 and mapping selector 168. Each
+contains 185 unchanged records. Mapping/sample bodies and paths remain excluded.
+
+A01 retains kit 0 / sequence 7 / mapping 4. A02 has kit 1 / sequence 23, initially
+mapping 4, then mapping 0. Selector 0 remains f32 2.0 in both kits. Each parent
+sequence contains twenty events on nineteen ticks, with identical event/tick
+bytes after removing the sequence prefix. The only changed retained record from
+05 to 06 is kit 1 node 804 parameter 168 (f32 4.0 to 0.0). Complete source records
+also add mapping 0 and four sample references; zero is a valid instrument id.
+
+The full 05 source has 2,998 records; 06 has 3,003. See `provenance.json` for
+hashes. Tests verify these two observed pattern bindings, not a universal slot
+allocation rule. The earlier limits on duration, velocity and pitch overrides
+remain. The A01/A02 mapping/copy portion of the capture gate is now established.

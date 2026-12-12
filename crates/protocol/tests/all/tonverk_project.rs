@@ -10,6 +10,78 @@ const CONTROLLED: [&str; 5] = [
     include_str!("../fixtures/tonverk-os151-controlled/03-length.json"),
     include_str!("../fixtures/tonverk-os151-controlled/04-boundary-notes.json"),
 ];
+const PATTERN_COPY: &str =
+    include_str!("../fixtures/tonverk-os151-controlled/05-pattern-copy.json");
+const INSTRUMENT_CHANGE: &str =
+    include_str!("../fixtures/tonverk-os151-controlled/06-instrument-change.json");
+
+#[test]
+fn tonverk_project_native_pattern_copy_has_separate_track8_sequences_and_kits() {
+    let snapshot = Snapshot::from_json(PATTERN_COPY).unwrap();
+    let inv = snapshot.inspect();
+    assert_eq!(inv.patterns.len(), 2);
+    assert_eq!(inv.sequences.len(), 2);
+    assert_eq!(inv.kits.len(), 2);
+    for (index, sequence) in [(0, 7), (1, 23)] {
+        let pattern = &inv.patterns[index];
+        assert_eq!(pattern.id, index as u32);
+        assert_eq!(pattern.kit_candidate, Some(index as u32));
+        assert_eq!(pattern.tracks.len(), 1);
+        assert_eq!(pattern.tracks[0].physical_index, 7);
+        assert_eq!(pattern.tracks[0].sequence_candidate, Some(sequence));
+        let seq = &inv.sequences[index];
+        assert_eq!(seq.id, u32::from(sequence));
+        assert_eq!(seq.length_ticks, Some(30720));
+        assert_eq!(seq.events.len(), 20);
+        assert_eq!(seq.ticks.len(), 19);
+        let kit = &inv.kits[index];
+        assert_eq!(kit.id, index as u32);
+        assert_eq!(kit.src_nodes.len(), 1);
+        assert_eq!(kit.src_nodes[0].physical_track_candidate, 8);
+        assert_eq!(kit.src_nodes[0].mapping_candidate, Some(4));
+    }
+    // Native copy preserved every track 8 event/tick byte under the new sequence id.
+    for (key, value) in snapshot.records().iter().filter(|(k, _)| {
+        k.starts_with("/project/data/sequences/00007/data/events/")
+            || k.starts_with("/project/data/sequences/00007/data/ticks/")
+    }) {
+        let copied_key = key.replacen("/sequences/00007/", "/sequences/00023/", 1);
+        assert_eq!(snapshot.records().get(&copied_key), Some(value));
+    }
+    assert!(inv.diagnostics.iter().all(|d| matches!(
+        d.code.as_str(),
+        "missing_mapping_candidate" | "partial_decoder"
+    )));
+}
+
+#[test]
+fn tonverk_project_native_instrument_change_is_scoped_to_copied_kit_and_allows_zero() {
+    let before = Snapshot::from_json(PATTERN_COPY).unwrap();
+    let after = Snapshot::from_json(INSTRUMENT_CHANGE).unwrap();
+    let changed_key = "/project/data/kits/00001/data/presets/00804/data/parameters/00168";
+    // Fixtures omit added personal mapping/sample bodies. The retained structure
+    // has exactly one change, leaving both patterns and all sequencer bytes intact.
+    assert_eq!(before.records().len(), after.records().len());
+    for (key, value) in before.records() {
+        if key == changed_key {
+            assert_eq!(value, &[0, 0, 128, 64]); // f32 4.0
+            assert_eq!(after.records()[key], [0, 0, 0, 0]); // f32 0.0, valid mapping id
+        } else {
+            assert_eq!(after.records().get(key), Some(value));
+        }
+    }
+    let inv = after.inspect();
+    assert_eq!(inv.kits[0].src_nodes[0].mapping_candidate, Some(4));
+    assert_eq!(inv.kits[1].src_nodes[0].mapping_candidate, Some(0));
+    for kit in &inv.kits {
+        assert_eq!(kit.src_nodes[0].machine_selector_raw, Some(2.0));
+        assert!(kit.src_nodes[0].subtracks_candidate);
+    }
+    assert_eq!(
+        Snapshot::from_json(&after.to_json().unwrap()).unwrap(),
+        after
+    );
+}
 
 #[test]
 fn tonverk_project_controlled_native_checkpoints_retain_track8_sequence() {

@@ -33,5 +33,19 @@
     "source_records_sha256": "61f170da73a1d11ed53be7325c18f521d44823783eeef4d285a7c6f3bb8cb210",
     "fixture_records": 89,
     "fixture_sha256": "0d2f5cba1cde889e5a7520f1082e5999e44d98f5e479f6b2784fd675bc68d8e8"
+  },
+  {
+    "checkpoint": "05-pattern-copy",
+    "source_records": 2998,
+    "source_records_sha256": "fbbd7b65b68d74af5534e7a8764c6e22447493804febb794d07bfa1f0b6b2d00",
+    "fixture_records": 185,
+    "fixture_sha256": "acd9c8d3148720fcd4dd703f21b814481fca0d5d66f67d674357cedae2fc9a34"
+  },
+  {
+    "checkpoint": "06-instrument-change",
+    "source_records": 3003,
+    "source_records_sha256": "c80aff5aa1c45e6c707fb5f33647fe7f1bfe3284d147575f63c6443f60e31344",
+    "fixture_records": 185,
+    "fixture_sha256": "fed5b0fb7e7bbad4ed05c6c26a5f9ff36ff4f29f4b9ecc83f747f756ebf66758"
   }
 ]
