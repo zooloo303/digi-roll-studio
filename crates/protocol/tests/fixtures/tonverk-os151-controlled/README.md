@@ -2,8 +2,8 @@
 
 Captured 2026-12-11 from user-reported OS 1.5.1. The user saved each checkpoint
 on hardware, confirmed USB Disk Mode, and reported pattern A01 with external
-Octatrack clock at 170 BPM. Track speed was not reported; do not infer it from
-the BPM or generalize timing across speed settings.
+Octatrack clock at 170 BPM. The user subsequently read track 8's SPEED setting
+and confirmed **1 (1×)**. Other speed settings were not tested.
 
 Each JSON file is an unchanged subset of its extracted native records. Included:
 root schema tag; pattern 0 tag and metadata; compact pattern track 7; all sequence

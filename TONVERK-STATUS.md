@@ -57,8 +57,8 @@ baseline. App state and multisample follow-up remain untouched.
 
 The user saved 02–04 in normal mode, then confirmed USB Disk Mode, active pattern
 **A01** and external Octatrack clock at **170 BPM**. All three complete projects
-were copied, hash-verified twice, and safely ejected. Track speed is still an
-unconfirmed separate setting. Local subfolders: `02-second-note/`, `03-length/`,
+were copied, hash-verified twice, and safely ejected. The user subsequently read
+track 8 SPEED and confirmed **1 (1×)**. Local subfolders: `02-second-note/`, `03-length/`,
 `04-boundary-notes/`.
 
 - 02: subtrack 2 at step 2 adds pitch 62 at tick 120 to sequence 7.
@@ -72,11 +72,18 @@ unconfirmed separate setting. Local subfolders: `02-second-note/`, `03-length/`,
 Added five unchanged native fixture subsets and three regression tests. All
 thirteen focused decoder tests and **2,359 workspace tests** pass; all-target
 Clippy with warnings denied, scoped formatting and whitespace checks pass.
+The [four-platform rehearsal at 1d27331](https://github.com/zooloo303/digi-roll-studio/actions/runs/48903828422)
+passed all tests and packages on macOS, Windows, Linux and Arch; release creation
+was skipped. Draft PR #17 remains unmerged.
 This verifies 120 ticks per step for these
 captures and six child pitches sharing the parent sequence, not a universal speed
 rule, effective pitch overrides, cross-pattern kit associations or app editing.
 Remaining captures: mapping replacement, another pattern/kit, duration/velocity,
 and pitch/modifier precedence. Multisample authoring stays separate.
+
+Next requested checkpoint: in `DRS Decode 04`, with transport stopped and grid
+recording off, copy A01 into the unused A02 slot and save as `DRS Decode 05`.
+This is pending user action; it will test pattern/kit/sequence associations.
 
 ## Completed kit-builder milestone
 

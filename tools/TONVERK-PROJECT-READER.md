@@ -113,6 +113,6 @@ steps 128/129/255/256. Page Autocopy preserved the first two notes and generated
 fourteen copies; step 129 then contains two different children on one tick.
 Five curated native snapshots and three tests cover this evidence separately
 from the synthetic cases. See the fixture README and import notes for hashes,
-exact changes, and limitations. The user's 170 BPM external clock does not
-establish the track speed multiplier, which remains unconfirmed. Other capture
+exact changes, and limitations. The user separately confirmed track 8 SPEED is
+**1 (1×)**, with external clock at 170 BPM. Other speed settings and capture
 gates above remain open; no app import or editing behavior changed.

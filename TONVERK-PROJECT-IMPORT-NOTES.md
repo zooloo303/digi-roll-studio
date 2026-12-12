@@ -27,8 +27,8 @@ hardware-equivalent playback remain later gates.
 
 Five fresh saves (`DRS Decode 00`–`04`) now provide native evidence beyond the
 initial snapshot. The user reported pattern **A01**, external Octatrack clock at
-**170 BPM**, and Page Autocopy during the length extension. Track speed remains
-unconfirmed; BPM is not the track speed multiplier. Each complete saved folder
+**170 BPM**, and Page Autocopy during the length extension. The user subsequently
+confirmed track 8's separate SPEED setting is **1 (1×)**. Each complete saved folder
 was copied and hash-verified twice; the volume was safely ejected afterward.
 Local evidence: `local/tonverk-controlled-captures-20261211/`.
 
