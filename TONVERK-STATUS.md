@@ -161,7 +161,16 @@ whitespace pass. Text/JSON inspector smoke tests retain all **213 events**.
 Requested 13: after leaving USB Disk Mode, with 12/A03 stopped, hold track 8
 step 1 and raise TRIG NOTE exactly one octave, preserving velocity/duration and
 all other notes. Report old/new displayed pitches, save `DRS Decode 13`, then
-enable USB Disk Mode. This pitch edit is pending; no precedence is inferred yet.
+enable USB Disk Mode. The user reported **C5 → C6**, saved 13 and requested
+inspection. 13 is copied and twice hash-verified; Tonverk is safely ejected.
+It has 4,241 records/213 events. Only sequence 39/event 0's explicit pitch changes
+**60 → 72**, plus the UI page selection. Duration 1,200, raw velocity 129,
+group/schedule 0, default note 60 and all modifiers/other notes stay unchanged.
+Added one native fixture and regression test without decoder logic changes.
+This verifies direct pitch editing; modifier/default precedence remains open.
+No further hardware edits are requested at this checkpoint.
+Validation for 13: **2,370 workspace tests**, all twenty-four snapshot tests,
+all-target Clippy with warnings denied, scoped formatting and whitespace pass.
 
 ## Completed kit-builder milestone
 

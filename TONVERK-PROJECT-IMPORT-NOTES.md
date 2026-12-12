@@ -186,6 +186,21 @@ subsets retain the three patterns' track-8 data, all three parent sequences and
 the changed selector/opaque fields. Three tests cover A03 copy, machine labeling,
 stale mapping preservation and missing/unsupported selector handling.
 
+### Direct pitch edit: 13
+
+The user reported A03 track 8, step 1 changing **C5 → C6**, then saved 13 and
+enabled USB Disk Mode. The eight-file project (354,845 bytes) was copied and
+hash-verified twice before safe ejection; it contains 4,241 records. Exactly two
+records differ from 12: event 0 in sequence 39 changes
+`020201b009013c0181010000` → `020201b00901480181010000`, and the selected UI page
+changes from Source to Trig. The event's explicit pitch byte changes **60→72**;
+duration 1,200, velocity 129, group 0 and schedule 0 are unchanged. The sequence
+default note remains 60, all modifier collections remain unchanged, and all
+other musical records are intact. This verifies the direct per-note pitch field
+on Single Player, not modifier/default precedence for notes lacking that field.
+A 284-record native fixture and one regression test cover the change; no decoder
+logic change was required. The full capture retains all 213 events.
+
 ## Capture and preservation
 
 The user confirmed Tonverk stopped/not recording, saved the loaded work as a

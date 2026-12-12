@@ -114,3 +114,15 @@ change. The other field meanings remain unresolved. All sequences remain exact.
 Parameter 168 stays raw zero after the switch but is no longer interpreted as a
 Subtracks mapping. Tests retain this stale field, recognize only explicit known
 machine selectors, and leave missing/unobserved/non-finite selectors unresolved.
+
+## Direct C5→C6 pitch edit (13)
+
+The user held A03 track 8 step 1 and changed TRIG NOTE from C5 to C6, saving 13.
+The complete capture has 4,241 records and 213 events. The fixture uses the same
+284-key selection as 12, preserving exact values and recording hashes in the
+provenance manifest. Only sequence 39/event 0 changes among retained records:
+`020201b009013c0181010000` → `020201b00901480181010000` (explicit pitch 60→72).
+Duration 1,200, raw velocity 129, group 0 and schedule 0 remain unchanged, as do
+the stored default note 60, other notes and every modifier record. The complete
+snapshot also changes the UI parameter page from Source to Trig (omitted here).
+This is direct pitch-field evidence; it does not establish modifier precedence.

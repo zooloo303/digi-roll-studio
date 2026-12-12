@@ -25,6 +25,59 @@ const SHARED_CHILD1: &str =
 const PATTERN_A03: &str = include_str!("../fixtures/tonverk-os151-controlled/11-pattern-a03.json");
 const SINGLE_PLAYER: &str =
     include_str!("../fixtures/tonverk-os151-controlled/12-single-player.json");
+const PITCH_CHANGE: &str = include_str!("../fixtures/tonverk-os151-controlled/13-pitch.json");
+
+#[test]
+fn tonverk_project_native_c5_to_c6_changes_only_explicit_pitch() {
+    let before = Snapshot::from_json(SINGLE_PLAYER).unwrap();
+    let after = Snapshot::from_json(PITCH_CHANGE).unwrap();
+    let event_key = "/project/data/sequences/00039/data/events/0000000000";
+    assert_eq!(before.records().len(), after.records().len());
+    for (key, value) in before
+        .records()
+        .iter()
+        .filter(|(k, _)| k.as_str() != event_key)
+    {
+        assert_eq!(after.records().get(key), Some(value));
+    }
+    // The edited note's explicit pitch changed; the sequence default did not.
+    assert_eq!(
+        after.records()["/project/data/sequences/00039/data/default_note"],
+        [60]
+    );
+    for (snapshot, pitch) in [(&before, 60), (&after, 72)] {
+        let inv = snapshot.inspect();
+        let seq = inv.sequences.iter().find(|s| s.id == 39).unwrap();
+        assert_eq!(seq.events.len(), 20);
+        assert_eq!(seq.ticks.len(), 19);
+        let note = seq
+            .events
+            .iter()
+            .find(|e| e.id == 0)
+            .unwrap()
+            .candidate
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            note.shape,
+            EventShape::NoteCandidate {
+                duration_ticks: Some(1200),
+                explicit_pitch: Some(pitch),
+                velocity_raw: Some(129),
+            }
+        );
+        assert_eq!(note.schedule_ticks, 0);
+        assert_eq!(note.group_candidate, Some(0));
+        assert!(inv.diagnostics.iter().all(|d| matches!(
+            d.code.as_str(),
+            "missing_mapping_candidate" | "partial_decoder"
+        )));
+    }
+    assert_eq!(
+        Snapshot::from_json(&after.to_json().unwrap()).unwrap(),
+        after
+    );
+}
 
 #[test]
 fn tonverk_project_native_a03_copy_retains_notes_and_omits_only_empty_tick() {

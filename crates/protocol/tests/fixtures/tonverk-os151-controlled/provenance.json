@@ -89,5 +89,12 @@
     "source_records_sha256": "443c119afd670a766cc2cdaceb3fe1c4073553556661e21d142f0ac34d3269ba",
     "fixture_records": 284,
     "fixture_sha256": "9baaf2b2e7d4d2ebd116d99214dd952e3e9b2d613ffabe168822cb8ec60bd62b"
+  },
+  {
+    "checkpoint": "13-pitch",
+    "source_records": 4241,
+    "source_records_sha256": "6a14256253eef2e52bcf0db8ee482858655aaf099eb623fe9f1685d7906f93db",
+    "fixture_records": 284,
+    "fixture_sha256": "9ec26952963a56c2ed387916adf9290ab6f0eba6d1a01900e6601908b4f2ffb4"
   }
 ]

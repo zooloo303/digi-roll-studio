@@ -149,3 +149,9 @@ while Subtracks uses 2. JSON now includes `machine_candidate` (`single_player`,
 or other selectors remain unresolved. A stale Subtracks mapping field is retained
 but not applied to Single Player. Three tests cover copy behavior, labeling and
 unknown selectors; unrelated flag changes remain raw and uninterpreted.
+
+13 verifies a direct Single Player pitch edit: displayed C5→C6 changes the
+explicit pitch byte 60→72 on one note, preserving its velocity, duration, group,
+schedule, sequence default and modifier records. A native fixture/test covers
+the existing decoder behavior. Effective pitch when explicit pitch is absent or
+modifiers conflict remains unresolved; no playback-equivalent fallback is added.
