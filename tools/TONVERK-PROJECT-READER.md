@@ -123,3 +123,14 @@ sequence 23, with mapping 4 changing to **0** on replacement. The sequence bytes
 remain unchanged, and zero is a valid mapping id. Curated fixtures and two more
 tests cover these observed associations. Broader slot allocation, speed scaling,
 duration/velocity and pitch overrides remain open; no native writer is added.
+
+### Per-note overrides
+
+Controlled 07/08 saves now establish one velocity point (displayed VEL 64 → raw
+129) and one finite note duration (LEN 10 → 1,200 ticks at speed 1). JSON note
+candidates expose an optional `duration_ticks`; sequences expose the separate
+`default_note_duration_ticks` (480 in this capture, also shown in text output).
+Absent overrides stay absent. No effective-duration fallback, special/infinite
+duration interpretation or general velocity conversion is applied. Unknown
+layouts and malformed duration options/varints still remain opaque. Two native
+fixture subsets and three tests cover these observations and their bounds.

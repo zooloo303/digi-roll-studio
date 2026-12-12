@@ -275,6 +275,7 @@ impl Snapshot {
             id,
             length_ticks: None,
             default_velocity_raw: None,
+            default_note_duration_ticks: None,
             events: Vec::new(),
             ticks: Vec::new(),
         };
@@ -304,6 +305,11 @@ impl Snapshot {
             .get(&format!("{p}/data/default_velocity"))
             .filter(|v| v.len() == 1)
             .map(|v| v[0]);
+        seq.default_note_duration_ticks = self
+            .records
+            .get(&format!("{p}/data/default_note_duration"))
+            .and_then(|v| v.as_slice().try_into().ok())
+            .map(u32::from_le_bytes);
         for eid in self.ids(&format!("{p}/data/events"), 10) {
             let key = format!("{p}/data/events/{eid:010}");
             let decoded = self
@@ -436,6 +442,9 @@ pub struct SequenceInfo {
     pub id: u32,
     pub length_ticks: Option<u32>,
     pub default_velocity_raw: Option<u8>,
+    /// Stored default, separate from per-event overrides. No effective duration
+    /// or special/infinite-value interpretation is inferred.
+    pub default_note_duration_ticks: Option<u32>,
     pub events: Vec<EventInfo>,
     pub ticks: Vec<TickInfo>,
 }
@@ -454,6 +463,9 @@ pub struct EventCandidate {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EventShape {
     NoteCandidate {
+        /// Explicit finite override observed at LEN 10 = 1,200 ticks (speed 1).
+        /// None retains the absent override; it is not replaced with a default.
+        duration_ticks: Option<u32>,
         explicit_pitch: Option<u8>,
         velocity_raw: Option<u8>,
     },
@@ -466,7 +478,7 @@ pub struct TickInfo {
 }
 
 /// Display conversion is explicit, never part of decoding. Keep the source
-/// ticks; 120 ticks/step is a hypothesis pending a controlled V19 capture.
+/// ticks; 120 ticks/step is observed in the controlled V19 captures at speed 1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GridPosition {
     pub step_index: u32,
@@ -570,17 +582,17 @@ fn compact_event(data: &[u8]) -> Result<EventCandidate, &'static str> {
     let shape = match c.byte()? {
         1 => EventShape::LockOnlyCandidate,
         2 => {
-            // Every observed note has zero here. Its semantic meaning and
-            // nonzero layouts are not established, so do not skip them blindly.
-            if c.byte()? != 0 {
-                return Err("Unsupported note layout");
-            }
+            // Controlled 07→08 changes only LEN: None becomes Some(1200).
+            // The duration uses the same bounded canonical unsigned varint as
+            // schedules. Unsupported option tags/tails still remain opaque.
+            let duration_ticks = c.optional(Cursor::uint)?;
             let explicit_pitch = c.optional(Cursor::byte)?;
             if explicit_pitch.is_some_and(|p| p > 127) {
                 return Err("Unsupported explicit pitch");
             }
             let velocity_raw = c.optional(Cursor::byte)?;
             EventShape::NoteCandidate {
+                duration_ticks,
                 explicit_pitch,
                 velocity_raw,
             }

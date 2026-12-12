@@ -116,12 +116,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         println!(
-            "Sequence {}: length {} ticks; {} events / {} tick records; raw default velocity {}",
+            "Sequence {}: length {} ticks; {} events / {} tick records; raw default velocity {}; default duration {} ticks",
             sequence.id,
             display(sequence.length_ticks),
             sequence.events.len(),
             sequence.ticks.len(),
-            display(sequence.default_velocity_raw)
+            display(sequence.default_velocity_raw),
+            display(sequence.default_note_duration_ticks)
         );
         if !sequence.events.is_empty() {
             println!("  Explicit pitch candidates: {pitches:?}; unresolved pitch/layout: {unresolved}; lock-only candidates: {locks}");

@@ -14,6 +14,152 @@ const PATTERN_COPY: &str =
     include_str!("../fixtures/tonverk-os151-controlled/05-pattern-copy.json");
 const INSTRUMENT_CHANGE: &str =
     include_str!("../fixtures/tonverk-os151-controlled/06-instrument-change.json");
+const VELOCITY_CHANGE: &str = include_str!("../fixtures/tonverk-os151-controlled/07-velocity.json");
+const DURATION_CHANGE: &str = include_str!("../fixtures/tonverk-os151-controlled/08-duration.json");
+
+#[test]
+fn tonverk_project_native_velocity64_preserves_raw129_without_inventing_a_scale() {
+    let before = Snapshot::from_json(INSTRUMENT_CHANGE).unwrap();
+    let snapshot = Snapshot::from_json(VELOCITY_CHANGE).unwrap();
+    let event_key = "/project/data/sequences/00023/data/events/0000000000";
+    assert_eq!(before.records().len(), snapshot.records().len());
+    for (key, value) in before
+        .records()
+        .iter()
+        .filter(|(k, _)| k.as_str() != event_key)
+    {
+        assert_eq!(snapshot.records().get(key), Some(value));
+    }
+    let inv = snapshot.inspect();
+    let seq = inv.sequences.iter().find(|s| s.id == 23).unwrap();
+    assert_eq!(seq.default_velocity_raw, Some(201));
+    assert_eq!(seq.default_note_duration_ticks, Some(480));
+    let note = seq
+        .events
+        .iter()
+        .find(|e| e.id == 0)
+        .unwrap()
+        .candidate
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        note.shape,
+        EventShape::NoteCandidate {
+            duration_ticks: None,
+            explicit_pitch: Some(60),
+            velocity_raw: Some(129),
+        }
+    );
+    assert_eq!(note.schedule_ticks, 0);
+    assert_eq!(note.group_candidate, Some(0));
+}
+
+#[test]
+fn tonverk_project_native_len10_decodes_1200_ticks_without_replacing_default() {
+    let before = Snapshot::from_json(VELOCITY_CHANGE).unwrap();
+    let snapshot = Snapshot::from_json(DURATION_CHANGE).unwrap();
+    let event_key = "/project/data/sequences/00023/data/events/0000000000";
+    assert_eq!(before.records().len(), snapshot.records().len());
+    for (key, value) in before
+        .records()
+        .iter()
+        .filter(|(k, _)| k.as_str() != event_key)
+    {
+        assert_eq!(snapshot.records().get(key), Some(value));
+    }
+    let inv = snapshot.inspect();
+    let seq = inv.sequences.iter().find(|s| s.id == 23).unwrap();
+    assert_eq!(seq.default_note_duration_ticks, Some(480));
+    assert_eq!(seq.default_velocity_raw, Some(201));
+    assert_eq!(seq.events.len(), 20);
+    assert_eq!(seq.ticks.len(), 19);
+    for event in &seq.events {
+        let note = event.candidate.as_ref().unwrap();
+        let EventShape::NoteCandidate { duration_ticks, .. } = &note.shape else {
+            panic!("Expected native note");
+        };
+        assert_eq!(*duration_ticks, (event.id == 0).then_some(1200));
+    }
+    let note = seq
+        .events
+        .iter()
+        .find(|e| e.id == 0)
+        .unwrap()
+        .candidate
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        note.shape,
+        EventShape::NoteCandidate {
+            duration_ticks: Some(1200),
+            explicit_pitch: Some(60),
+            velocity_raw: Some(129),
+        }
+    );
+    assert_eq!(note.schedule_ticks, 0);
+    assert_eq!(note.group_candidate, Some(0));
+    assert!(inv.diagnostics.iter().all(|d| matches!(
+        d.code.as_str(),
+        "missing_mapping_candidate" | "partial_decoder"
+    )));
+    assert_eq!(
+        Snapshot::from_json(&snapshot.to_json().unwrap()).unwrap(),
+        snapshot
+    );
+}
+
+#[test]
+fn tonverk_project_invalid_duration_options_varints_and_truncations_stay_opaque() {
+    let native = "020201b009013c0181010000";
+    let malformed = (0..native.len())
+        .step_by(2)
+        .map(|n| native[..n].to_owned())
+        .chain([
+            "020202b009013c0181010000".into(),       // unknown option tag
+            "020201b08000013c0181010000".into(),     // noncanonical duration
+            "0202018080808010013c0181010000".into(), // u32 overflow
+            format!("{native}00"),                   // trailing bytes
+        ]);
+    for bad in malformed {
+        let mut rs: Vec<RawRecord> = serde_json::from_str(DURATION_CHANGE).unwrap();
+        set(
+            &mut rs,
+            "/project/data/sequences/00023/data/events/0000000000",
+            &bad,
+        );
+        let snapshot = Snapshot::from_records(rs).unwrap();
+        let inv = snapshot.inspect();
+        let seq = inv.sequences.iter().find(|s| s.id == 23).unwrap();
+        assert!(
+            seq.events
+                .iter()
+                .find(|e| e.id == 0)
+                .unwrap()
+                .candidate
+                .is_none(),
+            "{bad}"
+        );
+        assert_eq!(
+            Snapshot::from_json(&snapshot.to_json().unwrap()).unwrap(),
+            snapshot
+        );
+    }
+    let mut rs: Vec<RawRecord> = serde_json::from_str(DURATION_CHANGE).unwrap();
+    set(
+        &mut rs,
+        "/project/data/sequences/00023/data/default_note_duration",
+        "00",
+    );
+    let inv = Snapshot::from_records(rs).unwrap().inspect();
+    assert_eq!(
+        inv.sequences
+            .iter()
+            .find(|s| s.id == 23)
+            .unwrap()
+            .default_note_duration_ticks,
+        None
+    );
+}
 
 #[test]
 fn tonverk_project_native_pattern_copy_has_separate_track8_sequences_and_kits() {
@@ -134,6 +280,7 @@ fn tonverk_project_controlled_native_autocopy_keeps_the_two_child_pitches() {
             assert_eq!(
                 note.shape,
                 EventShape::NoteCandidate {
+                    duration_ticks: None,
                     explicit_pitch: Some(pitch),
                     velocity_raw: None,
                 }
@@ -174,6 +321,7 @@ fn tonverk_project_controlled_native_steps_128_129_255_256_share_parent_sequence
         assert_eq!(
             note.shape,
             EventShape::NoteCandidate {
+                duration_ticks: None,
                 explicit_pitch: Some(pitch),
                 velocity_raw: None,
             }
@@ -294,6 +442,7 @@ fn tonverk_project_event_candidates_do_not_invent_pitch_or_scale_velocity() {
     assert_eq!(
         e.shape,
         EventShape::NoteCandidate {
+            duration_ticks: None,
             explicit_pitch: Some(64),
             velocity_raw: Some(172)
         }
@@ -312,6 +461,7 @@ fn tonverk_project_event_candidates_do_not_invent_pitch_or_scale_velocity() {
         assert_eq!(
             e.candidate.as_ref().unwrap().shape,
             EventShape::NoteCandidate {
+                duration_ticks: None,
                 explicit_pitch: None,
                 velocity_raw: None
             }

@@ -54,3 +54,24 @@ The full 05 source has 2,998 records; 06 has 3,003. See `provenance.json` for
 hashes. Tests verify these two observed pattern bindings, not a universal slot
 allocation rule. The earlier limits on duration, velocity and pitch overrides
 remain. The A01/A02 mapping/copy portion of the capture gate is now established.
+
+## Per-note velocity and duration (07–08)
+
+The user confirmed the unchanged 06 state, set only A02 track 8/subtrack 1/step 1
+VEL to 64 and saved 07. Then the user changed only that note's LEN to 10 and
+saved 08; the user subsequently confirmed the default as **1/4 note**, matching
+480 stored ticks. Both snapshots contain 3,003 records and use the same 185-record fixture
+selection as 06. These captures were verified and ejected like the others.
+
+07 changes that note from absent velocity to raw 129. 08 inserts a duration
+override in the same event: `020200013c0181010000` becomes
+`020201b009013c0181010000`. The optional unsigned varint `b0 09` represents 1,200
+ticks, agreeing with LEN 10 at the confirmed 1× speed. The stored sequence default
+duration remains 480 ticks; the default velocity remains raw 201. Fixtures omit
+the two UI selection changes in 07. In 08 the full snapshot has only that one
+event change. All other fixture records and notes remain byte-identical.
+
+Tests retain raw velocity rather than extrapolating a conversion from one point,
+keep explicit duration separate from defaults, and reject malformed duration
+options/varints without losing raw records. Infinite/special duration values and
+pitch/modifier precedence remain unverified. `provenance.json` records hashes.

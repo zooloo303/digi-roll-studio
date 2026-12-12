@@ -98,6 +98,29 @@ all-target Clippy with warnings denied, scoped formatting and whitespace pass.
 Only fixtures, tests and documentation changed; production decoder behavior is
 unchanged from the four-platform-tested implementation.
 
+Next capture session: the user freshly confirmed normal mode, stopped/not
+recording, `DRS Decode 06` on A02, with no changes since capture. Requested 07:
+track 8 / subtrack 1 / step 1, hold the existing trig and set TRIG VEL to 64,
+leaving duration and all other notes/settings unchanged; save as `DRS Decode 07`
+and stay in normal mode. The user reported this completed; 07 is not yet captured.
+Requested 08: on the same held note, change only TRIG LEN to a different finite
+value, report its old/new displayed values, retain VEL 64, save `DRS Decode 08`,
+then enable USB Disk Mode for a combined 07/08 capture.
+
+07/08 are now copied and twice hash-verified; Tonverk is safely ejected. Each has
+3,003 records. VEL 64 produces raw velocity **129** on sequence 23/event 0; 07's
+only other differences are two UI fields. The user reported LEN changed from
+the default to **10**, then confirmed the default as **1/4 note**. 08 changes exactly the
+same event, inserting optional duration **1,200 ticks**. The sequence default
+duration remains **480 ticks**; other notes, A01 and kit/mapping records stay
+unchanged. Added bounded optional-duration decoding and separate sequence-default
+duration reporting, two native fixtures and three tests (eighteen focused tests
+pass). Velocity conversion, special duration values and pitch/modifier precedence
+remain unverified. No further hardware edit has been requested.
+Validation: **2,364 workspace tests**, all eighteen snapshot tests, all-target
+Clippy with warnings denied, scoped formatting and whitespace pass. The complete
+08 snapshot retains and decodes all **142 events**, including the duration override.
+
 ## Completed kit-builder milestone
 
 - Tonverk Kit Builder imports `.eldrum` and portable DRS kit drafts; exports a

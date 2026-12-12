@@ -97,6 +97,37 @@ bodies and contain only both pattern headers/track-8 records, both sequences,
 and each kit's track-8 selector fields. Two native regression tests cover the
 separate parents, copied notes, unchanged source kit, and valid mapping id zero.
 
+### Note velocity and duration: 07–08
+
+Fresh user confirmation: normal mode, stopped/not recording, `DRS Decode 06`
+on A02, unchanged since capture. The user set only track 8/subtrack 1/step 1 VEL
+to **64**, saved 07, then changed only that note's LEN from its default to **10**
+and saved 08. The user subsequently confirmed the default as **1/4 note**. Both eight-file
+projects (261,872 and 261,876 bytes) were copied and hash-verified twice before
+safe ejection. Both contain 3,003 logical records.
+
+- 06→07 changes only sequence 23/event 0, plus the selected page/subtrack UI.
+  The note's velocity override becomes raw **129**; its sequence default stays
+  raw 201. This single point does not establish a general MIDI conversion rule.
+- 07→08 changes exactly one record: sequence 23/event 0. The note record changes
+  from `020200013c0181010000` to `020201b009013c0181010000`. The optional field
+  immediately after the note variant becomes present with unsigned varint
+  `b0 09` = **1,200**, matching LEN 10 at 120 ticks per step/speed 1. Pitch 60,
+  velocity 129, group 0 and schedule 0 stay unchanged.
+- The saved sequence default duration remains **480 ticks**. The decoder keeps
+  this separate from the explicit override and leaves all other note duration
+  overrides absent. The user-confirmed quarter note agrees with 480 ticks at
+  this speed. Infinite/special values remain uninterpreted. A01, kit/mapping
+  records and every other note are intact.
+
+The decoder now recognizes the bounded optional duration field and exposes
+`duration_ticks` on note candidates plus `default_note_duration_ticks` on
+sequences. Unsupported option tags, truncated/overflowing/noncanonical varints,
+and trailing bytes still produce opaque events with exact raw bytes preserved.
+Two additional 185-record native subsets and three regression tests cover the
+velocity observation, explicit/default duration distinction and malformed input.
+Full velocity conversion and effective pitch/modifier precedence remain open.
+
 ## Capture and preservation
 
 The user confirmed Tonverk stopped/not recording, saved the loaded work as a

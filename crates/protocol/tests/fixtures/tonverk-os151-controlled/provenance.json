@@ -47,5 +47,19 @@
     "source_records_sha256": "c80aff5aa1c45e6c707fb5f33647fe7f1bfe3284d147575f63c6443f60e31344",
     "fixture_records": 185,
     "fixture_sha256": "fed5b0fb7e7bbad4ed05c6c26a5f9ff36ff4f29f4b9ecc83f747f756ebf66758"
+  },
+  {
+    "checkpoint": "07-velocity",
+    "source_records": 3003,
+    "source_records_sha256": "c40f427921b1a51a96eccfa506f1ba1c5e3f223ea433a633ed47caedd7d6377f",
+    "fixture_records": 185,
+    "fixture_sha256": "cc8d2588876228a51af4691018c14f9c03d8b2f990416dfca3fae29690785a40"
+  },
+  {
+    "checkpoint": "08-duration",
+    "source_records": 3003,
+    "source_records_sha256": "5d4565a5f32baa2eb98bcb8f093acc10c8ec11bd897dd5b2af1b01f84ac2894d",
+    "fixture_records": 185,
+    "fixture_sha256": "5139fc09d3e019c886b305cd021adf20ad82ade941579ecbfdec3c9f1f0c35dc"
   }
 ]
