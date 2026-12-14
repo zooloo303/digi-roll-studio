@@ -144,9 +144,7 @@ pub struct ArrangedPart {
     pub warnings: Vec<String>,
 }
 
-/// 128 steps, the full pattern memory a box's lane pool addresses —
-/// `digi_core::model::PLOCK_STEPS`.
-const PLOCK_STEPS: usize = digi_core::model::PLOCK_STEPS;
+use digi_core::model::PLOCK_STEPS;
 
 /// What the panel says when a `Lead (response)` row has nothing above it to
 /// answer. Not an error — the row still plays, and still leaves the call's
@@ -185,8 +183,10 @@ fn build_part(
     // notes, so that turning Motion up doesn't rewrite the music.
     let mut lane_rng = rng_for(ctx.seed, &format!("{tag}.lanes"));
     let profile = role_profile(ctx.profile.id, part.role);
+    let capacity = device_kind.and_then(digi_core::device::model_for_key)
+        .map_or(PLOCK_STEPS, digi_core::DeviceModel::plock_capacity);
     let (designed, mut warnings) =
-        design_lanes(&profile, device_kind, &generated.trigs, ctx.length_steps, u32::from(ctx.feel.motion), PLOCK_STEPS, &mut lane_rng);
+        design_lanes(&profile, device_kind, &generated.trigs, ctx.length_steps, u32::from(ctx.feel.motion), capacity, &mut lane_rng);
     if part.role == Role::LeadResponse && heard.is_none() {
         warnings.push(RESPONSE_WITHOUT_CALL.to_string());
     }
@@ -583,6 +583,7 @@ mod tests {
         let notes_len = bass.notes.len();
 
         let mut track = digi_core::model::Track {
+            tonverk: None,
             name: "T1".into(),
             length_steps: 16,
             scale: digi_core::model::TrackScale::One,
@@ -682,6 +683,7 @@ mod tests {
         let arrangement = generate_arrangement(&c, None).unwrap();
         let lead = arrangement.parts.into_iter().nth(2).unwrap();
         let mut track = digi_core::model::Track {
+            tonverk: None,
             name: "Track 3".into(),
             length_steps: 16,
             scale: digi_core::model::TrackScale::One,

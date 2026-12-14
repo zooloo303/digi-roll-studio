@@ -1,0 +1,742 @@
+//! ProjectV19 to editable studio patterns. A preview owns its input. No path,
+//! port or active scene participates in conversion or destination resolution.
+use crate::{
+    device::TONVERK,
+    lanes::{
+        EventSource, GroupModifier, LockTrig, NoteSource, ObservedSpeed, SequenceSource,
+        TRIGGER_PITCHES,
+    },
+    DeviceId, ModelError, Note, Pattern, PatternRef, Session, TonverkMachine, TonverkTrack, Track,
+    TrackScale,
+};
+use digi_protocol::tonverk_project::{
+    EventInfo, EventShape, Inventory, PatternInfo, SequenceInfo, Snapshot, SrcMachineCandidate,
+    SrcNodeInfo,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+pub type Sources = Arc<BTreeMap<String, Arc<Snapshot>>>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Origin {
+    pub snapshot_id: String,
+    pub project: String,
+    pub pattern_id: u32,
+    pub length_ticks: Option<u32>,
+}
+
+// Length-delimited logical records, independent of JSON presentation.
+fn fingerprint(snapshot: &Snapshot) -> String {
+    let mut hash = Sha256::new();
+    for (key, bytes) in snapshot.records() {
+        for field in [key.as_bytes(), bytes] {
+            hash.update((field.len() as u64).to_le_bytes());
+            hash.update(field);
+        }
+    }
+    format!("{:x}", hash.finalize())
+}
+
+pub(crate) fn validate_sources(session: &Session) -> Result<(), ModelError> {
+    let sources = &session.tonverk_sources;
+    for (id, snapshot) in sources.iter() {
+        if *id != fingerprint(snapshot) {
+            return Err(ModelError::InvalidSnapshot(
+                "Record checksum mismatch".into(),
+            ));
+        }
+    }
+    let check = |id: &str| {
+        if sources.contains_key(id) {
+            Ok(())
+        } else {
+            Err(ModelError::InvalidSnapshot(
+                "Missing embedded records".into(),
+            ))
+        }
+    };
+    for device in &session.devices {
+        for pattern in &device.patterns {
+            if let Some(origin) = &pattern.tonverk_origin {
+                if device.model != &TONVERK {
+                    return Err(ModelError::InvalidSnapshot(
+                        "Expected Tonverk destination".into(),
+                    ));
+                }
+                check(&origin.snapshot_id)?;
+            }
+            if device.model != &TONVERK {
+                continue;
+            }
+            for track in pattern.tracks() {
+                for n in track.all_notes() {
+                    if let Some(id) = n.source.as_ref().and_then(|s| s.event.snapshot_id.as_ref()) {
+                        check(id)?;
+                    }
+                }
+                if let Some(tv) = &track.tonverk {
+                    if let Some(id) = tv.source.as_ref().and_then(|s| s.snapshot_id.as_ref()) {
+                        check(id)?;
+                    }
+                    for trig in tv.lock_trigs.iter().chain(
+                        tv.children()
+                            .into_iter()
+                            .flatten()
+                            .flat_map(|c| &c.lock_trigs),
+                    ) {
+                        if let Some(id) = trig.source.as_ref().and_then(|s| s.snapshot_id.as_ref())
+                        {
+                            check(id)?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Coverage {
+    pub pitched: usize,
+    pub children: usize,
+    pub locks: usize,
+    pub retained_only: usize,
+    pub outside_loop: usize,
+    pub velocity_placeholders: usize,
+    pub duration_placeholders: usize,
+}
+
+impl Coverage {
+    pub fn total(self) -> usize {
+        self.pitched + self.children + self.locks + self.retained_only
+    }
+}
+
+#[derive(Debug)]
+pub struct PatternPreview {
+    pub id: u32,
+    pub pattern: Pattern,
+    pub coverage: Coverage,
+    pub diagnostics: Vec<String>,
+    pub eligible: bool,
+}
+
+#[derive(Debug)]
+pub struct Preview {
+    snapshot: Arc<Snapshot>,
+    id: String,
+    patterns: BTreeMap<u32, PatternPreview>,
+    pub diagnostics: Vec<String>,
+    /// Includes orphaned sequences and every pattern before selection.
+    pub coverage: Coverage,
+    pub samples: usize,
+    pub mappings: usize,
+}
+
+/// Includes the slot-specific name assigned by Device::new.
+pub fn free_slots(device: &crate::Device) -> Vec<PatternRef> {
+    if device.model != &TONVERK {
+        return vec![];
+    }
+    let mut empty = Pattern::for_model(&TONVERK);
+    device
+        .patterns
+        .iter()
+        .take(256)
+        .enumerate()
+        .filter_map(|(i, p)| {
+            let slot = PatternRef::from_slot(i);
+            empty.name = slot.label();
+            (**p == empty).then_some(slot)
+        })
+        .collect()
+}
+
+impl Preview {
+    pub fn new(project: &str, snapshot: Arc<Snapshot>) -> Result<Self, String> {
+        let inv = snapshot.inspect();
+        if !inv.observed_v19_subset {
+            return Err(format!(
+                "Expected ProjectV19. Found {}.",
+                inv.schema.as_deref().unwrap_or("no schema tag")
+            ));
+        }
+        if inv.patterns.is_empty() {
+            return Err("No stored patterns in this project.".into());
+        }
+        // Bound allocations of full 16-track studio patterns independently
+        // of the size limit on compact records.
+        if inv.patterns.len() > 256 {
+            return Err(
+                "More than 256 pattern objects. Cannot safely preview this project.".into(),
+            );
+        }
+        let id = fingerprint(&snapshot);
+        let mut diagnostics: Vec<_> = inv
+            .diagnostics
+            .iter()
+            .filter(|d| d.code != "partial_decoder")
+            .map(|d| format!("{} — {}", d.key, d.message))
+            .collect();
+        // A compact track contains a reference. Never compute it from the
+        // pattern number. Ambiguous aliases must not multiply source events.
+        let mut refs = BTreeMap::<u32, usize>::new();
+        for t in inv.patterns.iter().flat_map(|p| &p.tracks) {
+            if let Some(seq) = t.sequence_candidate {
+                *refs.entry(u32::from(seq)).or_default() += 1;
+            }
+        }
+        let mut coverage = Coverage::default();
+        let mut sequences = BTreeMap::new();
+        let mut total = 0;
+        for seq in &inv.sequences {
+            total += seq.events.len();
+            if refs.get(&seq.id) == Some(&1) {
+                sequences.insert(seq.id, seq);
+            } else {
+                let count = refs.get(&seq.id).copied().unwrap_or_default();
+                diagnostics.push(format!(
+                    "Sequence {} has {count} track references. Kept all {} events in the source only.",
+                    seq.id, seq.events.len()
+                ));
+                coverage.retained_only += seq.events.len();
+            }
+        }
+        let mut patterns = BTreeMap::new();
+        for p in &inv.patterns {
+            let origin = Origin {
+                snapshot_id: id.clone(),
+                project: project.into(),
+                pattern_id: p.id,
+                length_ticks: p.length_ticks,
+            };
+            let row = convert_pattern(&inv, p, origin, &sequences);
+            coverage.pitched += row.coverage.pitched;
+            coverage.children += row.coverage.children;
+            coverage.locks += row.coverage.locks;
+            coverage.retained_only += row.coverage.retained_only;
+            coverage.outside_loop += row.coverage.outside_loop;
+            coverage.velocity_placeholders += row.coverage.velocity_placeholders;
+            coverage.duration_placeholders += row.coverage.duration_placeholders;
+            patterns.insert(p.id, row);
+        }
+        if coverage.total() != total {
+            return Err("Event accounting failed. No patterns were applied.".into());
+        }
+        Ok(Self {
+            snapshot,
+            id,
+            patterns,
+            diagnostics,
+            coverage,
+            samples: inv.samples.len(),
+            mappings: inv.mapping_ids.len(),
+        })
+    }
+
+    pub fn patterns(&self) -> &BTreeMap<u32, PatternPreview> {
+        &self.patterns
+    }
+    pub fn record_count(&self) -> usize {
+        self.snapshot.records().len()
+    }
+
+    /// Require pristine slots, including names, routing, mutes and lengths.
+    /// is_blank() alone would accept a carefully configured empty track.
+    pub fn validate(
+        &self,
+        session: &Session,
+        target: DeviceId,
+        slots: &BTreeMap<u32, PatternRef>,
+    ) -> Result<(), String> {
+        let d = session
+            .device(target)
+            .filter(|d| d.model == &TONVERK)
+            .ok_or("Choose a Tonverk device in this session.")?;
+        if slots.is_empty() {
+            return Err("Select at least one source pattern.".into());
+        }
+        let available = free_slots(d);
+        let mut taken = BTreeSet::new();
+        for (source, dest) in slots {
+            if !self.patterns.get(source).is_some_and(|p| p.eligible) {
+                return Err(format!(
+                    "Pattern {source} has no supported track references."
+                ));
+            }
+            if dest.index >= 16 || d.pattern(dest.slot()).is_none() {
+                return Err("Destination slot is unavailable.".into());
+            }
+            if !taken.insert(dest.slot()) {
+                return Err(format!("{} selected twice.", dest.label()));
+            }
+            if !available.contains(dest) {
+                return Err(format!(
+                    "{} has music or settings. Choose an untouched slot.",
+                    dest.label()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// One atomic content edit. The app's ordinary history gesture brackets it.
+    pub fn apply(
+        &self,
+        session: &mut Session,
+        target: DeviceId,
+        slots: &BTreeMap<u32, PatternRef>,
+    ) -> Result<(), String> {
+        self.validate(session, target, slots)?;
+        let mut next = session.clone();
+        Arc::make_mut(&mut next.tonverk_sources)
+            .entry(self.id.clone())
+            .or_insert_with(|| self.snapshot.clone());
+        let d = next.device_mut(target).ok_or("Tonverk was removed.")?;
+        for (source, dest) in slots {
+            let mut pattern = self.patterns[source].pattern.clone();
+            for i in 0..TONVERK.note_tracks {
+                let track = pattern.track_mut(i).expect("physical audio track");
+                for n in &mut track.notes {
+                    n.reissue_id();
+                }
+                if let Some(tv) = &mut track.tonverk {
+                    tv.reissue_ids();
+                }
+            }
+            d.patterns[dest.slot()] = Arc::new(pattern);
+        }
+        next.validate().map_err(|e| e.to_string())?;
+        *session = next;
+        Ok(())
+    }
+}
+
+fn machine(node: Option<&SrcNodeInfo>) -> TonverkTrack {
+    let mapping = node.and_then(|n| n.mapping_candidate);
+    match node.and_then(|n| n.machine_candidate) {
+        Some(SrcMachineCandidate::SinglePlayer) => TonverkTrack::new(TonverkMachine::SinglePlayer),
+        Some(SrcMachineCandidate::MultiPlayer) => {
+            TonverkTrack::new(TonverkMachine::MultiPlayer { mapping })
+        }
+        Some(SrcMachineCandidate::Subtracks) => TonverkTrack::subtracks(mapping),
+        None => TonverkTrack::new(TonverkMachine::Unknown {
+            selector: node
+                .and_then(|n| n.machine_selector_raw)
+                .filter(|v| *v >= 0.0 && *v < u32::MAX as f32 && v.fract() == 0.0)
+                .map(|v| v as u32),
+        }),
+    }
+}
+
+const TICKS: u32 = 120;
+
+fn convert_pattern(
+    inv: &Inventory,
+    p: &PatternInfo,
+    origin: Origin,
+    sequences: &BTreeMap<u32, &SequenceInfo>,
+) -> PatternPreview {
+    let mut pattern = Pattern::for_model(&TONVERK);
+    let mut diagnostics = vec![];
+    let mut coverage = Coverage::default();
+    let mut eligible = false;
+    pattern.name = p
+        .name
+        .clone()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| {
+            if p.id < 128 {
+                format!(
+                    "{} · {}",
+                    origin.project,
+                    PatternRef::from_slot(p.id as usize).label()
+                )
+            } else {
+                format!("{} · Pattern {}", origin.project, p.id)
+            }
+        });
+    // Only A01–A03 were verified by independent copies / mapping changes.
+    let kit = p
+        .kit_candidate
+        .filter(|id| *id <= 2)
+        .and_then(|id| inv.kits.iter().find(|k| k.id == id));
+    if kit.is_none() {
+        diagnostics.push(
+            "Pattern to kit link unverified. Explicit pitches stay on muted unknown tracks.".into(),
+        );
+    }
+    if p.tracks.len() != TONVERK.num_tracks {
+        diagnostics.push(format!(
+            "Only {} physical track records found. Missing tracks have no imported data.",
+            p.tracks.len()
+        ));
+    }
+    for link in &p.tracks {
+        let i = link.physical_index as usize;
+        let label = format!("T{}", i + 1);
+        let Some(seq) = link
+            .sequence_candidate
+            .and_then(|n| sequences.get(&u32::from(n)))
+            .copied()
+        else {
+            diagnostics.push(format!("{label} has no unique decoded sequence."));
+            continue;
+        };
+        let Some(track) = pattern.track_mut(i) else {
+            diagnostics.push(format!(
+                "{label} is outside the physical track range. Sequence {} stays in the source.",
+                seq.id
+            ));
+            coverage.retained_only += seq.events.len();
+            continue;
+        };
+        let Some(ticks) = seq
+            .length_ticks
+            .filter(|n| *n > 0 && *n % TICKS == 0 && *n <= u32::from(TONVERK.max_steps) * TICKS)
+        else {
+            diagnostics.push(format!(
+                "{label} sequence {} has an unsupported length. Kept {} events in the source only.",
+                seq.id,
+                seq.events.len()
+            ));
+            coverage.retained_only += seq.events.len();
+            continue;
+        };
+        let (scale, speed) = match link.speed_candidate {
+            Some(1.0) => (TrackScale::One, ObservedSpeed::One),
+            Some(0.5) => (TrackScale::Half, ObservedSpeed::Half),
+            _ => {
+                diagnostics.push(format!(
+                    "{label} speed unresolved. Sequence {} stays in the source.",
+                    seq.id
+                ));
+                coverage.retained_only += seq.events.len();
+                continue;
+            }
+        };
+        track.length_steps = (ticks / TICKS) as u16;
+        track.scale = scale;
+        if i >= TONVERK.note_tracks {
+            if !seq.events.is_empty() {
+                diagnostics.push(format!(
+                    "{label} is a bus, send or mix track. Kept {} events from sequence {} in the source only.",
+                    seq.events.len(), seq.id
+                ));
+                coverage.retained_only += seq.events.len();
+            }
+            continue;
+        }
+        eligible = true;
+        let node = kit.and_then(|k| {
+            k.src_nodes
+                .iter()
+                .find(|n| n.physical_track_candidate == link.physical_index + 1)
+        });
+        let mut tv = machine(node);
+        tv.kit_id = kit.map(|k| k.id);
+        tv.source = Some(SequenceSource {
+            snapshot_id: Some(origin.snapshot_id.clone()),
+            sequence_id: seq.id,
+            length_ticks: ticks,
+            default_note: seq.default_note,
+            default_velocity_raw: seq.default_velocity_raw,
+            default_duration_ticks: seq.default_note_duration_ticks,
+            speed: Some(speed),
+        });
+        match tv.machine {
+            TonverkMachine::Unknown { .. } => {
+                track.mute = true;
+                if !seq.events.is_empty() {
+                    diagnostics.push(format!("{label} has no verified machine selector. Explicit notes are muted on the main lane. No child assignment inferred."));
+                }
+            }
+            TonverkMachine::Subtracks { mapping: None, .. }
+            | TonverkMachine::MultiPlayer { mapping: None } => {
+                diagnostics.push(format!("{label} active instrument mapping is unresolved."))
+            }
+            _ => {}
+        }
+        convert_sequence(
+            seq,
+            track,
+            &mut tv,
+            &origin.snapshot_id,
+            &mut coverage,
+            &mut diagnostics,
+        );
+        track.tonverk = Some(Box::new(tv));
+    }
+    pattern.tonverk_origin = Some(origin);
+    PatternPreview {
+        id: p.id,
+        pattern,
+        coverage,
+        diagnostics,
+        eligible,
+    }
+}
+
+// Discrete readbacks in captures 07–10, 21–27 and 31–41. Different bytes
+// can display the same VEL. Keep each source byte and never interpolate
+// or prioritize simultaneous event and group overrides.
+fn expression(
+    seq: &SequenceInfo,
+    src: &NoteSource,
+    coverage: &mut Coverage,
+    warnings: &mut Vec<String>,
+) -> (u8, f64) {
+    let event = format!("Sequence {} event {}", seq.id, src.event.event_id);
+    let group = src.event.group_modifier.as_ref();
+    let velocity = match (
+        src.velocity_raw,
+        group.and_then(|g| g.velocity_raw).map(f32::to_bits),
+    ) {
+        (Some(2), None) => 1,
+        (Some(127), None) | (None, Some(0x3efeff01)) => 63,
+        (Some(128 | 129), None) | (None, Some(0x3f008082)) => 64,
+        (Some(145), None) => 72,
+        (Some(172), None) => 86,
+        (Some(174 | 175), None) => 87,
+        (Some(177), None) => 88,
+        (Some(255), None) => 127,
+        (None, None) if seq.default_velocity_raw == Some(201) => 100,
+        (raw, bits) => {
+            coverage.velocity_placeholders += 1;
+            let reason = match (raw, bits) {
+                (Some(v), None) => format!("raw byte {v}"),
+                (None, Some(bits)) => format!("group value {}", f32::from_bits(bits)),
+                (Some(_), Some(_)) => "both group and event overrides".into(),
+                (None, None) => "unknown default".into(),
+            };
+            warnings.push(format!(
+                "{event} has unresolved velocity ({reason}). DRS uses 100 as a placeholder."
+            ));
+            100
+        }
+    };
+    let length = match (
+        src.duration_ticks,
+        group.and_then(|g| g.duration_raw),
+        seq.default_note_duration_ticks,
+    ) {
+        (None, Some(2.5), _) => 10.0,
+        (None, Some(16.0), _) => 64.0,
+        (None, Some(32.0), _) => 128.0,
+        // Finite values on the observed 120-tick grid. Do not turn an
+        // unknown long/special value into the length of the editor.
+        (Some(ticks @ 1..=30720), None, _) | (None, None, Some(ticks @ 1..=30720)) => {
+            f64::from(ticks) / f64::from(TICKS)
+        }
+        (raw, group, _) => {
+            coverage.duration_placeholders += 1;
+            let reason = match (raw, group) {
+                (Some(v), None) => format!("{v} stored ticks"),
+                (None, Some(v)) => format!("group value {v}"),
+                (Some(_), Some(_)) => "both group and event overrides".into(),
+                (None, None) => "unknown default".into(),
+            };
+            warnings.push(format!(
+                "{event} has unresolved duration ({reason}). DRS uses one step as a placeholder."
+            ));
+            1.0
+        }
+    };
+    (velocity, length)
+}
+
+fn group_sources(seq: &SequenceInfo) -> BTreeMap<u32, GroupModifier> {
+    let mut groups: BTreeMap<_, _> = seq
+        .group_modifier_ids
+        .iter()
+        .map(|&id| {
+            (
+                id,
+                GroupModifier {
+                    id,
+                    velocity_raw: None,
+                    duration_raw: None,
+                    pan_raw: None,
+                },
+            )
+        })
+        .collect();
+    for g in &seq.group_note_candidates {
+        if let Some(m) = groups.get_mut(&g.group) {
+            m.duration_raw = g.duration_raw;
+            m.velocity_raw = g.velocity_raw;
+        }
+    }
+    for g in &seq.group_pan_candidates {
+        if let Some(m) = groups.get_mut(&g.group) {
+            m.pan_raw = Some(g.raw_value);
+        }
+    }
+    groups
+}
+
+fn convert_sequence(
+    seq: &SequenceInfo,
+    track: &mut Track,
+    tv: &mut TonverkTrack,
+    snapshot_id: &str,
+    coverage: &mut Coverage,
+    warnings: &mut Vec<String>,
+) {
+    let mut references = BTreeMap::new();
+    for tick in &seq.ticks {
+        for &id in tick.event_ids.iter().flatten() {
+            references
+                .entry(id)
+                .and_modify(|t| *t = None)
+                .or_insert(Some(tick.position_ticks));
+        }
+    }
+    let groups = group_sources(seq);
+    for group in groups.values() {
+        if group.velocity_raw.is_none() && group.duration_raw.is_none() && group.pan_raw.is_none() {
+            warnings.push(format!(
+                "S{} group {} has opaque modifiers. Parameters kept in the source only.",
+                seq.id, group.id
+            ));
+        }
+    }
+    if !seq.event_modifier_ids.is_empty() {
+        warnings.push(format!(
+            "Sequence {} retains {} event modifiers. Only recognized child pitches inform lane placement. Other settings stay in the source.",
+            seq.id, seq.event_modifier_ids.len()
+        ));
+    }
+    for event in &seq.events {
+        let Some(c) = &event.candidate else {
+            warnings.push(format!(
+                "S{} E{} has an opaque event layout. Source only.",
+                seq.id, event.id
+            ));
+            coverage.retained_only += 1;
+            continue;
+        };
+        if c.schedule_ticks >= u32::from(track.length_steps) * TICKS {
+            coverage.outside_loop += 1;
+        }
+        let result = if references.get(&event.id) != Some(&Some(c.schedule_ticks)) {
+            Err("Missing, repeated or conflicting tick reference")
+        } else if c.schedule_ticks >= u32::from(TONVERK.max_steps) * TICKS {
+            Err("Beyond the 256-step editor")
+        } else {
+            let source = EventSource {
+                snapshot_id: Some(snapshot_id.into()),
+                sequence_id: seq.id,
+                event_id: event.id,
+                schedule_ticks: c.schedule_ticks,
+                group: c.group_candidate,
+                event_modifier_id: seq
+                    .event_modifier_ids
+                    .binary_search(&event.id)
+                    .ok()
+                    .map(|_| event.id),
+                group_modifier: c.group_candidate.and_then(|id| groups.get(&id)).cloned(),
+            };
+            place(track, tv, seq, event, &c.shape, source, coverage, warnings)
+        };
+        if let Err(reason) = result {
+            coverage.retained_only += 1;
+            warnings.push(format!(
+                "S{} E{} at tick {} — {reason}. Source only.",
+                seq.id, event.id, c.schedule_ticks
+            ));
+        }
+    }
+}
+
+fn place(
+    track: &mut Track,
+    tv: &mut TonverkTrack,
+    seq: &SequenceInfo,
+    event: &EventInfo,
+    shape: &EventShape,
+    source: EventSource,
+    coverage: &mut Coverage,
+    warnings: &mut Vec<String>,
+) -> Result<(), &'static str> {
+    let ticks = source.schedule_ticks;
+    let position = f64::from(ticks) / f64::from(TICKS);
+    let EventShape::NoteCandidate {
+        duration_ticks,
+        explicit_pitch,
+        velocity_raw,
+    } = *shape
+    else {
+        if tv.children().is_some() {
+            warnings.push(format!(
+                "S{} E{} lock trig kept on the parent. Its child scope is unresolved.",
+                seq.id, event.id
+            ));
+        }
+        tv.lock_trigs.push(LockTrig {
+            step: position,
+            source: Some(Arc::new(source)),
+        });
+        coverage.locks += 1;
+        return Ok(());
+    };
+    let pitch = match (explicit_pitch, event.modifier_pitch_candidate) {
+        (Some(p), _) => p,
+        (None, Some(p @ (67 | 71 | 72))) if tv.children().is_some() => {
+            warnings.push(format!(
+                "Sequence {} event {} uses modifier pitch {p} for child placement. Audible overrides remain unverified.",
+                seq.id, event.id
+            ));
+            p
+        }
+        _ => return Err("No verified pitch or child"),
+    };
+    if explicit_pitch.is_some() && source.event_modifier_id.is_some() {
+        warnings.push(format!(
+            "Sequence {} event {} shows stored pitch {pitch}. Its event modifier is preserved without assuming precedence.",
+            seq.id, event.id
+        ));
+    }
+    let notes = if let Some(children) = tv.children_mut() {
+        let lane = TRIGGER_PITCHES
+            .iter()
+            .position(|&p| p == pitch)
+            .ok_or("Pitch outside the eight observed child triggers")?;
+        coverage.children += 1;
+        &mut Arc::make_mut(&mut children[lane]).notes
+    } else {
+        coverage.pitched += 1;
+        &mut track.notes
+    };
+    let src = NoteSource {
+        event: source,
+        explicit_pitch,
+        modifier_pitch_candidate: event.modifier_pitch_candidate,
+        velocity_raw,
+        duration_ticks,
+    };
+    let (vel, len) = expression(seq, &src, coverage, warnings);
+    // Use a nearby grid point plus signed microtiming. Never round into a
+    // different loop or beyond the editor. Group identity is independent.
+    let next = ticks / TICKS + 1;
+    let anchor = if ticks % TICKS > TICKS / 2
+        && next != u32::from(track.length_steps)
+        && next < u32::from(TONVERK.max_steps)
+    {
+        next
+    } else {
+        ticks / TICKS
+    };
+    let micro = (f64::from(ticks) - f64::from(anchor * TICKS)) / f64::from(TICKS);
+    let mut note = Note::new(f64::from(anchor), pitch, len, vel, micro);
+    note.source = Some(Arc::new(src));
+    notes.push(note);
+    Ok(())
+}

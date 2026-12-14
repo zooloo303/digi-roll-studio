@@ -172,6 +172,7 @@ pub struct Outcome {
 }
 
 pub struct SessionPanel {
+    pub(super) tonverk: super::tonverk_project::ImportPanel,
     chooser: Box<dyn Chooser>,
     /// Where this session was last saved to or opened from. `None` until a Save
     /// As has chosen one, which is what makes Save fall back to asking.
@@ -230,6 +231,7 @@ impl Default for SessionPanel {
 impl SessionPanel {
     pub fn with_chooser(chooser: Box<dyn Chooser>) -> Self {
         Self {
+            tonverk: Default::default(),
             chooser,
             path: None,
             dirty: false,
@@ -423,6 +425,7 @@ impl SessionPanel {
             Ok((project, unbound)) => {
                 let loaded = project.session;
                 self.lost_ports = names_of(&loaded, &unbound);
+                self.tonverk = Default::default();
                 *session = loaded;
                 self.path = found.origin.clone();
                 self.dirty = true;
@@ -614,6 +617,7 @@ impl SessionPanel {
             Ok((project, unbound)) => {
                 let loaded = project.session;
                 self.lost_ports = names_of(&loaded, &unbound);
+                self.tonverk = Default::default();
                 *session = loaded;
                 self.path = Some(path.to_path_buf());
                 // Freshly off disk, so it is not unsaved work — and so there is
@@ -713,6 +717,7 @@ impl SessionPanel {
     /// actually plugged in within a scan, so New on a cabled desk comes back to
     /// the same boxes with their ports — minus any it only imagined having.
     pub fn confirm_new(&mut self, session: &mut Session) {
+        self.tonverk = Default::default();
         *session = Session::default();
         self.path = None;
         self.dirty = false;
@@ -947,6 +952,9 @@ impl SessionPanel {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 super::section_header(ui, "FILE", None);
+                if Project::required_format(session) >= 3 {
+                    ui.label("This session needs format 3 for Tonverk sequencing. Older builds cannot open it. Use Save As to keep your original file.");
+                }
                 ui.add_space(4.0);
                 ui.label(
                     egui::RichText::new(
@@ -993,6 +1001,8 @@ impl SessionPanel {
                         outcome.reloaded = true;
                     }
                 });
+
+                self.tonverk.launcher(ui, session);
 
                 if self.new_guard_ui(ui, session) {
                     outcome.reloaded = true;
@@ -1186,7 +1196,7 @@ fn describe(e: &ProjectError) -> String {
             format!("{e}. It was probably edited by hand, or written by a build whose \
                      device table differs from this one's.")
         }
-        ProjectError::Json(_) | ProjectError::Instrument(_) => format!("{e}"),
+        ProjectError::Json(_) | ProjectError::Instrument(_) | ProjectError::InvalidFormat { .. } => format!("{e}"),
     }
 }
 

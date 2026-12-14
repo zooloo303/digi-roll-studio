@@ -173,6 +173,34 @@ fn a_copy_is_an_ordinary_project_file_and_nothing_more() {
 }
 
 #[test]
+fn tonverk_format_three_recovers_children_and_resaves_with_the_legacy_desk() {
+    use digi_core::{device::TONVERK, Device, LaneAddress, LaneKind, PatternRef, TonverkTrack};
+    let dir = tmp_dir("tonverk-format-three");
+    let store = Recovery::at(dir.join("recovery"));
+    let mut crashed = seeded();
+    let device = crashed.add_device(Device::new("TV", &TONVERK, 1));
+    let t = crashed.device_mut(device).unwrap().pattern_mut(0).unwrap().track_mut(7).unwrap();
+    t.length_steps = 256;
+    t.tonverk = Some(Box::new(TonverkTrack::subtracks(Some(0))));
+    let lane = LaneAddress { device, pattern: PatternRef::new(0, 0), parent: 7, lane: LaneKind::Subtrack(7) };
+    let child = crashed.subtrack_mut(lane).unwrap();
+    child.name = "Bell".into();
+    child.mute = true;
+    child.notes.push(Note::new(255.0, 72, 1.0, 90, 0.0));
+    let origin = dir.join("desk.json");
+    store.write(&crashed, Some(&origin)).unwrap();
+    let mut panel = panel(&dir.join("recovery"));
+    let mut session = Session::default();
+    panel.look_for_recovery();
+    assert!(panel.recover(&mut session, &[], &[]));
+    assert_eq!(session, crashed);
+    assert!(panel.save(&session));
+    let saved = Project::from_json(&std::fs::read_to_string(origin).unwrap()).unwrap();
+    assert_eq!(saved.format, 3);
+    assert_eq!(saved.session, crashed);
+}
+
+#[test]
 fn the_file_a_copy_was_a_copy_of_comes_back_with_it() {
     let dir = tmp_dir("origin");
     let store = Recovery::at(dir.join("recovery"));

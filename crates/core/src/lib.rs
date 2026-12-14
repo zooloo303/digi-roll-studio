@@ -18,6 +18,7 @@ pub mod edit_ops;
 pub mod export;
 pub mod history;
 pub mod import;
+pub mod lanes;
 pub mod lengths;
 pub mod midi_import;
 pub mod midifile;
@@ -27,14 +28,16 @@ pub mod record;
 pub mod session;
 pub mod song;
 pub mod syntakt_transfer;
-pub mod track_clip;
+pub mod tonverk_import;
 pub mod tonverk_kit;
+pub mod track_clip;
 
 pub use chords::{Harmony, Scale};
 pub use device::{Device, DeviceId, DeviceIo, DeviceModel, PortEnd, PortRef, A4, DN2, DT2, MODELS};
 pub use export::{track_write, ExportError, TrackExport};
 pub use history::{Content, History};
 pub use import::{pattern_from_kit, Fetched, ImportError, ImportReport};
+pub use lanes::{LaneAddress, LaneKind, TonverkMachine, TonverkTrack};
 pub use lengths::{snap_len_fine, LEN_MIN};
 pub use midi_import::{
     apply_import, default_pattern_bars, fit, gm_drum_name, AppliedImport, ImportPlan,

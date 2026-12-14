@@ -1232,3 +1232,53 @@ fn nothing_is_placed_until_rec_is_armed_and_the_transport_is_running() {
     );
     engine.stop();
 }
+
+#[test]
+fn tonverk_thru_filters_unmapped_keys_and_releases_on_same_channel_machine_change() {
+    let (log, sinks) = recording();
+    let (keyboard, inputs) = playable_input();
+    let mut engine = EngineLink::with_sinks_and_input(sinks, inputs);
+    let mut s = Session::default();
+    let port = PortRef {
+        id: "tv".into(),
+        name: "Tonverk".into(),
+    };
+    let id = s.connect_tonverk_ports(port.clone(), port).unwrap();
+    s.record_input = Some(PortRef {
+        id: "kbd".into(),
+        name: "Keyboard".into(),
+    });
+    let p = s.devices[0].pattern_mut(0).unwrap();
+    p.track_mut(0).unwrap().tonverk = Some(Box::new(digi_core::TonverkTrack::subtracks(None)));
+    p.track_mut(0).unwrap().channel = 5;
+    p.track_mut(1).unwrap().channel = 5;
+    engine.reroute(&s);
+    engine.set_monitor(&s, Some((id, 0)));
+    settle();
+    for pitch in [61, 72] {
+        play_note(
+            &keyboard,
+            digi_midi::LiveKind::NoteOn {
+                pitch,
+                velocity: 91,
+            },
+        );
+    }
+    settle();
+    assert_eq!(voice_messages(&log), [(0, 0x95, 72, 91)]);
+    engine.set_monitor(&s, Some((id, 1)));
+    settle();
+    play_note(
+        &keyboard,
+        digi_midi::LiveKind::NoteOn {
+            pitch: 61,
+            velocity: 90,
+        },
+    );
+    settle();
+    let messages = voice_messages(&log);
+    assert_eq!(messages.len(), 3);
+    assert_eq!((messages[1].1, messages[1].2), (0x85, 72));
+    assert_eq!(messages[2], (0, 0x95, 61, 90));
+    engine.stop();
+}

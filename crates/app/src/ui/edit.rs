@@ -78,7 +78,7 @@ use std::path::Path;
 
 use digi_core::device::{DeviceId, PatternRoute};
 use digi_core::edit_ops::{
-    clamp_micro, clamp_velocity, clear_track, duplicate_last_bar, set_selection_length,
+    clamp_micro, clamp_velocity, clear_track, duplicate_last_bar_up_to, set_selection_length,
     transpose_room, transpose_track, LenEntry, ResizeOpts, Transposed, OCTAVE, VEL_MAX, VEL_MIN,
 };
 use digi_core::history::History;
@@ -190,8 +190,7 @@ pub struct MidiChoice {
     /// The ceiling `bar_count` was capped against, kept so a slider change of
     /// start bar can re-cap without re-deriving.
     pub max_bars: usize,
-    /// The destination track's step limit — `DeviceModel::max_steps`, not
-    /// `edit_ops::MAX_STEPS`, which is only the global ceiling.
+    /// The destination track's step limit from `DeviceModel::max_steps`.
     pub max_steps: u16,
     /// Offered when the part reads as triplets (§4.7): at 3/2 a 16th-triplet
     /// is exactly one step, so the file's own grid lands on the box's.
@@ -274,6 +273,10 @@ impl EditPanel {
             self.status = Some(Status::Failed(String::from("no track is selected")));
             return false;
         };
+        if ctx.track.children().is_some() {
+            self.status = Some(Status::Failed("Subtracks MIDI export is unavailable in this build.".into()));
+            return false;
+        }
         let suggested = midi_file_name(&ctx.label);
         let Some(path) = self.chooser.export_midi_as(&suggested) else {
             return false;
@@ -345,7 +348,7 @@ impl EditPanel {
                 return false;
             }
         };
-        // The destination's own ceiling, not the global 128 — an A4 holds 64.
+        // The destination's own ceiling, from 64 through 256 steps.
         let max_steps = session
             .devices
             .get(selection.device)
@@ -439,10 +442,20 @@ impl EditPanel {
         name: String,
         dropped: usize,
     ) -> bool {
+        if !session.devices.get(selection.device).is_some_and(|d| {
+            selection.track < d.model.note_tracks && length_steps <= d.model.max_steps
+        }) {
+            self.status = Some(Status::Failed("The selected destination cannot hold this MIDI part.".into()));
+            return false;
+        }
         let Some(track) = crate::ui::tracks::track_mut(session, selection) else {
             self.status = Some(Status::Failed(String::from("no track is selected")));
             return false;
         };
+        if track.children().is_some() {
+            self.status = Some(Status::Failed("Choose a pitched track for MIDI import.".into()));
+            return false;
+        }
         let count = notes.len();
         track.length_steps = length_steps;
         track.notes = notes;
@@ -628,6 +641,12 @@ impl EditPanel {
             ui.weak("no track selected");
             return out;
         };
+        if ctx.track.children().is_some() {
+            ui.weak("In Drum Steps, Shift-click hits for velocity, length and timing. Use Clear to empty one row or all eight.");
+            ui.add_space(10.0);
+            out.stepped |= self.history_group(ui, session, roll, history);
+            return out;
+        }
         let (track_name, device, swing) = (ctx.track.name.clone(), ctx.device, ctx.swing);
         let selected = roll.selection();
 
@@ -872,16 +891,17 @@ impl EditPanel {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let width = (ui.available_width() - 6.0) / 2.0;
-            let full = length >= digi_core::edit_ops::MAX_STEPS;
+            let limit = session.devices.get(selection.device).map_or(0, |d| d.model.max_steps);
+            let full = length >= limit;
             let duplicate = egui::Button::new("Duplicate bar").min_size(egui::vec2(width, 0.0));
             let button = ui.add_enabled(!full, duplicate);
             if button.clicked() {
                 if let Some(track) = crate::ui::tracks::track_mut(session, selection) {
-                    changed |= duplicate_last_bar(track).is_some();
+                    changed |= duplicate_last_bar_up_to(track, limit).is_some();
                 }
             }
             button.on_hover_text(if full {
-                String::from("Already 8 bars — a track cannot be longer than a box holds.")
+                format!("This device holds up to {limit} steps per track.")
             } else {
                 format!(
                     "Copy bar {} onto the end, making the track {} bars.",
@@ -1740,18 +1760,17 @@ pub fn shortcuts(
     if crate::ui::tracks::typing_elsewhere(ui.ctx(), session) {
         return false;
     }
-    let (undo, redo) = ui.ctx().input_mut(|i| {
+    // egui lets Cmd+Z match an extra Shift. Consume the more specific
+    // shortcut first, even when there is nothing to redo.
+    let (redo, undo) = ui.ctx().input_mut(|i| {
         (
-            i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z),
             i.consume_key(
                 egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
                 egui::Key::Z,
             ),
+            i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z),
         )
     });
-    // Redo first: `Cmd+Shift+Z` also satisfies a plain `Cmd+Z` matcher on some
-    // platforms, and consuming the more specific one first is what keeps a redo
-    // from arriving as an undo.
     if redo {
         return step_forward(session, roll, history);
     }
@@ -1890,7 +1909,7 @@ fn fit_part(
     max_steps: u16,
     scale: TrackScale,
 ) -> Imported {
-    let max_steps = max_steps.min(digi_core::edit_ops::MAX_STEPS);
+    let max_steps = max_steps.min(digi_core::model::TONVERK_STEPS);
     let per16 = division / 4.0;
     // The tick→step rate for this part: at 3/2 a step is 2/3 of a 16th.
     let step_ticks = per16 / scale.multiplier();

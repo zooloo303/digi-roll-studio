@@ -50,6 +50,21 @@ fn note_at(track: &Track, step: f64, pitch: u8) -> &Note {
         .unwrap_or_else(|| panic!("no note at step {step} pitch {pitch}"))
 }
 
+#[test]
+fn tonverk_late_steps_record_on_distinct_grid_cells() {
+    let mut t = track();
+    t.length_steps = 256;
+    let mut take = Take::new();
+    let opts = TakeOptions { max_steps: 256.0, ..options() };
+    for step in [127, 128, 254, 255] {
+        let at = step as f64 * STEP;
+        take.push(on(step, 60, 100, at), &mut t, &opts);
+        take.push(off(60, at + STEP), &mut t, &opts);
+        assert_eq!(note_at(&t, step as f64, 60).len, 1.0);
+    }
+    assert_eq!(t.notes.len(), 4);
+}
+
 // --- the ordinary case -------------------------------------------------------
 
 /// §9 decision 4: the note appears the moment the key goes down, one step long,

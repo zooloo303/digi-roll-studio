@@ -1,0 +1,2 @@
+# Optional for copied project folders. JSON and session import use Rust alone.
+rocksdict==0.3.29

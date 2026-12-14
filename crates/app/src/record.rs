@@ -25,7 +25,7 @@
 use digi_core::device::DeviceId;
 use digi_core::history::{Content, History};
 use digi_core::record::{PlacedEvent, Take, TakeOptions};
-use digi_core::Session;
+use digi_core::{LaneAddress, PatternRef, Session};
 use eframe::egui;
 
 use crate::engine::EngineLink;
@@ -38,6 +38,8 @@ struct OpenTake {
     /// The track it is writing to. A selection change closes it and opens
     /// another — §9 decision 3.
     target: (DeviceId, usize),
+    pattern: PatternRef,
+    nested: bool,
     /// How the console will name that track.
     label: String,
     /// The scene that was sounding when it opened. A scene change swaps the
@@ -57,7 +59,7 @@ pub struct Recorder {
     open: Option<OpenTake>,
     /// Reused frame to frame, so a take that is running allocates nothing on
     /// this thread.
-    scratch: Vec<PlacedEvent>,
+    scratch: Vec<(LaneAddress, PlacedEvent)>,
     /// Whether the transport was running last frame, so a stop can be noticed
     /// as the *edge* it is. Polling `is_playing()` alone cannot tell "STOP was
     /// pressed" from "PLAY has not taken effect yet", and REC-while-stopped
@@ -116,6 +118,10 @@ impl Recorder {
     ) -> bool {
         let playing = engine.is_playing();
         let target = resolve_target(session, selection);
+        let pattern =
+            target.and_then(|(device, _)| session.slot_in_scene(session.current_scene, device));
+        let nested =
+            crate::ui::tracks::track(session, selection).is_some_and(|t| t.children().is_some());
 
         // §5.3: a record input that would not open says so once, wherever you
         // are looking. A rebuild that fixes it clears the memo, so a keyboard
@@ -144,9 +150,9 @@ impl Recorder {
         self.was_playing = playing;
         let ended = match &self.open {
             Some(open) => {
-                stopped
-                    || !self.armed
-                    || Some(open.target) != target
+                Some(open.target) != target
+                    || Some(open.pattern) != pattern
+                    || open.nested != nested
                     || open.scene != session.current_scene
             }
             None => false,
@@ -165,18 +171,33 @@ impl Recorder {
 
         // 2. Everything the engine placed since the last frame.
         self.scratch.clear();
-        engine.drain_placed(&mut self.scratch);
+        let mut stale = 0;
+        engine.drain_recording(|(address, event)| {
+            if Some((address.device, address.parent)) == target
+                && Some(address.pattern) == pattern
+                && session.lane(address).is_some()
+            {
+                self.scratch.push((address, event));
+            } else {
+                stale += 1;
+            }
+        });
+        if stale > 0 {
+            console::post(
+                ctx,
+                format!("REC skipped {stale} queued events after the destination changed."),
+            );
+        }
+        // Drain the final note-offs before committing. An event queued just
+        // before STOP belongs in this take, never in a new take next frame.
+        let closing = stopped || !self.armed;
         if self.scratch.is_empty() {
+            if closing {
+                self.finish(ctx, session, history);
+            }
             return edited;
         }
-        let Some(target) = target else {
-            // Placed events with nowhere to put them. Only reachable if the
-            // selection moved between the engine placing them and this frame
-            // draining them, which is a real race and not an error — but it is
-            // counted rather than silently dropped.
-            if let Some(open) = &mut self.open {
-                open.take.report.dropped_no_target += self.scratch.len();
-            }
+        let (Some(target), Some(pattern)) = (target, pattern) else {
             return edited;
         };
 
@@ -190,6 +211,8 @@ impl Recorder {
             self.open = Some(OpenTake {
                 take: Take::new(),
                 target,
+                pattern,
+                nested,
                 label: track_label(session, target),
                 scene: session.current_scene,
                 warned_no_port: false,
@@ -218,11 +241,11 @@ impl Recorder {
         let Some(options) = take_options(session, target, self.quantize) else {
             return edited;
         };
-        let Some(track) = target_track(session, target) else {
-            return edited;
-        };
-        for event in self.scratch.drain(..) {
-            edited |= open.take.push(event, track, &options);
+        for (address, event) in self.scratch.drain(..) {
+            edited |= open.take.push_lane(event, session, address, &options);
+        }
+        if closing {
+            self.finish(ctx, session, history);
         }
         edited
     }
@@ -232,16 +255,8 @@ impl Recorder {
         let Some(open) = self.open.take() else {
             return false;
         };
-        let report = match target_track(session, open.target) {
-            Some(track) => open.take.close(track),
-            // The track went away under the take — a box removed in Setup mid-
-            // recording. The report is still worth having.
-            None => {
-                let mut scratch =
-                    digi_core::model::Track::new(0, digi_core::model::TrackKind::Audio);
-                open.take.close(&mut scratch)
-            }
-        };
+        // Provisional lengths already belong to the original lanes.
+        let report = open.take.report;
         if report.is_empty() {
             // Nothing landed, so there is nothing to undo and nothing to say.
             // The step the shell may have opened is dropped by `commit`'s own
@@ -274,12 +289,6 @@ fn resolve_target(session: &Session, selection: Selection) -> Option<(DeviceId, 
     Some((device.id, selection.track))
 }
 
-fn target_track(session: &mut Session, target: (DeviceId, usize)) -> Option<&mut digi_core::Track> {
-    let (device, track) = target;
-    let slot = session.slot_in_scene(session.current_scene, device)?.slot();
-    session.device_mut(device)?.pattern_mut(slot)?.track_mut(track)
-}
-
 /// Everything the rules need that lives outside them: the box's polyphony cap,
 /// the track's length, and how long one of its steps is at this tempo and SCALE.
 fn take_options(
@@ -305,7 +314,15 @@ fn track_label(session: &Session, target: (DeviceId, usize)) -> String {
         .device(device)
         .map(|d| d.name.clone())
         .unwrap_or_else(|| String::from("?"));
-    format!("{name} T{}", index + 1)
+    if session
+        .current_pattern(device)
+        .and_then(|p| p.track(index))
+        .is_some_and(|t| t.children().is_some())
+    {
+        format!("{name} T{} · Subtracks 1–8", index + 1)
+    } else {
+        format!("{name} T{}", index + 1)
+    }
 }
 
 /// Whether the selection names a track a take could land on. The REC button

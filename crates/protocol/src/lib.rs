@@ -22,6 +22,7 @@ pub mod syntakt_pattern;
 pub mod trig_cond;
 pub mod working;
 pub mod tonverk_instrument;
+pub mod tonverk_project;
 
 // The firmware allowlist lives with the rest of the safety rules it is one of —
 // re-exported here because it used to be declared here too, and two copies of an

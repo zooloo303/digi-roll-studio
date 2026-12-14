@@ -324,3 +324,76 @@ fn a_command_modified_letter_is_not_this_pane_s_shortcut() {
         "a Cmd+V must not have pasted the copied track"
     );
 }
+
+#[test]
+fn tonverk_parent_copy_keeps_the_captured_slot_across_a_scene_and_device_reorder() {
+    use digi_core::{
+        device::TONVERK, tonverk_import::Preview, Content, Device, History, PatternRef, Project,
+    };
+    use digi_protocol::tonverk_project::Snapshot;
+
+    let ctx = egui::Context::default();
+    let engine = EngineLink::default();
+    let mut session = two_box_session();
+    let tv = session.add_device(Device::new("TV", &TONVERK, 2));
+    let snapshot = Snapshot::from_json(include_str!(
+        "../../../protocol/tests/fixtures/tonverk-os151-controlled/31-child-velocity.json"
+    ))
+    .unwrap();
+    let a01 = PatternRef::new(0, 0);
+    let a02 = PatternRef::new(0, 1);
+    Preview::new("31", snapshot.into())
+        .unwrap()
+        .apply(&mut session, tv, &[(1, a01)].into())
+        .unwrap();
+    let mut sel = Selection {
+        device: 2,
+        track: 7,
+    };
+    let press = |session: &mut digi_core::Session, sel: &mut Selection, key| {
+        frame(&ctx, vec![shift_key(key)], session, sel, &engine)
+    };
+    assert!(!press(&mut session, &mut sel, egui::Key::C));
+    assert!(!press(&mut session, &mut sel, egui::Key::V));
+    session.devices.swap(0, 2);
+    sel.device = 0;
+    session.set_slot_in_scene(0, tv, a02);
+    track_mut(&mut session, sel).unwrap().channel = 10;
+    let original = session.clone();
+    let mut history = History::default();
+    history.begin(Content::of(&session));
+    assert!(press(&mut session, &mut sel, egui::Key::V));
+    assert!(history.commit(&session));
+    let saved = Project::new(session.clone()).to_json().unwrap();
+    let back = Project::from_json(&saved).unwrap().session;
+    let copied = track(&back, sel).unwrap();
+    let src = back
+        .device(tv)
+        .unwrap()
+        .pattern(0)
+        .unwrap()
+        .track(7)
+        .unwrap();
+    assert_eq!(
+        (copied.channel, copied.length_steps, copied.note_count()),
+        (10, 256, 22)
+    );
+    let late = &copied.children().unwrap()[5].notes[0];
+    assert_eq!(late.step, 255.0);
+    let source = &src.children().unwrap()[5].notes[0];
+    assert_ne!(late.id, source.id);
+    assert_eq!(late.source, source.source);
+    assert!(history.undo(&mut session));
+    assert_eq!(session, original);
+    assert!(history.redo(&mut session));
+    assert_eq!(session, back);
+
+    // A replacement at the same desk index is a different device.
+    session.remove_device(tv);
+    session.add_device(Device::new("Replacement", &TONVERK, 2));
+    session.devices.swap(0, 2);
+    sel.track = 3;
+    let before = session.clone();
+    assert!(!press(&mut session, &mut sel, egui::Key::V));
+    assert_eq!(session, before);
+}

@@ -316,3 +316,164 @@ fn thru_is_pointed_at_the_selection_without_anything_being_armed() {
     );
     assert!(!recorder.armed());
 }
+
+fn drum_session() -> Session {
+    use digi_core::{device::TONVERK, Device, TonverkTrack};
+    let mut s = Session::default();
+    let mut d = Device::new("TV", &TONVERK, 2);
+    for slot in 0..2 {
+        for parent in [0, 7] {
+            let track = d.pattern_mut(slot).unwrap().track_mut(parent).unwrap();
+            track.tonverk = Some(Box::new(TonverkTrack::subtracks(Some(0))));
+            track.length_steps = 256;
+            track.channel = 5;
+        }
+    }
+    d.io.output = Some(PortRef {
+        id: "out".into(),
+        name: "Drums".into(),
+    });
+    s.add_device(d);
+    s.record_input = Some(PortRef {
+        id: "kbd".into(),
+        name: "Keyboard".into(),
+    });
+    s
+}
+
+#[test]
+fn tonverk_records_all_eight_children_in_one_undo_step_and_ignores_other_keys() {
+    use digi_core::lanes::TRIGGER_PITCHES;
+    let ctx = egui::Context::default();
+    let (keys, inputs) = keyboard();
+    let mut engine = EngineLink::with_sinks_and_input(sinks(), inputs);
+    let mut s = drum_session();
+    let mut recorder = Recorder::default();
+    let mut history = History::default();
+    engine.reroute(&s);
+    recorder.set_armed(true);
+    engine.play(&s);
+    frames(&ctx, &mut engine, &mut s, &mut recorder, &mut history, 3);
+    assert_eq!(engine.monitor().unwrap().1, 5);
+    play(
+        &keys,
+        LiveKind::NoteOn {
+            pitch: 61,
+            velocity: 110,
+        },
+    );
+    for pitch in TRIGGER_PITCHES {
+        play(
+            &keys,
+            LiveKind::NoteOn {
+                pitch,
+                velocity: pitch + 20,
+            },
+        );
+    }
+    frames(&ctx, &mut engine, &mut s, &mut recorder, &mut history, 2);
+    for pitch in TRIGGER_PITCHES {
+        play(&keys, LiveKind::NoteOff { pitch });
+    }
+    frames(&ctx, &mut engine, &mut s, &mut recorder, &mut history, 2);
+    engine.stop();
+    frames(&ctx, &mut engine, &mut s, &mut recorder, &mut history, 3);
+    let pattern = s.devices[0].pattern(0).unwrap();
+    assert_eq!(pattern.track(7).unwrap().note_count(), 0);
+    let parent = pattern.track(0).unwrap();
+    assert!(parent.notes.is_empty());
+    for (child, pitch) in parent.children().unwrap().iter().zip(TRIGGER_PITCHES) {
+        assert_eq!(child.notes.len(), 1);
+        assert_eq!(
+            (child.notes[0].pitch, child.notes[0].velocity),
+            (pitch, pitch + 20)
+        );
+        assert!(child.notes[0].len > 0.0);
+    }
+    assert!(history.undo(&mut s));
+    assert_eq!(
+        s.devices[0]
+            .pattern(0)
+            .unwrap()
+            .track(0)
+            .unwrap()
+            .note_count(),
+        0
+    );
+    assert!(history.redo(&mut s));
+    assert_eq!(
+        s.devices[0]
+            .pattern(0)
+            .unwrap()
+            .track(0)
+            .unwrap()
+            .note_count(),
+        8
+    );
+}
+
+#[test]
+fn queued_tonverk_input_cannot_follow_a_new_pattern_or_parent() {
+    let ctx = egui::Context::default();
+    let (keys, inputs) = keyboard();
+    let mut engine = EngineLink::with_sinks_and_input(sinks(), inputs);
+    let mut s = drum_session();
+    let id = s.devices[0].id;
+    let mut recorder = Recorder::default();
+    let mut history = History::default();
+    engine.reroute(&s);
+    recorder.set_armed(true);
+    engine.play(&s);
+    frames(&ctx, &mut engine, &mut s, &mut recorder, &mut history, 3);
+    play(
+        &keys,
+        LiveKind::NoteOn {
+            pitch: 64,
+            velocity: 77,
+        },
+    );
+    std::thread::sleep(Duration::from_millis(40));
+    s.set_slot_in_scene(0, id, digi_core::PatternRef::new(0, 1));
+    frame(&ctx, &mut engine, &mut s, &mut recorder, &mut history);
+    assert!(!recorder.take_open());
+    assert_eq!(
+        s.devices[0]
+            .pattern(1)
+            .unwrap()
+            .track(0)
+            .unwrap()
+            .note_count(),
+        0
+    );
+    s.set_slot_in_scene(0, id, digi_core::PatternRef::new(0, 0));
+    play(
+        &keys,
+        LiveKind::NoteOn {
+            pitch: 67,
+            velocity: 78,
+        },
+    );
+    std::thread::sleep(Duration::from_millis(40));
+    recorder.tick(
+        &ctx,
+        &mut engine,
+        &mut s,
+        Selection {
+            device: 0,
+            track: 7,
+        },
+        &mut history,
+        None,
+    );
+    assert!(!recorder.take_open());
+    assert_eq!(
+        s.devices[0]
+            .pattern(0)
+            .unwrap()
+            .track(7)
+            .unwrap()
+            .note_count(),
+        0
+    );
+    engine.stop();
+}

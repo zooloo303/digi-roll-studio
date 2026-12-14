@@ -11,7 +11,9 @@ rust-version.workspace = true
 # publishing a whole-session snapshot on every edit, which is only cheap if a
 # snapshot is a few pointer bumps rather than a deep copy of 32 tracks of notes.
 serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
+# Preserve fractional step timings (including signed Tonverk ticks) across saves.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
 # PLAN.md §2 gives DeviceModel a `sysex: Option<&'static Spec>`, so core needs
 # the type. It is held as an opaque handle meaning "this model can do SysEx" —
 # core never parses a byte, per PLAN.md §3. The dependency is acyclic: protocol

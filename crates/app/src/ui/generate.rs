@@ -391,6 +391,17 @@ pub fn plan_generate(ctx: &GenContext, session: &Session) -> Result<GeneratePlan
         if let Err(why) = part.destination.validate(session) {
             return Err(PlanError::Destination { role: part.role, why: destination_error_message(why) });
         }
+        let dest = part.destination;
+        let device = session.device(dest.device.unwrap()).unwrap();
+        if ctx.bars.saturating_mul(16) > u32::from(device.model.max_steps) {
+            return Err(PlanError::Destination {
+                role: part.role,
+                why: format!("{} holds up to {} steps. Choose fewer bars.", device.name, device.model.max_steps),
+            });
+        }
+        if device.pattern(dest.slot.slot()).and_then(|p| p.track(dest.track)).is_some_and(|t| t.children().is_some()) {
+            return Err(PlanError::Destination { role: part.role, why: "Choose a pitched track instead of a Subtracks parent.".into() });
+        }
     }
 
     // Two "on" rows aimed at the same track would have the second silently
@@ -771,6 +782,9 @@ impl GeneratePanel {
                 .width(BARS_COMBO_WIDTH)
                 .show_ui(ui, |ui| {
                     for b in GEN_BARS {
+                        if b == 16 && !session.devices.iter().any(|d| d.model.max_steps >= 256) {
+                            continue;
+                        }
                         ui.selectable_value(&mut self.ctx.bars, b, format!("{b}"));
                     }
                 });
@@ -1897,6 +1911,24 @@ mod tests {
             let applied = apply_plan(&mut session, plan);
             assert_eq!(applied, 6, "{genre:?}");
         }
+    }
+
+    #[test]
+    fn tonverk_generation_reaches_the_last_page_without_widening_other_devices() {
+        let mut session = session_with_two_boxes();
+        session.add_device(digi_core::Device::new("TV", &digi_core::device::TONVERK, 1));
+        let mut ctx = GenContext {
+            bars: 16,
+            parts: vec![aimed(&session, 2, Role::Kick, 0)],
+            ..GenContext::default()
+        };
+        let plan = plan_generate(&ctx, &session).unwrap();
+        assert_eq!(apply_plan(&mut session, plan), 1);
+        let track = session.devices[2].pattern(0).unwrap().track(0).unwrap();
+        assert_eq!(track.length_steps, 256);
+        assert!(track.notes.iter().any(|n| n.step >= 240.0));
+        ctx.parts.push(aimed(&session, 0, Role::Bass, 1));
+        assert!(matches!(plan_generate(&ctx, &session), Err(PlanError::Destination { .. })));
     }
 
     #[test]

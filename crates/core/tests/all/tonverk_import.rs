@@ -1,0 +1,552 @@
+//! The structural subsets omit mapping bodies and, in some cases, entire
+//! presets. Keep those omissions visible. Mutations below are synthetic.
+use digi_core::{
+    device::{SYNTAKT, TONVERK},
+    lanes::TRIGGER_PITCHES,
+    tonverk_import::{free_slots, Preview},
+    tonverk_kit::KitDraft,
+    Device, LaneAddress, LaneKind, PatternRef, Project, Session, TonverkMachine, TrackScale, A4,
+};
+use digi_protocol::tonverk_project::{RawRecord, Snapshot};
+use std::{collections::BTreeMap, sync::Arc};
+
+const ORIGINAL: &str =
+    include_str!("../../../protocol/tests/fixtures/tonverk-os151-project-v19-structure.json");
+const LAST: &str = include_str!(
+    "../../../protocol/tests/fixtures/tonverk-os151-controlled/31-child-velocity.json"
+);
+const BASELINE: &str =
+    include_str!("../../../protocol/tests/fixtures/tonverk-os151-p2/32-baseline.json");
+const LEN64: &str = include_str!("../../../protocol/tests/fixtures/tonverk-os151-p2/40-len64.json");
+
+fn preview(text: &str) -> Preview {
+    Preview::new("Capture", Arc::new(Snapshot::from_json(text).unwrap())).unwrap()
+}
+
+fn modified(text: &str, edits: impl FnOnce(&mut Vec<RawRecord>)) -> Preview {
+    let mut rows = serde_json::from_str(text).unwrap();
+    edits(&mut rows);
+    Preview::new("Synthetic", Arc::new(Snapshot::from_records(rows).unwrap())).unwrap()
+}
+
+#[test]
+fn every_structural_subset_is_accounted_for_including_empty_tracks() {
+    let mut count = 0;
+    for entry in std::fs::read_dir("../protocol/tests/fixtures/tonverk-os151-controlled").unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|s| s.to_str()) != Some("json")
+            || path.ends_with("provenance.json")
+        {
+            continue;
+        }
+        let json = std::fs::read_to_string(&path).unwrap();
+        let p = preview(&json);
+        let events = json.matches("/data/events/").count();
+        assert_eq!(p.coverage.total(), events, "{}", path.display());
+        assert_eq!(p.coverage.retained_only, 0);
+        assert!(p.patterns().values().all(|r| r.eligible));
+        count += 1;
+    }
+    assert_eq!(count, 32);
+}
+
+#[test]
+fn late_steps_independent_overrides_and_mapping_zero_belong_to_the_right_parent() {
+    let p = preview(LAST);
+    let row = &p.patterns()[&1];
+    assert_eq!(row.coverage.children, 22);
+    assert_eq!(row.coverage.pitched, 0);
+    assert!(p
+        .diagnostics
+        .iter()
+        .any(|d| d.contains("mapping id is absent")));
+    let track = row.pattern.track(7).unwrap();
+    assert_eq!(track.length_steps, 256);
+    assert_eq!(
+        row.pattern.tonverk_origin.as_ref().unwrap().length_ticks,
+        Some(3840)
+    );
+    let tv = track.tonverk.as_ref().unwrap();
+    assert_eq!(tv.kit_id, Some(1));
+    assert!(matches!(
+        tv.machine,
+        TonverkMachine::Subtracks {
+            mapping: Some(0),
+            ..
+        }
+    ));
+    assert_eq!(tv.source.as_ref().unwrap().sequence_id, 23);
+    let children = tv.children().unwrap();
+    for (i, c) in children.iter().enumerate() {
+        assert!(!c.notes.is_empty());
+        assert!(c.notes.iter().all(|n| n.pitch == TRIGGER_PITCHES[i]));
+    }
+    for (child, step, id, raw, velocity) in [
+        (0, 129, 8, 2, 1),
+        (3, 129, 17, 255, 127),
+        (6, 7, 20, 127, 63),
+        (0, 1, 0, 129, 64),
+    ] {
+        let n = children[child]
+            .notes
+            .iter()
+            .find(|n| n.step == f64::from(step - 1))
+            .unwrap();
+        let src = n.source.as_ref().unwrap();
+        assert_eq!(src.event.event_id, id);
+        assert_eq!(src.event.group, Some(step - 1));
+        assert_eq!(src.velocity_raw, Some(raw));
+        assert_eq!(n.velocity, velocity);
+        assert_eq!(n.len, if id == 0 { 10.0 } else { 4.0 });
+        assert_eq!(src.duration_ticks, (id == 0).then_some(1200));
+    }
+    for (child, step) in [(2, 128), (4, 255), (5, 256)] {
+        assert_eq!(children[child].notes[0].step, f64::from(step - 1));
+    }
+}
+
+#[test]
+fn pitched_machines_keep_group_parameters_and_stored_micro_separate() {
+    for (file, machine, speed, velocity, len) in [
+        (
+            "19-microtiming",
+            TonverkMachine::SinglePlayer,
+            TrackScale::One,
+            0,
+            0.0,
+        ),
+        (
+            "23-length128",
+            TonverkMachine::SinglePlayer,
+            TrackScale::Half,
+            64,
+            128.0,
+        ),
+        (
+            "25-length10",
+            TonverkMachine::SinglePlayer,
+            TrackScale::Half,
+            63,
+            10.0,
+        ),
+        (
+            "27-multi-player",
+            TonverkMachine::MultiPlayer { mapping: Some(3) },
+            TrackScale::Half,
+            63,
+            10.0,
+        ),
+        (
+            "28-multi-change",
+            TonverkMachine::MultiPlayer { mapping: Some(5) },
+            TrackScale::Half,
+            63,
+            10.0,
+        ),
+    ] {
+        let p = preview(
+            &std::fs::read_to_string(format!(
+                "../protocol/tests/fixtures/tonverk-os151-controlled/{file}.json"
+            ))
+            .unwrap(),
+        );
+        let t = p.patterns()[&2].pattern.track(7).unwrap();
+        let tv = t.tonverk.as_ref().unwrap();
+        assert_eq!(tv.machine, machine);
+        assert_eq!(tv.kit_id, Some(2));
+        assert_eq!(t.scale, speed);
+        let n = &t.notes[20];
+        assert_eq!((n.step, n.micro, n.pitch), (2.0, 5.0 / 120.0, 60));
+        let src = &n.source.as_ref().unwrap().event;
+        assert_eq!((src.schedule_ticks, src.group), (245, Some(2)));
+        let pan = src.group_modifier.as_ref().unwrap().pan_raw.unwrap();
+        assert_eq!(pan.to_bits(), 0x3f418306);
+        assert_eq!(tv.lock_trigs.len(), 1);
+        let lock = tv.lock_trigs[0].source.as_ref().unwrap();
+        assert_eq!((lock.event_id, lock.group), (21, Some(3)));
+        assert_eq!(lock.group_modifier.as_ref().unwrap().pan_raw, Some(pan));
+        if velocity != 0 {
+            let n = &t.notes[21];
+            let src = n.source.as_ref().unwrap();
+            assert_eq!((n.velocity, n.len), (velocity, len));
+            assert_eq!((src.duration_ticks, src.velocity_raw), (None, None));
+            assert_eq!(
+                src.event.group_modifier.as_ref().unwrap().duration_raw,
+                Some(len as f32 / 4.0)
+            );
+        }
+    }
+    let p = preview(include_str!(
+        "../../../protocol/tests/fixtures/tonverk-os151-controlled/16-lock.json"
+    ));
+    let lock = &p.patterns()[&2]
+        .pattern
+        .track(7)
+        .unwrap()
+        .tonverk
+        .as_ref()
+        .unwrap()
+        .lock_trigs[0];
+    assert!(lock.source.as_ref().unwrap().group_modifier.is_none());
+}
+
+#[test]
+fn unknown_machine_retains_boundary_and_does_not_turn_modifiers_into_notes() {
+    let p = preview(ORIGINAL);
+    assert_eq!(p.coverage.total(), 51);
+    assert_eq!(p.coverage.retained_only, 3); // Chirp selector omitted in this subset.
+    assert_eq!(p.coverage.locks, 2);
+    let mut s = Session::default();
+    let id = s.add_device(Device::new("TV", &TONVERK, 2));
+    p.apply(&mut s, id, &BTreeMap::from([(0, PatternRef::new(0, 1))]))
+        .unwrap();
+    let s = Project::from_json(&Project::new(s).to_json().unwrap())
+        .unwrap()
+        .session;
+    let lane = s
+        .lane(LaneAddress {
+            device: id,
+            pattern: PatternRef::new(0, 1),
+            parent: 1,
+            lane: LaneKind::Main,
+        })
+        .unwrap();
+    assert!(lane.parent.mute);
+    assert!(matches!(
+        lane.parent.tonverk.as_ref().unwrap().machine,
+        TonverkMachine::Unknown { selector: None }
+    ));
+    assert_eq!(lane.parent.length_steps, 128);
+    let n = lane.out_of_loop().next().unwrap();
+    assert_eq!(n.step, 128.0);
+    let src = &n.source.as_ref().unwrap().event;
+    assert_eq!(src.schedule_ticks, 15360);
+    assert_eq!(
+        src.group_modifier.as_ref().unwrap().duration_raw,
+        Some(16.0)
+    );
+    assert_eq!(n.len, 64.0);
+    assert_eq!(p.coverage.duration_placeholders, 0);
+    assert_eq!(
+        s.tonverk_sources.values().next().unwrap().as_ref(),
+        &Snapshot::from_json(ORIGINAL).unwrap()
+    );
+}
+
+#[test]
+fn held_velocities_keep_distinct_source_bytes_for_the_same_display_value() {
+    let baseline = preview(BASELINE);
+    let edited = preview(LEN64);
+    for (capture, changed) in [(&baseline, false), (&edited, true)] {
+        let children = capture.patterns()[&0]
+            .pattern
+            .track(0)
+            .unwrap()
+            .children()
+            .unwrap();
+        assert_eq!(capture.coverage.velocity_placeholders, 0);
+        for (child, step, id, original, display, edited_raw) in [
+            (3, 1, 27, 172, 86, 129),
+            (3, 13, 33, 175, 87, 129),
+            (5, 3, 43, 174, 87, 129),
+            (5, 11, 45, 177, 88, 128),
+            (8, 3, 83, 145, 72, 129),
+        ] {
+            let note = children[child - 1]
+                .notes
+                .iter()
+                .find(|n| n.step == f64::from(step - 1))
+                .unwrap();
+            let src = note.source.as_ref().unwrap();
+            assert_eq!(src.event.event_id, id);
+            assert_eq!(
+                src.velocity_raw,
+                Some(if changed { edited_raw } else { original })
+            );
+            assert_eq!(note.velocity, if changed { 64 } else { display });
+        }
+    }
+}
+
+#[test]
+fn finite_length_does_not_infer_a_machine_or_convert_a_lock_into_a_note() {
+    let p = preview(LEN64);
+    let pattern = &p.patterns()[&0].pattern;
+    assert_eq!(p.coverage.duration_placeholders, 0);
+    for (index, step) in [(1, 128.0), (3, 0.0)] {
+        let t = pattern.track(index).unwrap();
+        assert!(t.mute);
+        assert_eq!(
+            t.tonverk.as_ref().unwrap().machine,
+            TonverkMachine::Unknown { selector: None }
+        );
+        let n = t.notes.iter().find(|n| n.step == step).unwrap();
+        assert_eq!(n.len, 64.0);
+        let src = n.source.as_ref().unwrap();
+        assert_eq!(src.duration_ticks, None);
+        assert_eq!(
+            src.event.group_modifier.as_ref().unwrap().duration_raw,
+            Some(16.0)
+        );
+    }
+    let t2 = pattern.track(1).unwrap();
+    assert_eq!(t2.notes.len(), 2);
+    let locks = &t2.tonverk.as_ref().unwrap().lock_trigs;
+    assert_eq!(locks.len(), 1);
+    assert_eq!(locks[0].step, 64.0);
+    assert_eq!(
+        locks[0]
+            .source
+            .as_ref()
+            .unwrap()
+            .group_modifier
+            .as_ref()
+            .unwrap()
+            .duration_raw,
+        Some(16.0)
+    );
+
+    for (text, machine) in [
+        (
+            include_str!("../../../protocol/tests/fixtures/tonverk-os151-p2/42-t2-multi.json"),
+            TonverkMachine::MultiPlayer { mapping: Some(5) },
+        ),
+        (
+            include_str!("../../../protocol/tests/fixtures/tonverk-os151-p2/43-t2-single.json"),
+            TonverkMachine::SinglePlayer,
+        ),
+    ] {
+        let p = preview(text);
+        let t = p.patterns()[&0].pattern.track(1).unwrap();
+        assert_eq!(t.tonverk.as_ref().unwrap().machine, machine);
+        assert_eq!(t.notes.iter().find(|n| n.step == 128.0).unwrap().len, 64.0);
+    }
+}
+
+#[test]
+fn unmeasured_neighbors_keep_raw_values_and_flag_both_placeholders() {
+    let p = modified(LEN64, |rows| {
+        for r in rows {
+            match r.key.as_str() {
+                "/project/data/sequences/00000/data/events/0000000027" => {
+                    r.value_hex.replace_range(12..14, "ad"); // 173, between 172 and 174.
+                }
+                "/project/data/sequences/00003/data/group_modifiers/00000" => {
+                    r.value_hex.replace_range(16..24, "01008041"); // One f32 above 16.
+                }
+                _ => {}
+            }
+        }
+    });
+    assert_eq!(p.coverage.velocity_placeholders, 1);
+    assert_eq!(p.coverage.duration_placeholders, 1);
+    let row = &p.patterns()[&0];
+    let notes = &row.pattern.track(0).unwrap().children().unwrap()[2].notes;
+    let n = notes.iter().find(|n| n.step == 0.0).unwrap();
+    assert_eq!(n.velocity, 100);
+    assert_eq!(n.source.as_ref().unwrap().velocity_raw, Some(173));
+    let n = &row.pattern.track(3).unwrap().notes[0];
+    assert_eq!(n.len, 1.0);
+    assert_eq!(
+        n.source
+            .as_ref()
+            .unwrap()
+            .event
+            .group_modifier
+            .as_ref()
+            .unwrap()
+            .duration_raw,
+        Some(f32::from_bits(16.0_f32.to_bits() + 1))
+    );
+    assert!(row
+        .diagnostics
+        .iter()
+        .any(|d| d.contains("unresolved duration")));
+    assert!(row.diagnostics.iter().any(|d| d.contains("raw byte 173")));
+}
+
+#[test]
+fn chirp_grid_candidates_require_a_known_subtracks_parent() {
+    // Supply only the missing selector from the full capture. No extra event.
+    let p = modified(ORIGINAL, |rows| {
+        for (field, value) in [
+            ("tag", "4e6f64655072657365745633"),
+            ("data/parameters/00000", "00000040"),
+        ] {
+            rows.push(RawRecord {
+                key: format!("/project/data/kits/00000/data/presets/00304/{field}"),
+                value_hex: value.into(),
+            });
+        }
+    });
+    let t = p.patterns()[&0].pattern.track(2).unwrap();
+    assert_eq!(t.note_count(), 3);
+    for (i, step) in [(4, 8.0), (6, 20.0), (7, 24.0)] {
+        let n = &t.children().unwrap()[i].notes[0];
+        assert_eq!(n.step, step);
+        let src = n.source.as_ref().unwrap();
+        assert_eq!(src.explicit_pitch, None);
+        assert_eq!(src.modifier_pitch_candidate, Some(TRIGGER_PITCHES[i]));
+        assert_eq!(src.event.event_modifier_id, Some(src.event.event_id));
+    }
+}
+
+#[test]
+fn malformed_or_conflicting_data_stays_in_the_source() {
+    for (suffix, hex) in [
+        ("events/0000000020", "ff"),
+        ("events/0000000020", "020200013d017f0106d005"),
+        ("ticks/0000000720", "02021414"),
+        ("ticks/0000000720", "0200"),
+    ] {
+        let p = modified(LAST, |rows| {
+            rows.iter_mut()
+                .find(|r| r.key.ends_with(suffix))
+                .unwrap()
+                .value_hex = hex.into()
+        });
+        assert_eq!(p.coverage.total(), 22);
+        assert_eq!(p.coverage.retained_only, 1);
+        assert_eq!(p.patterns()[&1].pattern.track(7).unwrap().note_count(), 21);
+        assert!(p.patterns()[&1]
+            .diagnostics
+            .iter()
+            .any(|d| d.contains("E20")));
+    }
+    let shared = modified(LAST, |rows| {
+        let mut duplicate = rows
+            .iter()
+            .find(|r| r.key.ends_with("tracks/00007"))
+            .unwrap()
+            .clone();
+        duplicate.key = duplicate.key.replace("00007", "00005");
+        rows.push(duplicate);
+    });
+    assert_eq!(shared.coverage.retained_only, 22);
+    assert!(!shared.patterns()[&1].eligible);
+    assert!(Preview::new("future", Arc::new(Snapshot::from_records(vec![]).unwrap())).is_err());
+}
+
+#[test]
+fn validation_catches_stale_targets_and_preserves_every_other_slot_and_device() {
+    let p = preview(include_str!(
+        "../../../protocol/tests/fixtures/tonverk-os151-controlled/11-pattern-a03.json"
+    ));
+    let mut s = digi_core::two_box_session();
+    s.add_device(Device::new("A4", &A4, 2));
+    s.add_device(Device::new("Syntakt", &SYNTAKT, 2));
+    s.tonverk_kit = Some(Arc::new(KitDraft::default()));
+    let id = s.add_device(Device::new("Offline", &TONVERK, 4));
+    let dest = |i| PatternRef::new(0, i);
+    let slots = BTreeMap::from([(0, dest(1)), (1, dest(2))]);
+    assert!(p.validate(&s, id, &slots).is_ok());
+    s.device_mut(id)
+        .unwrap()
+        .pattern_mut(2)
+        .unwrap()
+        .track_mut(0)
+        .unwrap()
+        .channel = 12;
+    let before = s.clone();
+    assert!(!free_slots(s.device(id).unwrap()).contains(&dest(2)));
+    for (device, bad) in [
+        (id, slots),
+        (id, BTreeMap::from([(0, dest(0)), (1, dest(0))])),
+        (id, BTreeMap::from([(0, dest(9))])),
+        (s.devices[0].id, BTreeMap::from([(0, dest(1))])),
+    ] {
+        assert!(p.apply(&mut s, device, &bad).is_err());
+        assert_eq!(s, before);
+    }
+    p.apply(&mut s, id, &BTreeMap::from([(1, dest(1))]))
+        .unwrap();
+    p.apply(&mut s, id, &BTreeMap::from([(1, dest(3))]))
+        .unwrap();
+    assert_eq!(s.tonverk_sources.len(), 1);
+    let d = s.device(id).unwrap();
+    let note = |slot| {
+        &d.pattern(slot)
+            .unwrap()
+            .track(7)
+            .unwrap()
+            .children()
+            .unwrap()[0]
+            .notes[0]
+    };
+    assert_ne!(note(1).id, note(3).id);
+    assert_eq!(note(1).source, note(3).source);
+    assert_eq!(s.scenes, before.scenes);
+    assert_eq!(s.tonverk_kit, before.tonverk_kit);
+    assert_eq!(s.devices[..4], before.devices[..4]);
+    let json = Project::new(s).to_json().unwrap();
+    assert!(Project::from_json(&json.replacen("\"format\":3", "\"format\":1", 1)).is_err());
+    assert!(
+        Project::from_json(&json.replacen("50726f6a656374563139", "50726f6a656374563138", 1))
+            .is_err()
+    );
+}
+
+#[test]
+fn conflicting_group_and_event_values_never_acquire_a_precedence_rule() {
+    let p = modified(
+        include_str!("../../../protocol/tests/fixtures/tonverk-os151-controlled/25-length10.json"),
+        |rows| {
+            // Add an independently observed event duration and velocity to the group-edited note.
+            rows.iter_mut()
+                .find(|r| r.key.ends_with("events/0000000022"))
+                .unwrap()
+                .value_hex = "020201b009013e01810104e003".into();
+        },
+    );
+    let row = &p.patterns()[&2];
+    let n = &row.pattern.track(7).unwrap().notes[21];
+    assert_eq!((n.velocity, n.len), (100, 1.0));
+    assert_eq!(
+        (
+            p.coverage.velocity_placeholders,
+            p.coverage.duration_placeholders
+        ),
+        (1, 1)
+    );
+    let src = n.source.as_ref().unwrap();
+    assert_eq!(
+        (src.velocity_raw, src.duration_ticks),
+        (Some(129), Some(1200))
+    );
+    let group = src.event.group_modifier.as_ref().unwrap();
+    assert_eq!(group.duration_raw, Some(2.5));
+    assert_eq!(group.velocity_raw.unwrap().to_bits(), 0x3efeff01);
+}
+
+#[test]
+fn unknown_kit_and_unrepresentable_positions_remain_distinct_from_an_empty_pattern() {
+    let p = modified(LAST, |rows| {
+        rows.iter_mut()
+            .find(|r| r.key.ends_with("kits/00001/tag"))
+            .unwrap()
+            .value_hex = "ff".into();
+        // Schedule E20 at tick 30720, first tick outside the entire editor.
+        rows.iter_mut()
+            .find(|r| r.key.ends_with("events/0000000020"))
+            .unwrap()
+            .value_hex = "0202000147017f010680f001".into();
+        let tick = rows
+            .iter_mut()
+            .find(|r| r.key.ends_with("ticks/0000000720"))
+            .unwrap();
+        tick.key = tick.key.replace("0000000720", "0000030720");
+    });
+    let row = &p.patterns()[&1];
+    assert_eq!(row.coverage.total(), 22);
+    assert_eq!(row.coverage.retained_only, 1);
+    assert_eq!(row.coverage.outside_loop, 1);
+    assert!(row
+        .diagnostics
+        .iter()
+        .any(|s| s.contains("30720") && s.contains("256-step")));
+    let t = row.pattern.track(7).unwrap();
+    assert!(t.mute);
+    assert_eq!(t.tonverk.as_ref().unwrap().kit_id, None);
+    assert!(t.children().is_none());
+    assert_eq!(t.notes.len(), 21);
+}

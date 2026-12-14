@@ -1,0 +1,210 @@
+[
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/bpm",
+    "value_hex": "80700000"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/change_quantization",
+    "value_hex": "003c0000"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/global_quantization_depth",
+    "value_hex": "00"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/name",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/page_mode/data/tag",
+    "value_hex": "547261636b"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/page_mode/tag",
+    "value_hex": "506167654d6f64655631"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/pattern_length",
+    "value_hex": "000f0000"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/reset_length/data/data",
+    "value_hex": "003c0000"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/reset_length/data/tag",
+    "value_hex": "46696e697465"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/reset_length/tag",
+    "value_hex": "4c656e6774685631"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/scale_config/data/chord_form/data/tag",
+    "value_hex": "4f6e65546872656546697665"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/scale_config/data/chord_form/tag",
+    "value_hex": "43686f7264466f726d5631"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/scale_config/data/chord_mode/data/tag",
+    "value_hex": "4f6666"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/scale_config/data/chord_mode/tag",
+    "value_hex": "43686f72644d6f64655631"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/scale_config/data/chord_pattern/data/tag",
+    "value_hex": "4d616a6f72"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/scale_config/data/chord_pattern/tag",
+    "value_hex": "43686f72645061747465726e5631"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/scale_config/data/note_input_behavior/data/tag",
+    "value_hex": "4f6666"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/scale_config/data/note_input_behavior/tag",
+    "value_hex": "4e6f7465496e7075744265686176696f725632"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/scale_config/data/root/data/note",
+    "value_hex": "00"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/scale_config/data/root/tag",
+    "value_hex": "4d75736963616c5363616c65526f6f745631"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/scale_config/data/scale/data/tag",
+    "value_hex": "41656f6c69616e"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/scale_config/data/scale/tag",
+    "value_hex": "4d75736963616c5363616c655631"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/scale_config/tag",
+    "value_hex": "4d75736963616c5363616c65436f6e66696775726174696f6e5633"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/swing",
+    "value_hex": "37"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/tempo_scale/data/denom",
+    "value_hex": "01"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/tempo_scale/data/numer",
+    "value_hex": "01"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/data/tempo_scale/tag",
+    "value_hex": "5363616c655631"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/metadata/tag",
+    "value_hex": "5061747465726e4d657461646174615632"
+  },
+  {
+    "key": "/project/data/patterns/00000/data/tracks/00007",
+    "value_hex": "0201010100136269747665633a3a6f726465723a3a4c7362300800800200000000000000000000000000000000000000000000000000000000000000000101007807"
+  },
+  {
+    "key": "/project/data/patterns/00000/tag",
+    "value_hex": "5061747465726e5632"
+  },
+  {
+    "key": "/project/data/sequences/00007/data/bpm",
+    "value_hex": "80700000"
+  },
+  {
+    "key": "/project/data/sequences/00007/data/default_chance/data/value",
+    "value_hex": "64"
+  },
+  {
+    "key": "/project/data/sequences/00007/data/default_chance/tag",
+    "value_hex": "4368616e63655631"
+  },
+  {
+    "key": "/project/data/sequences/00007/data/default_note",
+    "value_hex": "3c"
+  },
+  {
+    "key": "/project/data/sequences/00007/data/default_note_duration",
+    "value_hex": "e0010000"
+  },
+  {
+    "key": "/project/data/sequences/00007/data/default_note_repeat_enabled",
+    "value_hex": "00"
+  },
+  {
+    "key": "/project/data/sequences/00007/data/default_note_repeat_euclidean_density",
+    "value_hex": "08"
+  },
+  {
+    "key": "/project/data/sequences/00007/data/default_note_repeat_euclidean_length",
+    "value_hex": "08"
+  },
+  {
+    "key": "/project/data/sequences/00007/data/default_note_repeat_time",
+    "value_hex": "3c000000"
+  },
+  {
+    "key": "/project/data/sequences/00007/data/default_note_repeat_velocity",
+    "value_hex": "00"
+  },
+  {
+    "key": "/project/data/sequences/00007/data/default_velocity",
+    "value_hex": "c9"
+  },
+  {
+    "key": "/project/data/sequences/00007/data/event_modifiers",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00007/data/events",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00007/data/events/0000000000",
+    "value_hex": "020200013c00010000"
+  },
+  {
+    "key": "/project/data/sequences/00007/data/group_modifiers",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00007/data/length",
+    "value_hex": "000f0000"
+  },
+  {
+    "key": "/project/data/sequences/00007/data/pitch_modifiers",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00007/data/tick_modifiers",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00007/data/ticks",
+    "value_hex": ""
+  },
+  {
+    "key": "/project/data/sequences/00007/data/ticks/0000000000",
+    "value_hex": "020100"
+  },
+  {
+    "key": "/project/data/sequences/00007/tag",
+    "value_hex": "53657175656e63655633"
+  },
+  {
+    "key": "/project/tag",
+    "value_hex": "50726f6a656374563139"
+  }
+]

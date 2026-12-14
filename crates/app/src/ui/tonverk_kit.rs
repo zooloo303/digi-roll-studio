@@ -40,6 +40,13 @@ impl Default for KitPanel {
 }
 
 impl KitPanel {
+    pub(super) fn focus_slot(&mut self, slot: usize) {
+        if self.slot != slot && slot < DRUM_PITCHES.len() {
+            self.slot = slot;
+            self.layer = 0;
+        }
+    }
+
     /// Returns a changed draft only. The shell owns persistence and undo.
     pub fn ui(&mut self, ui: &mut Ui, current: Option<&Arc<KitDraft>>) -> Option<Arc<KitDraft>> {
         ui.scope(|ui| {
@@ -315,8 +322,7 @@ impl KitPanel {
                     .on_hover_text(format!("MIDI note {pitch}"))
                     .clicked()
                     {
-                        self.slot = slot;
-                        self.layer = 0;
+                        self.focus_slot(slot);
                     }
                     if (slot + 1) % columns == 0 {
                         ui.end_row();

@@ -9,8 +9,10 @@ Completed on `codex/tonverk-kit-builder`: offline layered drum-kit import/export
 all five round-robin choices, draggable velocity bands, session persistence and
 Undo/Redo, plus MIDI-only Tonverk connection and verified note playback.
 DRS export → Tonverk load/export → DRS import/re-export passed for the diagnostic
-kit on OS 1.5.1. Saved-project pattern import, 256-step editing, parent-scoped
-Subtracks lanes and live pattern access remain unimplemented.
+kit on OS 1.5.1. The project-import branch subsequently added saved-project
+import, 256-step editing, parent-scoped Drum Steps and addressed MIDI playback
+and recording. [P3 offline verification](TONVERK-STATUS.md) describes the
+remaining hardware checks. Live pattern access is still unresolved.
 
 ## Agreed implementation baseline — 2026-12-11
 

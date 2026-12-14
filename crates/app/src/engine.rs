@@ -20,7 +20,7 @@ use digi_core::Session;
 use digi_engine::event::{MidiMsg, PortId, PortTable};
 use digi_engine::scheduler::{intern_ports, Scheduler};
 use digi_engine::sink::MidirSink;
-use digi_engine::transport::{PortSink, Transport, TransportCommand, TransportState};
+use digi_engine::transport::{MonitorRoute, PortSink, Transport, TransportCommand, TransportState};
 use digi_midi::live_input::{LiveEvent, LiveInput};
 use digi_midi::PortBinding;
 
@@ -112,7 +112,7 @@ pub struct EngineLink {
     input_failure: Option<String>,
     /// Placed events coming back from the engine thread. `None` until the first
     /// rebuild; replaced by every one after it.
-    placed_rx: Option<Receiver<PlacedEvent>>,
+    placed_rx: Option<Receiver<(digi_core::LaneAddress, PlacedEvent)>>,
     /// The track thru is echoing to, as a *selection* rather than as a resolved
     /// `(PortId, u8)`.
     ///
@@ -123,9 +123,9 @@ pub struct EngineLink {
     /// selection and resolving it again is the same discipline `scheduler::prepare`
     /// keeps for the cursors.
     monitor_track: Option<(DeviceId, usize)>,
-    /// The last resolved pair actually sent, so the per-frame re-send in
+    /// The last resolved route actually sent, so the per-frame re-send in
     /// `Recorder::tick` costs a comparison rather than a command.
-    monitor_sent: Option<(PortId, u8)>,
+    monitor_sent: Option<MonitorRoute>,
     armed: bool,
     record_target: Option<(DeviceId, usize)>,
     quantize: bool,
@@ -439,9 +439,19 @@ impl EngineLink {
     /// Resolve [`Self::monitor_track`] against the table as it now stands, and
     /// send it if it differs from what the thread was last told.
     fn push_monitor(&mut self, session: &Session) {
-        let resolved = self
-            .monitor_track
-            .and_then(|(device, track)| self.resolve_track_port(session, device, track));
+        let resolved = self.monitor_track.and_then(|(device, track)| {
+            let (port, channel) = self.resolve_track_port(session, device, track)?;
+            let nested = session
+                .current_pattern(device)?
+                .track(track)?
+                .children()
+                .is_some();
+            Some(MonitorRoute {
+                port,
+                channel,
+                drum_parent: nested.then_some((device, track)),
+            })
+        });
         if resolved == self.monitor_sent {
             return;
         }
@@ -451,7 +461,7 @@ impl EngineLink {
 
     /// Where thru is pointed right now, as the engine has been told it.
     pub fn monitor(&self) -> Option<(PortId, u8)> {
-        self.monitor_sent
+        self.monitor_sent.map(|route| (route.port, route.channel))
     }
 
     /// Arm or disarm, name the track a take lands on, and set QUANTIZE.
@@ -483,10 +493,17 @@ impl EngineLink {
     /// `out` is the caller's, reused frame to frame, so a take that is running
     /// costs no allocation on the UI thread either.
     pub fn drain_placed(&mut self, out: &mut Vec<PlacedEvent>) {
+        self.drain_recording(|(_, event)| out.push(event));
+    }
+
+    pub(crate) fn drain_recording(
+        &mut self,
+        mut accept: impl FnMut((digi_core::LaneAddress, PlacedEvent)),
+    ) {
         let Some(rx) = &self.placed_rx else { return };
         loop {
             match rx.try_recv() {
-                Ok(event) => out.push(event),
+                Ok(event) => accept(event),
                 // Disconnected means the thread has gone and a rebuild is about
                 // to replace this receiver. Nothing more will arrive on it, and
                 // that is not an error.

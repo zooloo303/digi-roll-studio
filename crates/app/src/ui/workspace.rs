@@ -42,6 +42,19 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    /// Kit Builder focus follows the row. The standalone draft stays independent.
+    pub fn kit_slot(&self) -> usize {
+        self.drums.child
+    }
+
+    pub fn focus_kit_slot(&mut self, slot: usize, roll: &mut PianoRoll) {
+        if slot < digi_core::lanes::CHILDREN && self.drums.child != slot {
+            self.cancel_gesture();
+            self.drums.child = slot;
+            roll.clear_selection();
+        }
+    }
+
     pub fn cancel_gesture(&mut self) {
         self.drums.cancel_gesture();
     }
@@ -88,25 +101,40 @@ impl Workspace {
         );
         ui.separator();
 
-        if let Some(device) = session.devices.get(selection.device) {
-            if selection.track >= device.model.note_tracks {
-                ui.label("Bus, send and mix-track editing is not available for this device yet. Select an audio track (1–8).");
-                return edited;
-            }
-            if device.model.key == "TV" {
-                ui.weak("Tonverk MIDI · DRS notes only (up to 128 steps). Hardware patterns and subtrack lanes have not been imported. For a loaded Subtracks kit, trigger notes are C4, D4, E4, F4, G4, A4, B4, C5 (60, 62, 64, 65, 67, 69, 71, 72). Drum Steps currently shows parent tracks.");
-            }
+        if session
+            .devices
+            .get(selection.device)
+            .is_some_and(|device| selection.track >= device.model.note_tracks)
+        {
+            self.cancel_gesture();
+            ui.weak("Select T1–T8");
+            return edited;
         }
 
+        // A drum parent always opens its children. Retain the user's editor
+        // preference for ordinary pitched tracks when leaving that parent.
+        let nested = tracks::track(session, *selection).is_some_and(|t| t.children().is_some());
         let old_view = self.view;
+        // Keep the grid in place across the first hit of a paint gesture.
+        let mut view = if nested {
+            EditorView::DrumSteps
+        } else {
+            self.view
+        };
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.view, EditorView::PianoRoll, "PIANO ROLL");
-            ui.selectable_value(&mut self.view, EditorView::DrumSteps, "DRUM STEPS");
+            ui.add_enabled_ui(!nested, |ui| {
+                ui.selectable_value(&mut view, EditorView::PianoRoll, "PIANO ROLL")
+                    .on_disabled_hover_text("Subtracks use Drum Steps");
+            });
+            ui.selectable_value(&mut view, EditorView::DrumSteps, "DRUM STEPS");
         });
+        if !nested {
+            self.view = view;
+        }
         if self.view != old_view {
             self.cancel_gesture();
         }
-        if self.view == EditorView::DrumSteps {
+        if nested || self.view == EditorView::DrumSteps {
             edited |= self.drums.ui(
                 ui,
                 session,
@@ -158,10 +186,97 @@ impl Workspace {
     }
 }
 
-// **No tests here any more, and that is the change rather than an omission.**
-// The two that were here proved `panes()` — the width split between the track
-// lanes and the floating scenes block — divided the centre column exactly and
-// never starved either side. There is no split left to prove: the lanes take
-// `ui.available_width()` and the scenes went to the transport bar, whose own
-// pure pieces (`beat_of_bar`, `readout_segments`, `meter_lit`, `clock_label`)
-// carry their own tests. Everything else in this file is a draw call.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use digi_core::{device::TONVERK, Device, TonverkTrack};
+    use eframe::egui;
+
+    #[test]
+    fn track_selection_opens_eight_children_and_preserves_piano_roll_preference() {
+        let mut session = Session::default();
+        let mut device = Device::new("TV", &TONVERK, 1);
+        let p = device.pattern_mut(0).unwrap();
+        for i in [0, 7] {
+            p.track_mut(i).unwrap().tonverk = Some(Box::new(TonverkTrack::subtracks(None)));
+        }
+        session.add_device(device);
+        let saved = session.clone();
+        let mut ws = Workspace::default();
+        let mut roll = PianoRoll::default();
+        let mut engine = EngineLink::with_sinks(Box::new(|_| panic!("no ports in UI test")));
+        let ctx = egui::Context::default();
+        let mut selection = Selection {
+            device: 0,
+            track: 1,
+        };
+        let mut draw = |selection: &mut Selection, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(1100.0, 840.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| assert!(!ws.ui(ui, &mut session, &mut engine, selection, &mut roll, false)),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let mut frame = draw(&mut selection, vec![]);
+        for label in ["DRUM STEPS", "PIANO ROLL"] {
+            let pos = frame
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => {
+                        Some(t.pos + t.galley.size() * 0.5)
+                    }
+                    _ => None,
+                })
+                .expect("visible editor tab");
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            };
+            draw(
+                &mut selection,
+                vec![egui::Event::PointerMoved(pos), button(true)],
+            );
+            draw(&mut selection, vec![button(false)]);
+            frame = draw(&mut selection, vec![]);
+            let labels: Vec<_> = frame
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text()),
+                    _ => None,
+                })
+                .collect();
+            assert!(!labels
+                .iter()
+                .any(|l| l.contains("Create eight") || *l == "DRUM PARENT"));
+            assert_eq!(labels.contains(&"S1   C5"), label == "DRUM STEPS");
+            assert_eq!(labels.contains(&"S8   C6"), label == "DRUM STEPS");
+        }
+        for parent in [7, 0] {
+            selection.track = parent;
+            draw(&mut selection, vec![]);
+            assert_eq!(
+                ctx.read_response(egui::Id::new("digi-drum-grid"))
+                    .unwrap()
+                    .rect
+                    .height(),
+                240.0
+            );
+        }
+        selection.track = 1;
+        draw(&mut selection, vec![]);
+        assert_eq!(ws.view, EditorView::PianoRoll);
+        assert_eq!(session, saved);
+    }
+}

@@ -18,7 +18,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::device::DeviceModel;
 
+/// Legacy studio storage width, including historically padded 64-step lanes.
 pub const PLOCK_STEPS: usize = 128;
+pub const TONVERK_STEPS: u16 = 256;
 
 /// Note ids are unique within a process, not within a project file. They exist
 /// so the UI can name a note across a drag; nothing persists a reference to one.
@@ -31,6 +33,8 @@ fn next_note_id() -> u32 {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Note {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Arc<crate::lanes::NoteSource>>,
     pub id: u32,
     pub step: f64,
     pub pitch: u8,
@@ -51,6 +55,7 @@ pub struct Note {
 impl Note {
     pub fn new(step: f64, pitch: u8, len: f64, velocity: u8, micro: f64) -> Self {
         Self {
+            source: None,
             id: next_note_id(),
             step,
             pitch,
@@ -61,6 +66,10 @@ impl Note {
             fill: None,
             cond: None,
         }
+    }
+
+    pub(crate) fn reserve_past(highest: u32) {
+        NEXT_NOTE_ID.fetch_max(highest.saturating_add(1), std::sync::atomic::Ordering::Relaxed);
     }
 
     /// A fresh identity for a note that was copied. Paste, alt-drag and undo all
@@ -139,10 +148,14 @@ impl PLockLane {
         if name.is_none() && param_id.is_none() {
             return Err(ModelError::NamelessPLockLane);
         }
-        let mut v = vec![None; PLOCK_STEPS];
-        for (i, val) in values.into_iter().enumerate().take(PLOCK_STEPS) {
-            v[i] = val;
+        let capacity = device_kind.as_deref()
+            .and_then(crate::device::model_for_key)
+            .map_or(PLOCK_STEPS, DeviceModel::plock_capacity);
+        if values.len() > capacity {
+            return Err(ModelError::LaneTooLong { found: values.len(), capacity });
         }
+        let mut v = values;
+        v.resize(capacity, None);
         Ok(Self {
             name,
             param_id,
@@ -262,6 +275,9 @@ impl TrackScale {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
+    /// Absent on legacy tracks, including MIDI-only Tonverk sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tonverk: Option<Box<crate::lanes::TonverkTrack>>,
     pub name: String,
     /// Per track, which is what makes polymeter real: tracks wrap independently,
     /// exactly as they do on the box.
@@ -401,6 +417,7 @@ pub struct TrackPatch {
 impl Track {
     pub fn new(index: usize, kind: TrackKind) -> Self {
         Self {
+            tonverk: None,
             name: format!("T{}", index + 1),
             length_steps: 16,
             scale: TrackScale::One,
@@ -462,6 +479,8 @@ impl Source {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pattern {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tonverk_origin: Option<crate::tonverk_import::Origin>,
     pub name: String,
     /// 50..=80, as the box stores it.
     pub swing: u8,
@@ -500,6 +519,7 @@ impl Pattern {
             })
             .collect();
         Self {
+            tonverk_origin: None,
             name: String::from("Pattern"),
             swing: 50,
             tracks,
@@ -531,11 +551,12 @@ impl Pattern {
     /// only, so this is the definition of "free" it refuses to overwrite
     /// without being told to.
     pub fn is_blank(&self) -> bool {
-        self.source.is_none()
+        self.tonverk_origin.is_none()
+            && self.source.is_none()
             && self
                 .tracks
                 .iter()
-                .all(|t| t.notes.is_empty() && t.plocks.is_empty())
+                .all(|t| t.tonverk.is_none() && t.notes.is_empty() && t.plocks.is_empty())
     }
 
     /// Whether this pattern still matches the model it claims to belong to. A
@@ -549,6 +570,8 @@ impl Pattern {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelError {
     NamelessPLockLane,
+    LaneTooLong { found: usize, capacity: usize },
+    InvalidLane { track: usize, reason: &'static str },
     /// A pattern carried a different number of tracks than its device model
     /// says the box has.
     TrackCountMismatch {
@@ -557,12 +580,15 @@ pub enum ModelError {
         expected: usize,
         found: usize,
     },
+    InvalidSnapshot(String),
     UnknownModel(String),
 }
 
 impl std::fmt::Display for ModelError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::LaneTooLong { found, capacity } => write!(f, "p-lock lane has {found} steps, capacity is {capacity}"),
+            Self::InvalidLane { track, reason } => write!(f, "track {}: {reason}", track + 1),
             Self::NamelessPLockLane => {
                 write!(
                     f,
@@ -579,6 +605,7 @@ impl std::fmt::Display for ModelError {
                 "device {device:?} is a {model_key}, which has {expected} tracks, \
                  but a pattern carries {found}"
             ),
+            Self::InvalidSnapshot(reason) => write!(f, "Invalid Tonverk source — {reason}"),
             Self::UnknownModel(key) => write!(f, "no device model named {key:?}"),
         }
     }

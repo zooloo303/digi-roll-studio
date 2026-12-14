@@ -1,0 +1,547 @@
+# Tonverk saved-project inspection — 2026-12-11
+
+Research follow-up to merged PR #16, separate from its kit-builder implementation.
+A read-only record decoder and inventory command are now implemented; no app
+importer or 256-step editor has been added. Multisample authoring
+remains in the separate `TONVERK-MULTISAMPLE-PLAN.md` proposal.
+
+## Decoder milestone
+
+Branch `codex/tonverk-project-import` starts from PR #16's merge `0785d03`.
+`digi_protocol::tonverk_project::Snapshot` retains complete raw records while
+producing a version-gated partial inventory with explicit candidate associations.
+The command-line inspector shows raw ticks, event/sequence references and
+diagnostics without creating a DRS session or touching MIDI. The isolated Python
+database bridge reads only a temporary copy and records source hashes. See
+[reader usage and limits](tools/TONVERK-PROJECT-READER.md).
+
+The new extraction independently reproduced all 1,723 original records. The
+Rust inventory finds all 51 events, all 32 tick records, and the boundary event
+without loss; its candidate schedules agree with the tick keys. Original raw
+values and unknown modifiers remain intact. A curated native fixture and
+separately labelled synthetic corruption/256-step cases cover this foundation.
+Full native project import, reliable effective child assignment, editing and
+hardware-equivalent playback remain later gates.
+
+## Controlled track 8 captures
+
+Five fresh saves (`DRS Decode 00`–`04`) now provide native evidence beyond the
+initial snapshot. The user reported pattern **A01**, external Octatrack clock at
+**170 BPM**, and Page Autocopy during the length extension. The user subsequently
+confirmed track 8's separate SPEED setting is **1 (1×)**. Each complete saved folder
+was copied and hash-verified twice; the volume was safely ejected afterward.
+Local evidence: `local/tonverk-controlled-captures-20261211/`.
+
+- 00: 1,722 records, candidate sequence 7 empty. Differences from the historical
+  snapshot are preserved and are not treated as a controlled experiment.
+- 01: adding track 8/subtrack 1/step 1 adds sequence 7 event 0, explicit pitch 60
+  at tick 0, and its tick reference. Other differences are UI selection only.
+- 02: adding subtrack 2/step 2 adds event 1, explicit pitch 62 at tick 120, and
+  its tick reference. Only the selected-child UI field changes otherwise.
+- 03: setting track 8 length to 256 changes sequence 7 length from 3,840 to
+  **30,720**. Autocopy adds fourteen events/ticks, repeating the two notes every
+  3,840 ticks. Pattern metadata and the other sequences remain unchanged.
+- 04: four new notes, listed below, retain all sixteen earlier events. There
+  are twenty events and nineteen tick records: step 129 holds two children.
+
+| User-entered subtrack | Step | Explicit pitch | Raw tick | Event id |
+| --- | --- | --- | --- | --- |
+| 3 | 128 | 64 | 15,240 | 16 |
+| 4 | 129 | 65 | 15,360 | 17 |
+| 5 | 255 | 67 | 30,480 | 18 |
+| 6 | 256 | 69 | 30,600 | 19 |
+
+This establishes **120 ticks per step for this capture**, the six observed
+child pitches, and multiple children on the same parent sequence/tick. It does
+not establish speed scaling, arbitrary pitch overrides, other machine types,
+subtracks 7/8 or cross-pattern kit sharing. The group candidate equals the
+zero-based step in these unshifted notes; wider group semantics remain unknown.
+The historical sequence 1 event at its stored length is still retained and
+diagnosed, not explained or repaired by this experiment.
+
+Five unchanged structural subsets with source/fixture hashes are committed under
+`crates/protocol/tests/fixtures/tonverk-os151-controlled/`. Three regression tests
+cover checkpoint progression, native autocopy, and the four late-step notes with
+the shared tick at step 129. The decoder already handled these bytes without
+algorithm changes. App editing remains limited to 128 steps.
+
+### Pattern copy and instrument replacement: 05–06
+
+The user copied A01 to the unused A02 slot, saved `DRS Decode 05`, then changed
+only A02 track 8's Subtracks instrument and saved `DRS Decode 06`. Both complete
+eight-file databases were copied, hash-verified twice and extracted from private
+copies. The newly referenced instrument folder was also copied with verified
+hashes (14 files including its four WAVs, definition, draft, manifest and Apple
+metadata). Tonverk was safely ejected. Local evidence is in `05-pattern-copy/`
+and `06-instrument-change/` alongside the earlier captures.
+
+- **05:** 2,998 records. Copying adds 1,237 records and changes only the existing
+  master pattern id from 0 to 1. A02 is pattern 1 with kit 1 and sequences 16–31;
+  its track 8 references sequence **23**, whereas A01 track 8 still references
+  sequence **7**. Both have twenty events and nineteen ticks at length 30,720.
+  Their track 8 event/tick bytes match exactly after removing the sequence prefix.
+  All A01 pattern, kit and sequence records remain unchanged.
+- **06:** 3,003 records. The only existing record changed is kit 1 / node 804 /
+  parameter 168, f32 **4.0 → 0.0**. Mapping **0** is newly added and identifies
+  **DRS Modes and Boundaries**, plus four new sample references. Mapping zero is
+  therefore valid, not a missing/off sentinel. Both machine selectors stay 2.0;
+  kit 0's track 8 mapping stays 4. All patterns and sequences remain byte-identical
+  to 05, including both copies of the boundary notes.
+
+This is controlled evidence for the A01/A02 kit and sequence associations and
+the track 8 instrument selector in this ProjectV19 layout. It does not prove a
+general sequence-allocation formula, all pattern slots, other machine selectors,
+or effective pitch/modifier precedence. The full snapshots retain all mapping
+and asset bytes; the two 185-record test subsets omit personal mapping/sample
+bodies and contain only both pattern headers/track-8 records, both sequences,
+and each kit's track-8 selector fields. Two native regression tests cover the
+separate parents, copied notes, unchanged source kit, and valid mapping id zero.
+
+### Note velocity and duration: 07–08
+
+Fresh user confirmation: normal mode, stopped/not recording, `DRS Decode 06`
+on A02, unchanged since capture. The user set only track 8/subtrack 1/step 1 VEL
+to **64**, saved 07, then changed only that note's LEN from its default to **10**
+and saved 08. The user subsequently confirmed the default as **1/4 note**. Both eight-file
+projects (261,872 and 261,876 bytes) were copied and hash-verified twice before
+safe ejection. Both contain 3,003 logical records.
+
+- 06→07 changes only sequence 23/event 0, plus the selected page/subtrack UI.
+  The note's velocity override becomes raw **129**; its sequence default stays
+  raw 201. This single point does not establish a general MIDI conversion rule.
+- 07→08 changes exactly one record: sequence 23/event 0. The note record changes
+  from `020200013c0181010000` to `020201b009013c0181010000`. The optional field
+  immediately after the note variant becomes present with unsigned varint
+  `b0 09` = **1,200**, matching LEN 10 at 120 ticks per step/speed 1. Pitch 60,
+  velocity 129, group 0 and schedule 0 stay unchanged.
+- The saved sequence default duration remains **480 ticks**. The decoder keeps
+  this separate from the explicit override and leaves all other note duration
+  overrides absent. The user-confirmed quarter note agrees with 480 ticks at
+  this speed. Infinite/special values remain uninterpreted. A01, kit/mapping
+  records and every other note are intact.
+
+The decoder now recognizes the bounded optional duration field and exposes
+`duration_ticks` on note candidates plus `default_note_duration_ticks` on
+sequences. Unsupported option tags, truncated/overflowing/noncanonical varints,
+and trailing bytes still produce opaque events with exact raw bytes preserved.
+Two additional 185-record native subsets and three regression tests cover the
+velocity observation, explicit/default duration distinction and malformed input.
+Full velocity conversion and effective pitch/modifier precedence remain open.
+
+### Independent child velocities on one tick: 09–10
+
+The user reconfirmed normal mode, stopped/not recording, 08/A02 unchanged. At
+track 8 step 129 (page 9/trig 1), subtracks 1 and 4 already shared tick 15,360 and
+group candidate 128. The user set only subtrack 4 VEL to 127 and saved 09, then
+only subtrack 1 VEL to 1 and saved 10. Both complete eight-file projects were
+copied and hash-verified twice before safe ejection. Each has 3,004 records;
+project sizes are 261,902 and 261,903 bytes respectively.
+
+- 08→09 changes event **17** (pitch 65) to raw velocity **255**, preserving
+  event 8 (pitch 60) with no velocity override. One additional tick record at
+  tick **480** contains `0200`, an empty event list. Its cause is not inferred;
+  it is preserved and never treated as an extra note.
+- 09→10 changes only event **8** to raw velocity **2**, retaining event 17's
+  raw 255. Both keep their schedule, group and absent duration overrides.
+- The shared tick continues to reference `[8, 17]`. The earlier step-1 note
+  retains raw velocity 129 and duration 1,200. A01, kits/mappings, all other
+  notes and modifier collections remain unchanged. Each full capture still
+  contains 142 events; sequence 23 has twenty events and twenty tick records
+  (nineteen populated, one empty).
+
+Observed displayed/raw velocity pairs are now **1→2, 64→129, 127→255**. These
+exclude a universal `2 * displayed + 1` rule; they do not establish the full
+conversion or quantization behavior. Keep raw bytes. The two 186-record native
+fixture subsets and two tests verify independent child edits despite a shared
+tick/group, preservation of previous overrides, and the empty tick record.
+No production decoder change was needed for these captures.
+
+### A03 copy and Single Player selector: 11–12
+
+After fresh confirmation of unchanged 10/A02 in normal mode, stopped/not
+recording, the user copied A02 to A03 and saved 11, then selected Single Player
+on A03 track 8 and saved 12. Both full folders were copied and hash-verified
+twice before ejection: 11 has ten files/116,977 bytes, 12 has eight files/354,847
+bytes. Both extract to 4,241 logical records despite different database layouts.
+
+- 10→11 adds 1,237 records for pattern 2, kit 2 and sequences 32–47. Existing
+  changes are the master pattern id and one UI field. A03 track 8 references
+  sequence **39**; its twenty event records preserve the existing note overrides.
+  The empty tick at 480 in A02 is absent from the copied A03 sequence. All
+  nineteen populated tick lists match; no musical event is lost.
+- 11→12 changes only five existing records: kit 2/node 804/parameter 0 changes
+  f32 **2.0 → 0.0**; three other kit fields (808/2, 810/9, 814/2) and byte 61
+  of pattern 2's compact track-8 record also change. Their wider semantics are
+  unresolved. In particular, the earlier source comment calling byte 61 a
+  direct-mute bit was not established and has been corrected to an unknown flag.
+  All sequence records, A01/A02 and their kits remain unchanged.
+
+The inventory now labels explicit source selectors **0 = Single Player** and
+**2 = Subtracks**, as candidates grounded in these captures. Missing, non-finite
+or other unobserved selector values remain unresolved, never defaulted. The
+previous Subtracks mapping parameter 168 remains stored as zero in kit 2, but
+it is not interpreted as a mapping when the machine is Single Player. No Single
+Player sample assignment or audible playback is inferred. Two 284-record native
+subsets retain the three patterns' track-8 data, all three parent sequences and
+the changed selector/opaque fields. Three tests cover A03 copy, machine labeling,
+stale mapping preservation and missing/unsupported selector handling.
+
+### Direct pitch edit: 13
+
+The user reported A03 track 8, step 1 changing **C5 → C6**, then saved 13 and
+enabled USB Disk Mode. The eight-file project (354,845 bytes) was copied and
+hash-verified twice before safe ejection; it contains 4,241 records. Exactly two
+records differ from 12: event 0 in sequence 39 changes
+`020201b009013c0181010000` → `020201b00901480181010000`, and the selected UI page
+changes from Source to Trig. The event's explicit pitch byte changes **60→72**;
+duration 1,200, velocity 129, group 0 and schedule 0 are unchanged. The sequence
+default note remains 60, all modifier collections remain unchanged, and all
+other musical records are intact. This verifies the direct per-note pitch field
+on Single Player, not modifier/default precedence for notes lacking that field.
+A 284-record native fixture and one regression test cover the change; no decoder
+logic change was required. The full capture retains all 213 events.
+
+## Capture and preservation
+
+The user confirmed Tonverk stopped/not recording, saved the loaded work as a
+new **DRS Import Snapshot** project, and confirmed USB Disk Mode. Captured the
+complete `User/Projects/DRS Import Snapshot` directory: **8 files / 167,874 bytes**,
+including CURRENT, MANIFEST, OPTIONS, SST and the empty WAL. Each destination
+hash matched a second source read. Copied **25 referenced assets / 4,706,133
+bytes** (23 samples and two `.eldrum` definitions); none was missing. Rechecked
+all source project hashes, then safely ejected the volume. No MIDI was sent,
+no card file was written, and the running DRS app was left untouched.
+
+Local-only evidence is under `local/tonverk-project-import-20261211/`:
+
+- `capture/DRS Import Snapshot/`: original complete capture, unchanged.
+- `capture-receipt.json` and `asset-capture-receipt.json`: paths and SHA-256s.
+- `card-assets/`: copied assets at their card-relative paths.
+- `inspection-copy/`: disposable database copy used for inspection.
+- `records.json`: all 1,723 keys and exact value bytes, encoded as hex.
+- `read_snapshot.py`, `read-receipt.json`, `inspect_associations.py`, and
+  `association-report.json`: reproducible bounded inspection and findings.
+
+Used **rocksdict 0.3.29** in an isolated local virtual environment, raw-byte mode,
+`AccessType.read_only()`, and checksum-verifying iteration. All eight database
+files remained byte-identical. The wrapper nevertheless creates
+`rocksdict-config.json` in the disposable copy; the first preservation assertion
+caught this, and the receipt explicitly records that sidecar. The capture and
+card were never opened by the database reader. No repair, recovery write,
+compaction, or shipping dependency was introduced.
+
+## Schema gate: this is ProjectV19
+
+Observed root tag **ProjectV19**, with **PatternV2**, **SequenceV3**,
+**NodePresetV3**, and **GlobalTrackV1**. The captured OPTIONS file says RocksDB
+10.4.2, table format 5, Snappy, XXH3 and BytewiseComparator.
+
+The pinned [Tonverk Merger schema](https://github.com/romainguerif/tonverk-merger/blob/ab56be858897cd053b1e018e8b1b944803dc759e/SCHEMA_SPEC.md)
+is useful prior research, but documents ProjectV12 with older object versions.
+Its expanded field paths cannot decode this capture directly: pattern-track,
+event, tick, sample, mapping and modifier values are now compact blobs, while
+sequence metadata remains expanded. Numeric preset values are directly under
+`parameters/<id>`, without the old `/data/data` suffix. Preserve opaque values
+and reject unsupported interpretations instead of treating missing old paths
+as defaults. No third-party implementation code was copied.
+
+## Observed associations and remaining hypotheses
+
+- Exactly one stored pattern, slot **0**, unnamed; active pattern id is 0.
+  It contains 16 compact track records. All 128 kit shells exist, but only
+  kit 0 has populated presets (219 nodes). This supports a slot-0 association;
+  a one-pattern capture cannot establish the rule for other slots.
+- Sequences **0–15** exist. Their track records end in the matching 0–15 byte;
+  that is a candidate sequence reference, not a decoded/generalized contract.
+- SRC node candidates **104, 304, 804** each have parameter 0 as f32 **2.0**,
+  consistent with Subtracks in the older reference and the known track-8 kit.
+  Missing selectors on other tracks do not prove their machine type.
+- On those three nodes, parameter **168** is respectively **1.0, 2.0, 4.0**.
+  Mapping ids 1, 2 and 4 exist; id 4 embeds `DRS Spoken Acceptance` and its
+  known `.eldrum` path, id 2 embeds `Chirp`. This is strong candidate mapping
+  linkage, still requiring an isolated change/capture to verify parameter 168.
+- Track-8 repeated parameter groups are spaced **66** ids apart in this
+  capture (171, 237, …, 633), not the older research's 54-id voice spacing.
+  Do not reuse the old voice offset table on OS 1.5.1.
+- There are **51 event records**: 45 in sequence 0, three each in sequences
+  1 and 2. Compact tick records were fully consumed as a leading byte `02`,
+  unsigned variable-length count and event ids. Every event resolves exactly
+  once, across 32 tick records including empty ticks. This is a structural
+  cross-check within this capture, not a complete codec specification.
+- Sequence 0's explicit-pitch candidate records contain seven drum pitches
+  (60, 62, 64, 65, 67, 69, 72), in one shared parent sequence. Sequence 7 has
+  no events despite its loaded diagnostic kit. Kit slots and sequenced lanes
+  must remain separate concepts; do not manufacture eight persisted child
+  sequences per Subtracks parent.
+- Sequence 2's three note-shaped records omit the explicit-pitch byte. Their
+  event modifiers contain f32 values 67, 71 and 72. Effective child/pitch
+  assignment needs modifier/default precedence, not just the event prefix.
+  Keep those events unresolved until that precedence is verified.
+- Note-shaped and shorter, possible lock-only records coexist. Preserve both
+  event- and group-modifier collections, event identity, raw velocity and
+  unsupported fields; the default velocity byte is **201**, not MIDI 0–127.
+
+## 256-step model implications
+
+Pattern length is **3,840 ticks**; sequence 1 is **15,360 ticks**, while the
+other 15 sequences are 3,840. Using the prior research's 120 ticks per step
+gives 32 and 128 steps, but the units still need a controlled V19 capture.
+Sequence 1 contains an event at **tick 15,360**, exactly its stored length
+(step 129 under that conversion). Preserve it as stored and surface the
+out-of-loop position; do not drop, wrap or clamp it. This snapshot does **not**
+prove steps 255/256, independent child lengths, or hardware playback of that
+boundary event.
+
+Current DRS constraints verified in source:
+
+| Area | Current limitation | Required foundation |
+| --- | --- | --- |
+| `core/model.rs` | `PLockLane::new` takes only 128 entries; `Track.length_steps` is already u16 | Explicit lane capacity; reject loss rather than silently truncate |
+| `core/edit_ops.rs` | `lane_slot`, lock moves and Add Bar use fixed 128-step limits | Pass capacity through editing/clipboard/transform operations |
+| `core/device.rs`, `app/ui/tracks.rs` | Tonverk model and length control cap at 128 | 256-capable editing only after model/validation migration |
+| `core/midi_import.rs`, `generator/arrange.rs` | Device length selection and fixed p-lock allocation | Device/lane-aware generation and import |
+| `engine/scheduler.rs`, app recording/selection | Identity is device + flat track index | Parent-scoped lane identity through cursors, recording, mute/solo and undo |
+| `core/session.rs`, `core/project.rs` | One unassociated kit draft; session versions 1/2 | Explicit pattern/parent/instrument references and versioned migration |
+
+Proposed import boundary: an immutable snapshot with original keys/values,
+schema tags and provenance; decoded facts plus diagnostics; then a separate
+conversion into editable DRS data once supported. Lane addresses should include
+device, pattern, physical parent and a child/parent-automation discriminator.
+Child lanes may be views over shared source events, retaining source event and
+modifier ids. Separate source routing identity from child trigger pitch.
+
+Use u16 counts and indices (256 steps, indices 0–255), retain original integer
+ticks alongside any derived fractional DRS position, and preserve lengths,
+reset/change timing and overrides independently. Existing hardware codecs keep
+their measured 64/128-step layouts. The next session format must make older
+apps refuse nested/256-step data rather than silently discard it.
+
+Before an editor: verify steps **128, 129, 255, 256** (indices 127, 128, 254,
+255), notes and lock-only events, nested parents, copy/undo/save/reopen,
+selection/paging, generation, scheduling and recording. Add controlled V19
+captures with a second pattern, one mapping change, an explicit child-pitch
+override, a changed length and late-page events. Recheck current hardware state
+and preserve current work before that new session. No further hardware action
+is authorized by historical track-8 acceptance alone.
+
+## Controlled follow-up — 2026-12-12
+
+The user confirmed normal mode, stopped, 13/A03 unchanged, track 8 available.
+The archived 13 database matched its source receipt and a new extraction matched
+all 4,241 records byte for byte. Further full comparisons and capture receipts
+are under `local/tonverk-controlled-captures-20261212/`. Each comparison uses
+a private copy. Hardware observations below concern OS 1.5.1.
+
+### Single Player grid entry and default NOTE (14–15)
+
+14 adds two records to 13. A single tap on A03 track 8 step 3 produces sequence
+39 event 20 (`020200013c000102f001`, explicit pitch 60, no duration or velocity
+override, group 2, schedule 240) and tick 240 referencing that event. In 15 the
+unheld TRIG NOTE change affects only `default_note` (60→62). The user read C6
+on held step 1 and C5 on held step 3, matching the stored explicit pitches 72
+and 60. Both saves have 4,243 records and 214 events. The card was ejected
+after source and archive hash verification.
+
+The inventory exposes the stored note and the keys of event and group modifier
+records separately. The original sequence 2 has no explicit pitches on events
+2, 3 and 4, yet all three have modifier records. Sequence 0 has modifier keys
+without matching events, plus an apparent lock-only event 77 with a 72.0 float
+in its modifier. A modifier's presence or embedded float alone cannot establish
+which pitch to play. Retain unknown records even when no event references them.
+
+### Lock trigs, AMP PAN and microtiming (16–19)
+
+The user reported PAN 32R and a +1/384 offset. Full copies matched source
+hashes after inspection and the volume was ejected. Each has 215 events.
+
+| Save | Records | Native change on A03 track 8 |
+| --- | ---: | --- |
+| 16 | 4,245 | Empty yellow trig at step 4 adds event 21 (`02010103e802`) and its reference at 360. Variant 1, group 3, no modifier. |
+| 17 | 4,246 | PAN 32R on the yellow trig adds group modifier 3. UI page also changes. |
+| 18 | 4,247 | Same PAN on step 3 adds identical group modifier 2. Neither event changes. |
+| 19 | 4,248 | +1/384 moves event 20 from tick 240 to 245. The reference moves to 245 and the list at 240 is now empty. Group 2 and both modifiers are unchanged. |
+
+These are two independent dimensions. Event variant determines whether the
+step triggers a note in this example. The group record carries the parameter
+lock on either kind of trig. Preserve the group when editing a schedule.
+The inspector recognizes the exact single-pan header from this experiment and
+reports the trailing little-endian float (32R gave bits `0x3f418306`). Other
+targets or combinations stay opaque. No general parameter table or conversion
+to displayed pan is inferred.
+
+### Half speed and a new default-pitch trig (20–23)
+
+In 20 only A03 track 8's compact track record changed. Byte 2 (zero-based)
+went from 1 to 2 when SPEED went from 1× to ½×. Sequence 39 retained 30,720
+ticks, the 245-tick offset position and all modifiers. In 21 a new step 5 still
+landed at tick 480, with group 4, explicit pitch 62 and no velocity or duration
+override. The user saw D5 and VEL 100. The stored sequence default velocity
+remained 201. Interpret 1× and ½× separately from source tick positions. Other
+ratios and audible scheduling have not been verified.
+
+22 adds group modifier 4 for VEL and 23 changes only that
+record for the user-reported maximum LEN 128. Event 22 never changed. The
+velocity-shaped float has bits `0x3f008082` and the duration-shaped float is
+32.0. Keep these separate from the per-event byte and ticks on the Subtracks
+captures. The original request for 22 was VEL 63, but the user
+subsequently saw 64.
+The local folder name records the request only. The 20–23 record counts were 4,248, 4,250, 4,251 and 4,251. All four
+copies were checked against source hashes before safe ejection.
+
+### Velocity correction, shorter duration, pitch and Multi Player (24–27)
+
+24 changes only the group 4 velocity bytes to `01fffe3e` (little-endian
+float ≈0.49803928). After 27 the user checked and reported VEL 63 on the
+same step. Those bytes are identical through 24–27. The earlier 22–23 value
+≈0.50196087 is consistent with the user's corrected observation of 64. These
+two group values are distinct from direct per-event velocity bytes.
+
+25 changes only that group's duration float from 32 to 2.5 when going from LEN
+128 to 10, consistent with quarter-note units in these two examples. 26 changes
+only the step 5 event's explicit note byte from 62 to 67 (D5→G5). Default note
+62, the group overrides and original schedule are preserved. 24–26 each have
+4,251 records.
+
+27 switches track 8 to Multi Player, preserving every sequence. The selector
+changes from 0 to 1, node 804 parameter 86 appears at 3, and a new mapping 3
+names the factory instrument 4 Toys. The previous Subtracks parameter 168
+remains at 0. Another kit parameter, UI page and 30 new sample references
+account for the remaining changes (4,283 records). Each full project retained
+216 events. All four copies were hash-verified before safe ejection. Neither
+audio nor factory mapping bodies are included in fixtures.
+
+### Multi Player replacement and remaining child lanes (28–31)
+
+- 28 replaces 4 Toys with Anemone. The only changed existing record is kit 2
+  node 804 parameter 86 (3→5). A new mapping 5 and 15 sample references appear.
+  All 216 events survive in 4,299 records. This isolates the Multi Player
+  selector for the instrument independently of the machine switch.
+- 29 switches to A02. Track 8 subtrack 7 at step 7 adds sequence 23 event 20
+  (pitch 71) and tick 720. The pattern and selected subtrack fields change.
+  The new save also omits mapping 3 and exactly the 30 sample records added
+  for 4 Toys in 27. No cause is assumed for that omission. Anemone remains.
+  There are 4,270 records and 217 events.
+- 30 adds subtrack 8 at step 8 as event 21 (pitch 72) and tick 840. Only the
+  selected child also changes. The observed subtrack pitches in order across
+  the controlled grid entries are **60, 62, 64, 65, 67, 69, 71, 72**.
+- 31 changes only event 20's velocity override to raw 127 plus two UI fields.
+  The user held step 7 again and confirmed VEL 63. Both 30 and 31 have
+  4,272 records and 218 events. All eight pitches coexist
+  on the same 256-step parent. There is no new group velocity record.
+
+All four source folders and copies were hash-verified before safe ejection.
+The mapping and sample observations concern database records only. No factory
+sample audio was needed for these comparisons.
+
+### A02 track 3 Chirp grid readback (31)
+
+The previously ambiguous event records, event modifiers, group modifiers and
+default note in sequences 2, 18 and 34 match the original sequence 2 fixture
+byte for byte. All three notes omit explicit pitch. In 31, A02 track 3 points
+to sequence 18 with default note 60. Three hardware grid positions correspond
+to three different middle floats in its event modifiers.
+
+| Event | Tick | Page / trig | Observed subtrack | Modifier pitch candidate |
+| --- | ---: | --- | --- | ---: |
+| 2 | 960 | 1 / 9 | 5 | 67 |
+| 3 | 2,400 | 2 / 5 | 7 | 71 |
+| 4 | 2,880 | 2 / 9 | 8 | 72 |
+
+The inspector exposes a separate `modifier_pitch_candidate` only for a
+recognized note without an explicit pitch, with the entire observed three-float
+layout, finite plausible values and an integral pitch. There is no scan for
+floats, no automatic default pitch and no inferred precedence for conflicting
+overrides. Lock-only events never acquire pitch. Grid positions establish
+visible lane associations, not independent audible playback.
+
+The user also saw a red page 1 trig 3 on subtrack 7 in the working pattern,
+confirmed by a photo. After revisiting earlier projects the user reported it
+absent there. A fresh comparison of **every saved A02 from 05 through 31**
+found the same track 3 record and identical complete sequence 18 key/value
+sets in all 27 saves. There are only three ticks, 960, 2,400 and 2,880, and
+three events. No tick 240, group 2 or additional event is present. The
+working-state discrepancy is unexplained. Do not insert a fourth note or
+attribute the light to a particular cause. The user had navigated away, so
+no recapture of that working state was attempted. Local comparison report
+`A02-track3-all-saves.json` is beside the December 12 captures.
+
+## P2 hardware follow-up — 2026-12-12
+
+Starting point `0511f64`. The original 31 archive reproduced all 4,272
+records. After the operator removed the visible A02 T3 subtrack 7 step 3
+trig, the on-card 31 and Save As 32 matched one another exactly at the
+logical level. Compared with archived 31, both have an **empty** tick
+240 (`0200`) in sequence 18 and three changed UI fields. All 218 events
+are identical. The cause of the earlier grid light remains unknown.
+The independent copy of the later card state is in
+`local/tonverk-p2-validation-20261212/card-31-recheck/`.
+
+### A01 track 1 held velocity
+
+The operator read these five values before editing, then set one held
+TRIG VEL per Save As to 64. The table reports the actual event bytes.
+
+| Save | Subtrack | Step | Sequence 0 event | Original VEL | Original byte | New byte |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 33 | 3 | 1 | 27 | 86 | 172 | 129 |
+| 34 | 3 | 13 | 33 | 87 | 175 | 129 |
+| 35 | 5 | 3 | 43 | 87 | 174 | 129 |
+| 36 | 5 | 11 | 45 | 88 | 177 | 128 |
+| 37 | 8 | 3 | 83 | 72 | 145 | 129 |
+
+Each save changed only byte 6 (zero-based) of its target event, plus
+occasional UI selection changes and the switch from A02 to A01 in 33.
+At tick 240, event 28 remained intact while 43 and 83 changed separately.
+The operator rechecked subtrack 5 steps 11 and 3 in 37. Both displayed
+64 despite storing 128 and 129 respectively. Likewise 174 and 175 both
+displayed 87. Preserve the original byte alongside the display value.
+These observations cover all five unresolved T1 bytes across 51 notes
+in archived 31. They do not establish a universal inverse conversion.
+
+### Single Player group length on A01 T4
+
+Before 38, the operator confirmed an empty Single Player track with no
+sample. Step 1 in 38 displayed C5, VEL 100 and LEN 1/4. This added sequence
+3 event 0 (pitch 60, no event velocity or duration), tick 0 and a group 0
+record without an explicit duration. Each subsequent save changed exactly
+one record in the entire project, `sequences/00003/data/group_modifiers/00000`.
+
+| Save | Held LEN | Group duration (f32) | Little-endian bytes |
+| --- | ---: | ---: | --- |
+| 39 | 10 | 2.5 | `00002040` |
+| 40 | 64 | 16.0 | `00008041` |
+| 41 | 128 | 32.0 | `00000042` |
+
+The **entire** group payload in 40 matches archived 31's group 128 on
+sequences 1, 17 and 33. This supports LEN 64 for the three T2 notes at
+step 129. Their position is still outside the loop. Group 64 on the
+lock-only events also matches. Keep those events lock-only. Special
+lengths, audible duration and other playback rates were outside this test.
+
+### Missing machine selector on A01 T2 and T4
+
+In 37 the operator read Single Player on T2 and T4. Kit 0 nodes 204 and
+404 both lacked parameter 0. T4 kept that omission through note entry
+and all three length edits. T2's original sequence remained intact.
+
+- 42 required an instrument choice for Multi Player in this workflow.
+  Loading Anemone reused existing mapping 5. Node 204 parameter 0 appeared
+  as 1.0 and parameter 86 as 5.0. This combined change added 72 fields at
+  node 204 and one at 210, plus two UI selection changes. No sample,
+  mapping, pattern or sequence record changed.
+- 43 returned to Single Player. Only node 204 parameter 0 (1.0 → 0.0)
+  and node 210 parameter 9 changed. Parameter 86 still held 5.0 but was
+  inactive. Compared with 41, 43 retained all 73 added fields. Returning
+  to the original machine did not restore the original preset bytes.
+
+Both absence and explicit zero were observed with Single Player. Only
+these two absent selectors have direct readback. Preserve absence as
+distinct from zero and avoid assigning unknown machines across other kits.
+
+All twelve saves (32–43, 96 native files) and the separately copied
+on-card 31 (12 files) passed source and archive hash checks. Both batches
+were safely ejected. Offline re-extraction reproduced each JSON snapshot,
+and the original 32 archive checks still pass. Local receipts, full diffs,
+inventories and `check_captures.py` are in `local/tonverk-p2-validation-20261212/`.
+The private snapshots include sample paths. No DRS session, MIDI, importer
+or playback changes were made.

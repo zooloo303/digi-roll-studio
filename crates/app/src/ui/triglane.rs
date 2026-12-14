@@ -245,6 +245,27 @@ impl TrigLane {
         track: &mut Track,
         selected: &[u32],
     ) -> bool {
+        self.ui_notes(
+            ui,
+            rect,
+            cols,
+            &mut track.notes,
+            track.length_steps,
+            track.track_prob,
+            selected,
+        )
+    }
+
+    pub(super) fn ui_notes(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        cols: Cols,
+        notes: &mut [Note],
+        length_steps: u16,
+        track_prob: u8,
+        selected: &[u32],
+    ) -> bool {
         let response = ui.allocate_rect(rect, Sense::click_and_drag());
         let mut changed = false;
 
@@ -256,10 +277,9 @@ impl TrigLane {
         if response.secondary_clicked() || (response.clicked() && alt) {
             self.picker = None;
             if let Some(pos) = response.interact_pointer_pos() {
-                if let Some((field, step)) = live_cell(rect, cols, track, pos) {
-                    let steps = target_steps(&track.notes, step, selected);
-                    changed |=
-                        set_trig_field(&mut track.notes, &steps, &FieldValue::cleared(field));
+                if let Some((field, step)) = live_cell(rect, cols, length_steps, notes, pos) {
+                    let steps = target_steps(notes, step, selected);
+                    changed |= set_trig_field(notes, &steps, &FieldValue::cleared(field));
                 }
             }
         }
@@ -267,8 +287,8 @@ impl TrigLane {
         if response.drag_started() {
             self.picker = None;
             self.drag = response.interact_pointer_pos().and_then(|pos| {
-                let (field, step) = live_cell(rect, cols, track, pos)?;
-                let note = step_note(&track.notes, step)?;
+                let (field, step) = live_cell(rect, cols, length_steps, notes, pos)?;
+                let note = step_note(notes, step)?;
                 let start = match field {
                     Field::Prob => FieldValue::Prob(note.prob),
                     Field::Fill => FieldValue::Fill(note.fill),
@@ -293,12 +313,12 @@ impl TrigLane {
                 let (from, to) = order(drag.anchor_step, cols.step_at(pos.x));
                 let mut steps: Vec<f64> = (from as i64..=to as i64)
                     .map(|s| s as f64)
-                    .filter(|s| step_note(&track.notes, *s).is_some())
+                    .filter(|s| step_note(notes, *s).is_some())
                     .collect();
                 if steps.is_empty() {
                     steps.push(drag.anchor_step);
                 }
-                changed |= set_trig_field(&mut track.notes, &steps, &value);
+                changed |= set_trig_field(notes, &steps, &value);
             }
         }
         if response.drag_stopped() {
@@ -311,20 +331,19 @@ impl TrigLane {
         if response.clicked() && !alt {
             self.picker = None;
             if let Some(pos) = response.interact_pointer_pos() {
-                if let Some((field, step)) = live_cell(rect, cols, track, pos) {
-                    let steps = target_steps(&track.notes, step, selected);
+                if let Some((field, step)) = live_cell(rect, cols, length_steps, notes, pos) {
+                    let steps = target_steps(notes, step, selected);
                     match field {
                         Field::Fill => {
-                            let current = step_note(&track.notes, step).and_then(|n| n.fill);
+                            let current = step_note(notes, step).and_then(|n| n.fill);
                             changed |= set_trig_field(
-                                &mut track.notes,
+                                notes,
                                 &steps,
                                 &FieldValue::Fill(cycle_fill(current)),
                             );
                         }
                         Field::Cond => {
-                            let current =
-                                step_note(&track.notes, step).and_then(|n| n.cond.clone());
+                            let current = step_note(notes, step).and_then(|n| n.cond.clone());
                             self.picker = Some(Picker {
                                 anchor_step: step,
                                 steps,
@@ -338,22 +357,29 @@ impl TrigLane {
             }
         }
 
-        self.paint(ui, rect, cols, track, selected);
-        changed |= self.picker_ui(ui, rect, cols, track);
+        self.paint(ui, rect, cols, notes, length_steps, track_prob, selected);
+        changed |= self.picker_ui(ui, rect, cols, notes);
         changed
     }
 
     // --- drawing -------------------------------------------------------------
 
-    fn paint(&self, ui: &Ui, rect: Rect, cols: Cols, track: &Track, selected: &[u32]) {
+    fn paint(
+        &self,
+        ui: &Ui,
+        rect: Rect,
+        cols: Cols,
+        notes: &[Note],
+        length_steps: u16,
+        track_prob: u8,
+        selected: &[u32],
+    ) {
         let painter = ui.painter_at(rect);
         let font = FontId::proportional(9.0);
 
         // What an unlocked trig actually runs at. Only worth drawing when the
         // track isn't at the box default — a lane of dimmed "100"s says nothing.
-        let track_prob = track.track_prob;
-        let selected_steps: Vec<f64> = track
-            .notes
+        let selected_steps: Vec<f64> = notes
             .iter()
             .filter(|n| selected.contains(&n.id))
             .map(|n| n.step)
@@ -361,13 +387,13 @@ impl TrigLane {
 
         for (r, field) in ROWS.iter().enumerate() {
             let y = rect.min.y + r as f32 * ROW_H;
-            for s in 0..track.length_steps {
+            for s in 0..length_steps {
                 let step = s as f64;
                 let x = cols.x_of_step(step);
                 if x + cols.cell_w < rect.min.x + KEY_W || x > rect.max.x {
                     continue;
                 }
-                let note = step_note(&track.notes, step);
+                let note = step_note(notes, step);
                 let value = note.map(|n| match field {
                     Field::Prob => n.prob.map(|p| p.to_string()),
                     Field::Fill => n.fill.map(|f| if f { "ON" } else { "OFF" }.to_owned()),
@@ -503,12 +529,12 @@ impl TrigLane {
 
     /// The picker floats above the clicked column. Applying writes through the
     /// same setter as everything else; clicking anywhere off it closes it.
-    fn picker_ui(&mut self, ui: &mut Ui, rect: Rect, cols: Cols, track: &mut Track) -> bool {
+    fn picker_ui(&mut self, ui: &mut Ui, rect: Rect, cols: Cols, notes: &mut [Note]) -> bool {
         let Some(picker) = &mut self.picker else {
             return false;
         };
         let just_opened = std::mem::take(&mut picker.just_opened);
-        let current = step_note(&track.notes, picker.anchor_step).and_then(|n| n.cond.clone());
+        let current = step_note(notes, picker.anchor_step).and_then(|n| n.cond.clone());
 
         // `Some(new value)` once a button is pressed; the borrow on `picker`
         // has to end before the write.
@@ -581,7 +607,7 @@ impl TrigLane {
         let steps = picker.steps.clone();
         if let Some(value) = apply {
             self.picker = None;
-            return set_trig_field(&mut track.notes, &steps, &FieldValue::Cond(value));
+            return set_trig_field(notes, &steps, &FieldValue::Cond(value));
         }
         if !just_opened && area.response.clicked_elsewhere() {
             self.picker = None;
@@ -593,9 +619,15 @@ impl TrigLane {
 /// The live cell under `pos`: its row's field and its whole step. `None` in the
 /// gutter, past the pattern's end, and on a step with no notes — a condition on
 /// a step with no trig means nothing.
-fn live_cell(rect: Rect, cols: Cols, track: &Track, pos: Pos2) -> Option<(Field, f64)> {
-    let (field, step) = cell_at(rect, cols, track.length_steps, pos)?;
-    step_note(&track.notes, step).is_some().then_some((field, step))
+fn live_cell(
+    rect: Rect,
+    cols: Cols,
+    length_steps: u16,
+    notes: &[Note],
+    pos: Pos2,
+) -> Option<(Field, f64)> {
+    let (field, step) = cell_at(rect, cols, length_steps, pos)?;
+    step_note(notes, step).is_some().then_some((field, step))
 }
 
 /// The cell under `pos`, live or not.
@@ -740,8 +772,8 @@ mod tests {
 
         let on_trig = Pos2 { x: KEY_W + 2.0 * 20.0 + 1.0, y: 1.0 };
         let off_trig = Pos2 { x: KEY_W + 5.0 * 20.0 + 1.0, y: 1.0 };
-        assert!(live_cell(rect, cols, &track, on_trig).is_some());
-        assert!(live_cell(rect, cols, &track, off_trig).is_none());
+        assert!(live_cell(rect, cols, track.length_steps, &track.notes, on_trig).is_some());
+        assert!(live_cell(rect, cols, track.length_steps, &track.notes, off_trig).is_none());
     }
 
     /// One headless egui frame: feed `events`, draw the lane, return.

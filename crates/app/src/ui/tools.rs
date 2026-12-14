@@ -112,7 +112,11 @@ pub fn ui(
                 close: out.close,
                 selection: None,
                 reloaded: out.reloaded,
-                edited: false,
+                edited: session_panel.tonverk.dialog(
+                    ui,
+                    session,
+                    !engine.is_playing() && !history.is_open() && !transfers_busy,
+                ),
                 stepped: false,
                 settings: false,
             }

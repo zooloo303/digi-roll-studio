@@ -1,9 +1,574 @@
-# Tonverk checkpoint — 2026-12-11
+# Tonverk checkpoint — 2026-12-14
 
-Branch: `codex/tonverk-kit-builder`, based on `eb1e264` (PR #15).
-This is an implementation checkpoint, not a published release or a merge to master.
+Branch: `codex/tonverk-project-import`, based on `0785d03` (merged PR #16).
+The kit-builder milestone is merged; this branch starts the read-only saved-project
+decoder. No release has been published or installed by this continuation.
 
-## Completed
+## P3 live validation — December 14
+
+**Playback and external-keyboard recording passed the live checks below.**
+The user confirmed Undo and Redo in Tonverk Steps 0.6.1.19.
+Native pattern transfer and sound recall remain outside P3.
+
+Used the separate Tonverk Steps 0.6.1.18 test app with the local Drum Steps
+UI changes and the 0.6.1.17 rehearsal. The build has isolated recovery and
+auto-connect off. The only DRS hardware output was Elektron Tonverk, with
+clock output off. No native project transfer. See the private working copies
+and observations in `local/tonverk-p3-live-20261214/`.
+
+- **Playback and row controls.** User confirmed audible A01 playback with
+  DRS-Layer-RR-Check on T8, receive channel 8, and confirmed row mute and
+  solo. The first sweep looped during a control timeout. The user tried
+  grid edits, then we reopened the intact 16-hit baseline. DRS showed
+  stopped and zero sounding. No per-hit audio measurement.
+- **Physical input.** Playing the Tonverk Subtracks keys produced no USB
+  notes in our input-only trial. We did not test a MIDI SRC machine.
+  The Mac saw LUMI Keys BLOCK directly alongside the existing synth bus.
+  The user confirmed live thru to the T8 kit at the mapped octave.
+- **A04 recording.** The user played freely into T8 at 120 BPM, LEN 32.
+  DRS reported 22 placements over two passes and one replacement. S1–S8
+  held 4, 5, 6, 3, 2, 1, 0 and 0 hits respectively. The independent input
+  log matched all 21 retained pitches and velocities. The first C was
+  replaced on the same step 4.02 seconds later. Step 18 retained D, E and
+  F at velocities 65, 127 and 63. No notes spilled into the parent.
+- **Undo and persistence.** One Cmd+Z cleared the entire take. Edit →
+  History → Redo on a flat track restored it. The saved `P3-LUMI-T8.json`
+  was byte-identical to the snapshot taken before Undo. Reopening showed
+  A04 T8, 21 hits and zero sounding. The user confirmed audible playback
+  of the reopened take, a stopped hardware sequencer and no stuck sound
+  after Stop. S7 and S8 were not played during the recorded take.
+- **A02 three-track playback.** With Tonverk on A01, DRS played a second
+  drum kit on T1/channel 1, a rising four-note phrase on T2/channel 2 and
+  the diagnostic kit on T8/channel 8. The user confirmed that muting the
+  T8 parent left T1 and T2 playing. Tonverk's sequencer stayed stopped
+  and DRS stopped cleanly. T8 was still muted when inspected after Stop.
+  Cleared the mute and verified the original pattern data before A03.
+- **A03 playback and page tracking.** DRS ran two 256-step parents at 120 BPM. T8 was
+  at 1× and T1 at ½×. With Follow on T8, DRS displayed page 7 at bar 7,
+  page 6 at bar 22 and page 9 at bar 41. This confirms two T8 wraps in
+  the editor. The user confirmed the listening check for the bursts around
+  16, 32, 48 and 64 seconds and clean Stop. These are expected times from
+  `A03-expected.txt` alongside the session copies. No timing jitter or
+  per-note audio measurements were made. Left DRS stopped on A03 T8,
+  page 1, Follow off, REC disabled and zero sounding. Tonverk stayed on
+  the disposable A01. No hardware save requested.
+- **Redo follow-up.** Cmd+Shift+Z failed in 0.6.1.18. In `ui/edit.rs`,
+  egui's Cmd+Z matcher consumed the shifted event first. The fix checks
+  Cmd+Shift+Z first. A regression test exercises Undo, Redo and Redo
+  with an empty stack.
+- **Track clearing in 0.6.1.20.** Checked the separate local build in
+  `dist/tonverk-steps-20/` with auto-connect off and an offline copy of
+  the A04 T8 take. Mac Delete cleared 21 hits, Undo restored 21 and
+  Redo cleared them again. The Clear menu removed only the four S1 hits
+  when requested and all 21 when targeting T8. Edit → History now works
+  on a drum parent. Restored 21 hits and left playback stopped, no ports.
+  The user confirmed track clearing works in Tonverk Steps 0.6.1.20.
+  The workspace rerun with two test threads passed (2,437 passed, one
+  ignored), as did Clippy. The first run failed the song-mode stop check
+  once. It also passed three isolated repetitions.
+
+## Sequencing and migration follow-up — December 12
+
+Reviewed `ba5bc8a` against the controlled comparisons. The branch already
+contained the 256-step model (`cf7f7d6`), importer (`0511f64`) and Drum Steps
+(`c3b7548`). The follow-up keeps the decoder unchanged. In particular, a
+stored tick, group, native event ID and modifier remain separate when
+copying music. Tested speeds remain 1× and ½×.
+
+- **Shift+C / Shift+V** in Tracks now remembers the Tonverk device, pattern,
+  physical parent and lane role. You can paste T8 into T8 of another pattern.
+  Paste reads the source at that moment and keeps destination routing.
+  Other devices continue to follow the current scene. Opening a session
+  clears the clipboard.
+- **Duplicate bar** in Drum Steps extends the selected drum parent by up to
+  16 steps through step 256. All eight rows, shared locks and child locks
+  copy together in one undo step. If the extension already has hidden hits
+  or locks, increase LEN to reveal them first.
+- Session loading repairs duplicate editor IDs within a Tonverk lane.
+  Native IDs remain unchanged. Fractional timing now round-trips exactly,
+  including the tested −59 through +59 ticks in 1/120-step units. Flat
+  formats 1 and 2 remain readable. Use Save As to keep an older copy before
+  saving nested or extended data in format 3.
+
+**Offline checks** — 2,431 workspace tests, the separate 44-save archive
+test, five Python reader tests and all-target Clippy passed. The workspace
+run required macOS port enumeration. No MIDI was sent. The running app,
+hardware, saved sessions and multisample work were left alone. The December
+14 section above records the subsequent P3 live checks.
+
+## P3 — Drum Steps and MIDI, offline implementation
+
+Local work above `0511f64` and the measured P2 conversions below. The
+running DRS session and existing archives are preserved. No installation,
+app restart, native write or live MIDI test during this offline phase.
+
+### Using the editor
+
+1. Select Tonverk T1–T8 in Tracks and choose **Drum Steps**. Existing
+   Subtracks parents open automatically. On an unassigned track, empty
+   rows or existing trigger notes appear immediately. The first edit
+   saves the eight rows with that edit in one undo step. Imported pitched
+   machines and tracks with other pitches keep their original layout.
+2. Each row edits one child. The parent determines LEN, speed and output.
+   Click or paint hits, Shift-click to select, Shift-drag for velocity.
+   Edit length and signed microtiming in the detail row. The PROB, COND
+   and FILL strip uses the same child notes. Pages follow the parent up
+   to step 256. Changing device, pattern or parent cancels held brushes.
+3. M and S affect the child locally. Parent mute and desk solo still apply.
+   **Copy into** replaces one sequence, all eight sequences or a complete
+   parent from the current pattern. The last option includes shared data
+   and machine settings, keeping destination routing. Undo restores the edit.
+4. Click the parent in **Tracks**, then press Delete or Backspace to clear
+   all eight rows and shared locks in this pattern, including stored events
+   beyond LEN. **Clear…** in Drum Steps also offers just the selected row
+   and its locks. Both keep kit, routing, length and mix. Cmd+Z restores
+   the entire edit. In the grid, Delete removes selected hits only.
+5. Kit Builder and the selected row share slot focus. The draft stays
+   independent. No sample assignment, audio transfer or hardware loading
+   happens when selecting a row.
+
+### Playback and recording
+
+DRS plays the notes on the parent's configured output and channel. Use
+a matching kit, dedicated receive channels and a destination that will
+not also play the hardware pattern. The editor warns about shared routes
+within the selected Tonverk. DRS does not query hardware routing. The
+existing parent mute silences scheduled notes. Keyboard thru follows
+the selected route separately. An unbound output permits silent recording.
+
+- All eight children share the parent's cursor, swing, scale and wrap.
+  S1–S8 always send 60, 62, 64, 65, 67, 69, 71 and 72 respectively,
+  including after copying from a different child. PRE history is per
+  child. NEI reads the preceding sibling within the same parent. These are
+  DRS playback rules. Native condition equivalence is unverified.
+- REC arms the parent. Incoming trigger pitch picks the child, allowing
+  simultaneous hits in one undoable take. Other keys are filtered on
+  drums. Events carry the sounding slot and lane across the thread queue.
+  A changed destination cannot divert queued hits into the new lane.
+- Native automation, lock-only playback, child NRPN output, retrigs,
+  hardware sound recall and automatic suppression of duplicate hardware
+  playback remain outside this implementation. Shared lock counts are
+  displayed separately. Missing selectors stay Unknown and initially muted.
+
+### Offline verification
+
+**2,425 workspace tests passed**, plus the private 44-save archive test.
+All-target Clippy with warnings denied, scoped formatting and whitespace
+checks passed. Original archive receipts and follow-up copies still match.
+Headless egui tests cover parent selection, eight-row editing, late pages,
+mute/solo, gesture cancellation and undo/redo. Simulated MIDI tests include
+two drum parents, a pitched track, half speed, local conditions, shared
+note-offs, scene changes, thru filtering and eight-child recording. Reopening
+the 31 subset scheduled both A02 T8 step 129 hits at velocities 1 and 127.
+
+For the subsequent live rehearsal and its limits, see
+[P3 live validation](#p3-live-validation--december-14).
+
+## P2 hardware follow-up — Decode 32–43, December 12
+
+[Controlled comparisons and limits](TONVERK-PROJECT-IMPORT-NOTES.md#p2-hardware-follow-up--2026-12-12)
+from `0511f64`. Both batches were verified and safely ejected. The last
+reported save was **DRS Decode 43**, A01 T2 back on Single Player. The
+disposable project still contains test edits. Recheck the active hardware
+state before further work. Original archives and the DRS session were left
+alone. Private evidence is in `local/tonverk-p2-validation-20261212/`.
+
+- Observed T1 raw → displayed VEL pairs were 145 → 72, 172 → 86,
+  174 and 175 → 87, 177 → 88. Both 128 and 129 displayed 64.
+- T4 held LEN 10, 64 and 128 yielded group 2.5, 16.0 and 32.0.
+  The LEN 64 payload matched all three original T2 boundary note groups.
+- T2 and T4 showed Single Player with absent selectors. T2 switched to
+  Multi Player with Anemone (selector 1) and back (explicit 0). Mapping 5
+  persisted as inactive. Other absent selectors remain unverified.
+
+### Importer follow-up
+
+New imports use the measured velocity pairs above and convert group 16.0
+to LEN 64. Raw values remain intact. No interpolation or event/group
+precedence rule was added. Missing selectors still yield Unknown and a
+muted track. Explicit zero is Single Player even with a stale mapping.
+Reopening an existing DRS session preserves its editable notes. To apply
+these conversions to an earlier snapshot, re-import into untouched slots.
+
+- All **44 saved projects** matched their extracted snapshots. The private
+  archive test accounted for **8,291 event instances** after undo, redo and
+  format 3 save/reopen, with zero velocity or duration placeholders. The
+  totals include repeated material. On 31, all 51 measured T1 velocities
+  and three T2 boundary lengths survived reopening.
+- [Four native subsets](crates/protocol/tests/fixtures/tonverk-os151-p2/README.md)
+  cover the measured pairs, T4 length and T2 selector changes. Separate
+  synthetic cases retain warnings for unmeasured or conflicting values.
+- **2,414 workspace tests passed**, plus the opt-in archive test and five
+  Python tests. All-target workspace Clippy with warnings denied, scoped
+  rustfmt and whitespace checks passed. No app restart, installation,
+  hardware writes or MIDI messages.
+
+## P2 complete — read-only saved-project import, December 12
+
+Built on `cf7f7d6` and `ba5bc8a`. In **Setup → + Add a box**, add a Tonverk
+if the session has none. No port binding is required. In **Session → Import
+Tonverk Project**, choose a local copied project folder, an extracted
+`records.json`, or a previously embedded snapshot. Review the coverage and
+track details, pick a Tonverk and select destinations or Skip per pattern.
+Import while stopped. Use the scene slot picker to view the imported pattern.
+[Reader setup and verification](tools/TONVERK-PROJECT-READER.md) covers the
+optional Python dependency for folders. JSON and embedded sources work without it.
+
+- [App workflow](crates/app/src/ui/tonverk_project.rs) builds a preview off the
+  UI thread. [Core conversion](crates/core/src/tonverk_import.rs) rechecks
+  the device ID and every slot on Apply. Only untouched slots qualify. A name,
+  route, mute or length edit protects even an empty slot. The entire selection
+  applies atomically in one undo step. Scenes, tempo, device ports and the
+  standalone kit draft stay unchanged.
+- Format 3 embeds all logical key/value records once per SHA-256 fingerprint,
+  including skipped patterns, opaque data, sample paths and mapping bodies.
+  Consider those paths private when sharing sessions. Audio and database files
+  stay external. Reopen verifies checksums and source references. Undo, redo
+  and recovery carry the source along with the editable music. Save As keeps
+  the older session file available to earlier builds.
+- The importer follows compact track references and the verified A01–A03 kit
+  associations. It uses explicit machine selectors 0/1/2 and only the active
+  mapping field (86 for Multi Player, 168 for Subtracks). Zero is valid.
+  Missing mapping bodies are flagged. Single Player sample assignment remains
+  unknown. Other slots keep their source without guessing kit allocation.
+  Bus, send and mix sequences retain timing and raw records only.
+- Source ticks use the observed 120-tick grid. Speed 1× or ½× stays separate.
+  Notes use a grid anchor plus signed microtiming. A03 T8 event 20 keeps
+  tick 245, group 2 and a +5/120 offset. Lock trigs stay distinct, even without
+  a parameter. Group PAN and other automation are preserved without generating
+  p-lock values. Missing, multiply referenced, opaque or contradictory events
+  and positions beyond the 256-step editor stay in the embedded source with
+  diagnostics. No default pitch is substituted.
+
+### Native acceptance
+
+Re-read **all 32 complete saved folders** from both December archives using
+the app's isolated folder reader. Compared every logical record to each
+archived extraction. Checked the 258 native files and 32 JSON files against
+their hash receipts. Across those saves, **5,669 event instances** produced
+4,904 child notes, 589 main-lane notes and 176 lock trigs. All 80 out-of-loop
+instances survived. The offline test checks the complete set of sequence ID,
+event ID and stored tick triples after undo/redo and format 3 save/reopen,
+rejecting duplicates. Counts include repeated material across saves.
+
+**31-child-velocity** has 4,272 records and 218 events. All 218 have model
+entries. The last column below counts a subset of the main notes.
+
+| Pattern | Child notes | Main notes | Lock trigs | Total | Outside loop |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A01 | 67 | 2 | 2 | 71 | 1 |
+| A02 | 69 | 2 | 2 | 73 | 1 |
+| A03 | 47 | 24 | 3 | 74 | 1 |
+| Total | 183 | 28 | 7 | 218 | 3 |
+
+- A02 T8 has all eight children on sequence 23, mapping 0. At step 129,
+  children 1 and 4 keep raw velocities 2 and 255 (display 1 and 127).
+  Child 1 step 1 retains raw 129 and 1,200 ticks. Child 7 step 7 retains
+  raw 127 (display 63). A03 T8 is Multi Player with mapping 5 and 22 notes.
+- Each T2 has two explicit notes and one lock trig but no explicit selector.
+  The machine stays Unknown and the track starts muted. Event 2 stays at
+  tick 15,360, step 129 of a 128-step loop, in all three patterns.
+- Nine T3 notes use the observed Chirp modifier candidates 67/71/72 for
+  children 5/7/8. Only A02 had direct grid readback. Identical copied records
+  use the same placement. No fourth note was added. Audible modifier precedence
+  remains unverified. Three T1 lock trigs are held on their parents because
+  their child scope is unknown.
+- Only measured velocity pairs and group values receive display conversions.
+  At `0511f64`, 51 T1 notes used velocity 100 and three T2 boundary notes
+  used a one-step placeholder. The follow-up above resolves these cases.
+  Event and group conflicts still receive flagged placeholders.
+  The editor uses finite tick durations within the grid, including the stored
+  450-tick default as 3.75 steps. This is a timing projection. Event modifiers,
+  special durations, conditions, routing and sound recall can affect hardware
+  playback. All raw records survive for later interpretation.
+
+### Checks and next milestone
+
+- 2,411 workspace tests passed. The one opt-in archive test also passed
+  separately. Tests include all 32 committed controlled subsets, the original
+  structural fixture, synthetic corruption, a headless egui Apply click and
+  isolated recovery after an edit. The first sandbox run blocked macOS port
+  enumeration. The full rerun passed with OS port-list access. No MIDI messages,
+  live device connection, running app changes, installation or release.
+- All-target workspace Clippy with warnings denied, five Python tests, scoped
+  rustfmt and whitespace checks passed. Workspace-wide `cargo fmt --all -- --check`
+  still reports pre-existing differences in 184 files. Comparing the touched
+  Rust files against `cf7f7d6` found no new formatting differences.
+- The subsequent P2 measurements and P3 editor work are recorded above.
+
+## Sequencing model and session migration — December 12
+
+Local continuation on top of `ba5bc8a`. The decoder and native records are
+unchanged. The controlled saves below establish a shared parent sequence,
+independent child overrides and a stored schedule distinct from group identity
+and speed. Capture 31 supplies two events on tick 15,360 for a model test.
+The mixed desk and editing tests use synthetic sessions.
+
+- [Lane model](crates/core/src/lanes.rs) — `LaneAddress` binds a device ID,
+  pattern slot, physical parent and Main, Subtrack(0–7) or Supertrack lane.
+  Existing tracks stay flat by default. An explicit Subtracks machine has
+  eight copy-on-write child sequences, each with local name, mute, solo,
+  notes, lock-only trigs and p-lock lanes. The physical parent owns timing,
+  routing and shared locks. An empty Subtracks parent still occupies a slot.
+- Single Player, Multi Player, Subtracks and unknown selectors are distinct.
+  Kit and active mapping references belong to the parent. Zero is a valid
+  mapping. The offline Kit Builder draft remains unassigned. A trigger pitch
+  comes from the addressed child independently of the note's pitch.
+- Source sequence, event, stored tick, group, modifiers, explicit pitch,
+  candidate pitch, raw overrides and defaults remain separate from DRS note
+  IDs and editable positions. A copied note gets a new DRS ID. Out-of-loop
+  events stay visible through `Lane::out_of_loop`. No velocity law, modifier
+  precedence or new hardware speed ratio is assumed.
+- [Project format](crates/core/src/project.rs) — ordinary sessions still save
+  as 1 and standalone kit sessions as 2. Nested data, Tonverk source metadata,
+  extended lanes or positions beyond step 128 need **format 3**. Older builds
+  refuse these files. Use Save As to keep an older copy. Existing flat Tonverk
+  tracks remain flat. Short Tonverk lock arrays are padded without moving
+  values. Oversized arrays are rejected. Legacy padded storage stays intact.
+- Tonverk flat MIDI tracks support up to 256 steps in LEN, Duplicate bar,
+  Piano Roll, Drum Steps, MIDI import and generation. DT2/DN2 remain at 128,
+  A4/Syntakt at 64 for new edits. The previous editor allowed saved 128-step
+  studio loops on 64-step boxes. Those files remain readable. No wire layout
+  changed.
+- [Acceptance tests](crates/core/tests/all/tonverk_sequence.rs) cover two
+  drum parents and one pitched track, steps 128/129/255/256, child, all-child
+  and parent copies, undo/redo, save/reopen, malformed data and migration.
+  Separate tests exercise recovery, both flat editors, MIDI import, generation,
+  recording and scheduler wrap. **2,400 workspace tests passed**, plus four
+  Python snapshot tests, all-target Clippy with warnings denied, scoped
+  formatting and whitespace checks. The existing port-list test used macOS
+  CoreMIDI access. No MIDI sent, hardware test, app restart, installation,
+  packaging or release. The user's working session and multisample proposal
+  were left alone.
+
+**Historical handoff before P2** — P2 is a separate saved-project conversion step. Preserve opaque
+records in the immutable snapshot and report unresolved events. P3 still needs
+parent selection, child Drum Steps and Kit Builder controls, addressed
+playback and recording. The current app protects nested parents from flat
+note editing. It does not schedule children or perform live Tonverk writes.
+
+## Latest controlled experiments
+
+Read the [December 12 comparisons](TONVERK-PROJECT-IMPORT-NOTES.md#controlled-follow-up--2026-12-12)
+before using the older capture history below. Full copies, hashes and logical
+record comparisons live under `local/tonverk-controlled-captures-20261212/`.
+The archived 13 baseline was verified again before these experiments.
+
+- 14–15 and 21: Single Player stores explicit grid pitches. A change from C5
+  to D5 left the original C6 and C5 intact. A new note picked up D5.
+- 16–19: a yellow trig adds a lock-only event without requiring any parameter
+  payload. AMP PAN 32R adds identical group data on a note or a yellow trig.
+  A +1/384 offset moves the note five ticks later and leaves its group intact.
+- 20–21: half speed changes one track byte. Existing ticks and the observed
+  120-tick spacing stay intact. Other playback ratios remain unverified.
+- 22–26: Single Player group velocity and duration floats are separate from
+  Subtracks per-event overrides. LEN 128 and 10 gave 32.0 and 2.5. The user
+  corrected the earlier velocity report. VEL 63 was read back after 27 and
+  matches the unchanged bytes in 24–27. D5→G5 changed just the event pitch.
+- 27: Multi Player uses explicit selector 1. A03 track 8 loaded 4 Toys
+  (mapping 3, parameter 86) without touching any sequence.
+- 28: changing to Anemone changes parameter 86 from 3 to 5. The next save
+  omits the previous mapping and its 30 sample references.
+- 29–31: A02 track 8 subtracks 7 and 8 store 71 and 72, completing the set
+  60/62/64/65/67/69/71/72. The user confirmed held VEL 63 on subtrack 7
+  step 7, stored as raw byte 127. The last full save has 4,272 records and
+  218 events. All new source/archive hashes matched before safe ejection.
+- A02 track 3 Chirp: the three saved notes without explicit pitch match
+  modifier candidates 67, 71 and 72 on subtracks 5, 7 and 8 at steps 9, 21
+  and 25. An extra red trig 3 in the working grid is absent from every
+  saved A02 (05–31). No cause assigned. The user revisited earlier projects.
+  Confirm the current state again before any hardware work.
+
+Validation on December 12 covered 2,384 passing workspace tests including
+38 snapshot tests, four Python refusal tests, all-target workspace Clippy
+with warnings denied, scoped formatting and whitespace. All 32 archived
+projects, extracted records and structural subsets passed hash and subset
+checks. The four-platform packaging run predates these experiments.
+
+**Decoder handoff before the model work above** — review the decoder changes, then build the 256-step parent/child
+model and versioned session migration. Keep the stored tick, group, event
+identity and modifier sources separate. Ambiguous overrides, unobserved speed
+ratios and a universal velocity conversion remain unresolved. No app importer,
+playback changes or native writes were introduced.
+
+### Original December 12 starting prompt (completed above)
+
+> Continue from the December 12 checkpoint on `codex/tonverk-project-import`.
+> Review the decoder and the model audit in TONVERK-PROJECT-IMPORT-NOTES.md.
+> Start the 256-step model, parent-scoped lanes and session migration. Test
+> two Subtracks parents and one pitched track through save/reopen, copy and
+> undo at steps 128, 129, 255 and 256. Preserve existing device limits and
+> local work. Keep the app session, hardware and multisample proposal untouched.
+
+## Saved-project decoder history — December 11
+
+- Draft [PR #17](https://github.com/zooloo303/digi-roll-studio/pull/17) contains
+  the decoder foundation. Its [four-platform rehearsal at 4c2708b](https://github.com/zooloo303/digi-roll-studio/actions/runs/48896591985)
+  passed on macOS, Windows, Linux and Arch; release creation was skipped.
+  No merge, release or installation is part of this decoder checkpoint.
+- Added `digi_protocol::tonverk_project::Snapshot`: immutable original records,
+  explicit ProjectV19/object-version gates, bounded compact decoding and
+  reference-integrity diagnostics. Unsupported fields and modifiers stay raw.
+- Added a text/JSON inventory example and a development-only RocksDB extraction
+  helper. The helper opens a private copy read-only, checks source/database
+  hashes, and records its temporary configuration sidecar. No new shipping
+  dependency, MIDI action, app-session edit or native project write.
+- Re-extracted **1,723 records** exactly; the inventory retains all **51 events**
+  and **32 tick records**, including the event at tick 15,360. Parent/machine/kit
+  associations are labelled candidates. Effective child-pitch/modifier rules
+  are still unresolved; no playable DRS import or 256-step editor is exposed.
+- Added a native 455-record structural fixture, 10 Rust tests and four Python
+  refusal tests. Workspace validation: **2,356 passed, 0 failed**; all-target
+  Clippy with warnings denied, new-file formatting and whitespace checks passed.
+- Original app, captured project/assets, multisample proposal and unrelated
+  uncommitted work remain preserved. The latest device operation was safe ejection
+  after the controlled 02–04 captures below; recheck state before hardware use.
+
+Usage: [read-only project tools](tools/TONVERK-PROJECT-READER.md).
+Evidence and model audit: [import notes](TONVERK-PROJECT-IMPORT-NOTES.md).
+Next gate: controlled captures for a second pattern, mapping change, pitch
+override and non-default duration/velocity. Native late-page captures are now
+verified below. Keep multisample
+authoring as an independent follow-up.
+
+### Controlled captures 00–13
+
+The user reconfirmed normal mode, idle, `DRS Import Snapshot` loaded and track 8
+available, then saved `DRS Decode 00` and enabled USB Disk Mode. Copied all eight
+project files (167,829 bytes) with matching source/destination SHA-256 hashes,
+reverified after local inspection, and safely ejected Tonverk. The fresh baseline
+contains 1,722 records; candidate sequence 7 (track 8) remains empty. Historical
+differences are not attributed to any controlled edit. Evidence:
+`local/tonverk-controlled-captures-20261211/00-baseline/`.
+
+The user completed the requested track 8/subtrack 1/step 1 note and saved
+`DRS Decode 01`. All eight files (167,862 bytes) were copied and hash-verified;
+1,724 extracted records show exactly two added records: sequence 7 event 0
+(`020200013c00010000`) and tick 0 (`020100`). The decoded note has explicit pitch
+60 and schedule 0. Only three UI-selection records changed otherwise. This
+establishes this track/child/step association for the capture, not the remaining
+subtracks, timing scale or pattern-kit relationship. Source/archive hashes were
+rechecked and the volume safely ejected. Evidence: `01-first-note/` beside the
+baseline. App state and multisample follow-up remain untouched.
+
+The user saved 02–04 in normal mode, then confirmed USB Disk Mode, active pattern
+**A01** and external Octatrack clock at **170 BPM**. All three complete projects
+were copied, hash-verified twice, and safely ejected. The user subsequently read
+track 8 SPEED and confirmed **1 (1×)**. Local subfolders: `02-second-note/`, `03-length/`,
+`04-boundary-notes/`.
+
+- 02: subtrack 2 at step 2 adds pitch 62 at tick 120 to sequence 7.
+- 03: track 8 length changes from 3,840 to **30,720 ticks**; Page Autocopy adds
+  fourteen notes repeating the first two at 32-step intervals. Other sequence
+  lengths and pattern metadata stay unchanged.
+- 04: subtracks 3/4/5/6 at steps **128/129/255/256** add pitches 64/65/67/69 at
+  ticks **15,240/15,360/30,480/30,600**. Twenty events on nineteen ticks remain;
+  step 129 contains both subtrack 1's copied note and subtrack 4's added note.
+
+Added five unchanged native fixture subsets and three regression tests. All
+thirteen focused decoder tests and **2,359 workspace tests** pass; all-target
+Clippy with warnings denied, scoped formatting and whitespace checks pass.
+The [four-platform rehearsal at 1d27331](https://github.com/zooloo303/digi-roll-studio/actions/runs/48903828422)
+passed all tests and packages on macOS, Windows, Linux and Arch; release creation
+was skipped. Draft PR #17 remains unmerged.
+This verifies 120 ticks per step for these
+captures and six child pitches sharing the parent sequence, not a universal speed
+rule, effective pitch overrides, cross-pattern kit associations or app editing.
+Remaining captures: mapping replacement, another pattern/kit, duration/velocity,
+and pitch/modifier precedence. Multisample authoring stays separate.
+
+05/06 are now copied and hash-verified, with the newly referenced instrument's
+14-file folder captured too. Tonverk was safely ejected. 05 has 2,998 records:
+A02 uses kit 1 and sequences 16–31 (track 8 is sequence 23); A01's kit 0 and
+sequence 7 stay unchanged. Track 8 event/tick bytes match across the copy.
+06 has 3,003 records: only kit 1/node 804/parameter 168 changes (f32 4 to 0),
+plus a new mapping 0 named **DRS Modes and Boundaries** and four sample records.
+Both patterns' notes and A01's instrument remain unchanged. Mapping zero is
+valid. Two native fixture subsets and regression tests capture this evidence.
+Local evidence: `05-pattern-copy/` and `06-instrument-change/` in the controlled
+capture folder. Remaining gates are duration/velocity, pitch/modifier precedence,
+other machine types and broader allocation/speed behavior. No next hardware edit
+has been requested at this checkpoint; recheck current state before proceeding.
+Validation for 05/06: **2,361 workspace tests**, all fifteen snapshot tests,
+all-target Clippy with warnings denied, scoped formatting and whitespace pass.
+Only fixtures, tests and documentation changed; production decoder behavior is
+unchanged from the four-platform-tested implementation.
+
+Next capture session: the user freshly confirmed normal mode, stopped/not
+recording, `DRS Decode 06` on A02, with no changes since capture. Requested 07:
+track 8 / subtrack 1 / step 1, hold the existing trig and set TRIG VEL to 64,
+leaving duration and all other notes/settings unchanged; save as `DRS Decode 07`
+and stay in normal mode. The user reported this completed; 07 is not yet captured.
+Requested 08: on the same held note, change only TRIG LEN to a different finite
+value, report its old/new displayed values, retain VEL 64, save `DRS Decode 08`,
+then enable USB Disk Mode for a combined 07/08 capture.
+
+07/08 are now copied and twice hash-verified; Tonverk is safely ejected. Each has
+3,003 records. VEL 64 produces raw velocity **129** on sequence 23/event 0; 07's
+only other differences are two UI fields. The user reported LEN changed from
+the default to **10**, then confirmed the default as **1/4 note**. 08 changes exactly the
+same event, inserting optional duration **1,200 ticks**. The sequence default
+duration remains **480 ticks**; other notes, A01 and kit/mapping records stay
+unchanged. Added bounded optional-duration decoding and separate sequence-default
+duration reporting, two native fixtures and three tests (eighteen focused tests
+pass). Velocity conversion, special duration values and pitch/modifier precedence
+remain unverified. No further hardware edit has been requested.
+Validation: **2,364 workspace tests**, all eighteen snapshot tests, all-target
+Clippy with warnings denied, scoped formatting and whitespace pass. The complete
+08 snapshot retains and decodes all **142 events**, including the duration override.
+
+Next session: user freshly reconfirmed normal mode, stopped/not recording,
+`DRS Decode 08` / A02, unchanged. Requested two separate saves at track 8 step
+129 (page 9/trig 1), where subtracks 1 and 4 share tick 15,360/group 128:
+09 sets only subtrack 4's held-trig VEL to 127; 10 then sets only subtrack 1's
+held-trig VEL to 1. Preserve lengths and all other notes/settings; save each
+checkpoint before the next edit, then enter USB Disk Mode.
+
+09/10 are now copied and twice hash-verified; Tonverk is safely ejected. Both
+have 3,004 records and retain all 142 events. 09 changes only event 17's velocity
+to raw **255** (displayed 127), plus one empty tick at 480. 10 changes only event
+8's velocity to raw **2** (displayed 1). Both notes remain on tick 15,360/group
+128, retaining independent overrides and shared tick references `[8, 17]`.
+Step 1's previous velocity/duration override, A01 and kits remain untouched.
+The empty tick has no note; its cause is not inferred. Added two native fixtures
+and two tests without decoder logic changes. Displayed/raw pairs 1→2, 64→129,
+127→255 do not justify a general velocity conversion. Further hardware steps
+have not been requested; recheck device state before continuing.
+Validation for 09/10: **2,366 workspace tests**, all twenty snapshot tests,
+all-target Clippy with warnings denied, scoped formatting and whitespace pass.
+
+Next session: user confirmed normal mode, stopped/not recording, `DRS Decode 10`
+on A02, unchanged. Requested 11: copy A02 to unused A03 with grid recording off,
+save as `DRS Decode 11`. Requested 12: on A03 track 8, use FUNC+SRC to assign
+Single Player, leaving other controls and notes alone; save `DRS Decode 12`.
+The user subsequently requested inspection with the volume mounted. Both are
+now copied and twice hash-verified, then safely ejected. Each has 4,241 records.
+11 gives A03 kit 2/sequence 39 with all twenty track-8 notes preserved; native
+copy omits only A02's empty tick at 480. 12 changes the source selector from 2
+to 0 plus three opaque kit parameters and one compact track flag. No sequence
+data changes. The decoder now labels explicit selector 0 as Single Player and
+2 as Subtracks, leaving missing/unobserved selectors unresolved and stale
+Subtracks mapping fields uninterpreted on Single Player. Added two native
+fixtures and three tests. The formerly assumed direct-mute flag at byte 61 is
+now correctly described as unresolved. **2,369 workspace tests**, all twenty-three
+snapshot tests, all-target Clippy with warnings denied, scoped formatting and
+whitespace pass. Text/JSON inspector smoke tests retain all **213 events**.
+
+Requested 13: after leaving USB Disk Mode, with 12/A03 stopped, hold track 8
+step 1 and raise TRIG NOTE exactly one octave, preserving velocity/duration and
+all other notes. Report old/new displayed pitches, save `DRS Decode 13`, then
+enable USB Disk Mode. The user reported **C5 → C6**, saved 13 and requested
+inspection. 13 is copied and twice hash-verified; Tonverk is safely ejected.
+It has 4,241 records/213 events. Only sequence 39/event 0's explicit pitch changes
+**60 → 72**, plus the UI page selection. Duration 1,200, raw velocity 129,
+group/schedule 0, default note 60 and all modifiers/other notes stay unchanged.
+Added one native fixture and regression test without decoder logic changes.
+This verifies direct pitch editing; modifier/default precedence remains open.
+No further hardware edits are requested at this checkpoint.
+Validation for 13: **2,370 workspace tests**, all twenty-four snapshot tests,
+all-target Clippy with warnings denied, scoped formatting and whitespace pass.
+
+## Completed kit-builder milestone
 
 - Tonverk Kit Builder imports `.eldrum` and portable DRS kit drafts; exports a
   new folder with the mapping, unchanged WAVs, draft and hash manifest.
@@ -60,10 +625,10 @@ These are finite observations on the session's OS 1.5.1 hardware, not exhaustive
 randomness or reset guarantees. Other MIDI channels/input, clock/transport,
 power-cycle resets and a general exact internal tie law remain separate coverage.
 
-Not implemented: saved Tonverk project/pattern import, live pattern fetch/write,
+At the kit-builder checkpoint, pending work included saved Tonverk project/pattern import, live pattern fetch/write,
 256-step editing, parent-scoped Subtracks lanes and kit association, audio preview,
-audio conversion, or live kit assignment. Current DRS sequencing is limited to
-128 steps and triggers a loaded Subtracks kit via its parent MIDI channel.
+audio conversion, or live kit assignment. At that checkpoint DRS sequencing was limited to
+128 steps and triggered a loaded Subtracks kit via its parent MIDI channel.
 
 ## Builds and local state
 
@@ -144,24 +709,46 @@ Hardware tests are manual and separate from these results. The full-suite check
 also exposed an existing order-dependent generator test; that test now pins its
 PartIds using the existing helper, without changing production generation.
 
-## Recommended next session
+## Earlier handoff — December 11
 
-1. Preserve any unsaved edits in the active app before any session/build switch.
-   The review pass leaves the active app untouched.
-2. Review this branch in a draft PR and run the four-platform branch build
-   rehearsal before merge/release. The review URL and remote results belong
-   in the PR; no release or merge is part of this checkpoint.
-3. Then start the saved-project import milestone: inspect a copied Tonverk
-   project read-only, identify pattern/machine/subtrack associations, and plan
-   the 256-step and parent-scoped lane model before implementing editors. Live
-   pattern access remains a separate research gate.
+Review/import continuation, 2026-12-11:
 
-Suggested opening prompt:
+- Merged [PR #16](https://github.com/zooloo303/digi-roll-studio/pull/16) contains
+  the kit-builder commit, acceptance commit `d1b4f99`, and portable filesystem
+  fixture fix `98e9c8e`. The first CI run found a Windows-invalid quoted WAV
+  filename in test setup; protocol quoted-string coverage remains intact.
+  Local tests after the fix: 2,346 passed; Clippy and formatting passed.
+  Four-platform rehearsal at the revised commit:
+  [run 48886071066](https://github.com/zooloo303/digi-roll-studio/actions/runs/48886071066).
+  **macOS, Windows, Linux and Arch all passed**, all four artifacts uploaded,
+  and release creation was skipped. PR #16 merged as `0785d03`; nothing was
+  installed over the running app.
+- The user confirmed stopped/not recording, saved **DRS Import Snapshot**,
+  and entered USB Disk Mode. Its complete database and 25 assets were copied
+  and hash-verified under `local/tonverk-project-import-20261211/`; the card
+  was safely ejected. No MIDI was sent and the active DRS app was untouched.
+- Read-only inspection found **ProjectV19**, newer compact records, one
+  stored pattern, 16 sequences and 51 events. All captured database bytes
+  remain unchanged. See [saved-project inspection](TONVERK-PROJECT-IMPORT-NOTES.md)
+  for candidate parent/machine/mapping links, the sequence-boundary event,
+  and the 256-step model audit. These notes are a separate decoder follow-up,
+  not an implemented importer or part of PR #16.
 
-> Continue Tonverk from TONVERK-STATUS.md on codex/tonverk-kit-builder. Preserve
-> the current app edits and prepare the branch for review using the recorded
-> focused hardware acceptance. Do not infer a general tie/reset law from the
-> measured cases. Recheck track/device state before any further hardware work.
+1. Preserve any unsaved edits before any app-session/build switch. The decoder
+   and database bridge operate offline and leave the active app untouched.
+2. Review the decoder foundation independently from kit building and multisamples.
+   The review URL and remote build results belong in its PR.
+3. Recheck device state, then capture controlled changes to verify candidate
+   associations and timing. Extend the 256-step/parent-scoped model only after
+   those read-only comparisons. Live pattern access remains a separate gate.
+
+Historical opening prompt (superseded by the December 12 handoff):
+
+> Continue Tonverk from TONVERK-STATUS.md on codex/tonverk-project-import.
+> Preserve app/local work. Use the read-only V19 decoder and obtain controlled
+> captures for unresolved pattern/machine/mapping/pitch/timing associations.
+> Recheck current device state before any hardware action. Keep multisample
+> authoring separate; do not infer hardware laws from synthetic boundary tests.
 
 Details: [kit evidence](TONVERK-KIT-VALIDATION.md),
 [MIDI connection evidence](TONVERK-CONNECTION-VALIDATION.md),

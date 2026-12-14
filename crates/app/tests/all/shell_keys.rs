@@ -1,12 +1,8 @@
-//! The two shortcuts the *window* owns and no panel does: the rail's letters and
-//! `Cmd+S`.
+//! Window shortcuts for the rail, saving and edit history.
 //!
-//! Each has its own tests next to the code that reads it — `ui::rail`'s say what
-//! a letter does to the sidebars, `session_panel.rs` says what a save does to the
-//! disk. What only this file can say is that the two live together: `S` opens
-//! Song and does not save, `Cmd+S` saves and does not open Song, and neither
-//! eats the other's event on the way past. They are read one after the other in
-//! `main.rs`, from the same queue, and that is the seam worth a test.
+//! These tests exercise shortcuts that share a key. The rail and save panel
+//! read the same queue in `main.rs`, as do Undo and Redo in `edit::shortcuts`.
+//! Each handler must leave the other handler's events alone.
 //!
 //! The events are built the way `egui-winit` really sends them — a bare letter
 //! with the printable character beside it, a command chord with none (`lib.rs`
@@ -141,6 +137,46 @@ fn said(ctx: &egui::Context) -> Option<String> {
 }
 
 // ------------------------------------------------------------- the tests
+
+#[test]
+fn cmd_shift_z_redoes_an_edit_and_never_falls_back_to_undo() {
+    use digi_core::history::{Content, History};
+    use digi_roll_studio::ui::{edit, pianoroll::PianoRoll};
+
+    let ctx = egui::Context::default();
+    let mut session = two_box_session();
+    let mut history = History::default();
+    let mut roll = PianoRoll::default();
+    let original = session.devices[0].pattern(0).unwrap().swing;
+    history.begin(Content::of(&session));
+    session.devices[0].pattern_mut(0).unwrap().swing = 62;
+    assert!(history.commit(&session));
+
+    let mut press = |modifiers| {
+        let mut events = chord(egui::Key::Z, modifiers);
+        events.extend(release(egui::Key::Z));
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut moved = false;
+        let mut output = ctx.run_ui(input, |ui| {
+            moved |= edit::shortcuts(ui, &mut session, &mut roll, &mut history);
+        });
+        output.textures_delta.clear();
+        (moved, session.devices[0].pattern(0).unwrap().swing)
+    };
+    let cmd = egui::Modifiers::COMMAND | egui::Modifiers::MAC_CMD;
+    let redo = cmd | egui::Modifiers::SHIFT;
+    assert_eq!(press(cmd), (true, original));
+    assert_eq!(press(redo), (true, 62));
+    assert_eq!(
+        press(redo),
+        (false, 62),
+        "empty Redo must leave Undo intact"
+    );
+    assert_eq!(press(cmd), (true, original));
+}
 
 #[test]
 fn a_bare_s_opens_song_and_saves_nothing() {

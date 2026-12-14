@@ -17,7 +17,7 @@ use crate::model::{ModelError, Pattern, Track};
 use crate::song::{Song, SongRow};
 
 /// A pattern slot, addressed the way the box addresses it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PatternRef {
     pub bank: u8,
@@ -169,6 +169,9 @@ fn model_for(identity: &DeviceIdentity) -> Result<&'static DeviceModel, BindErro
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
+    /// One immutable record set per imported save, shared by patterns and history.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tonverk_sources: crate::tonverk_import::Sources,
     /// Offline kit document; no implied live device or pattern assignment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tonverk_kit: Option<std::sync::Arc<crate::tonverk_kit::KitDraft>>,
@@ -257,6 +260,7 @@ impl Default for Session {
         Self {
             name: String::from("Session"),
             tonverk_kit: None,
+            tonverk_sources: Default::default(),
             tempo_bpm: 120.0,
             devices: Vec::new(),
             scenes: vec![Scene::new("Scene 1")],
@@ -515,7 +519,7 @@ impl Session {
         for device in &self.devices {
             device.validate()?;
         }
-        Ok(())
+        crate::tonverk_import::validate_sources(self)
     }
 
     /// Re-point every device at the ports actually connected now. Returns the

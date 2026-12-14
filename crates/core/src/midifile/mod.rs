@@ -38,7 +38,7 @@
 // test. That is the Phase 1 method, and it is the strongest ground truth
 // available for a function nothing ever asserted on.
 
-use crate::edit_ops::{clamp_micro, clamp_velocity, BAR_STEPS, MAX_STEPS};
+use crate::edit_ops::{clamp_micro, clamp_velocity, BAR_STEPS};
 use crate::lengths::LEN_MIN;
 use crate::model::{Note, Track};
 
@@ -336,7 +336,7 @@ pub fn midi_file_to_notes(bytes: &[u8], max_steps: u16) -> Result<Imported, Midi
     // them in — which is the order `Array.prototype.sort` keeps too.
     raw.sort_by_key(|n| n.on);
 
-    let max_steps = max_steps.min(MAX_STEPS);
+    let max_steps = max_steps.min(crate::model::TONVERK_STEPS);
     let total = raw.len();
     let mut notes = Vec::with_capacity(total);
     for n in &raw {

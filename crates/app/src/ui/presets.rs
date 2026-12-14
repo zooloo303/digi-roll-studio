@@ -1571,6 +1571,14 @@ impl Default for PresetsPanel {
 }
 
 impl PresetsPanel {
+    pub fn tonverk_slot(&self) -> usize {
+        self.tonverk.slot
+    }
+
+    pub fn focus_tonverk_slot(&mut self, slot: usize) {
+        self.tonverk.focus_slot(slot);
+    }
+
     /// Point the index at a directory of the caller's choosing. Tests use it;
     /// the app leaves it alone and gets `PresetIndex::default_index`.
     pub fn with_store(store: PresetIndex) -> Self {

@@ -15,7 +15,8 @@
 //! - the rest is here: cursors, polymeter, clock, mutes and solo.
 
 use digi_core::device::DeviceId;
-use digi_core::model::{PLockLane, Pattern, Track};
+use digi_core::lanes::{CHILDREN, TRIGGER_PITCHES};
+use digi_core::model::{Note, PLockLane, Pattern, Track};
 use digi_core::session::Session;
 use digi_core::song::{EndAction, SongRow};
 
@@ -568,7 +569,13 @@ impl Scheduler {
         self.ports = ports.clone();
 
         for (device_index, device) in session.devices.iter().enumerate() {
-            self.histories.push(CondHistory::new(device.model.num_tracks));
+            // A blank slot before each sibling group keeps child one's NEI
+            // from reading the previous parent. Preallocate for scene changes.
+            let mut slots = device.model.num_tracks;
+            if device.model.key == digi_core::device::TONVERK.key {
+                slots += device.model.note_tracks * (CHILDREN + 1);
+            }
+            self.histories.push(CondHistory::new(slots));
 
             let device_port = device.io.output.as_ref().and_then(|p| ports.get(&p.name));
             self.device_ports.push(device_port);
@@ -997,10 +1004,55 @@ impl Scheduler {
             wraps_at >= song.row_ends_at - TIE
         });
 
-        self.play_trig(
-            track, track_index, device_id, device_index, port, channel, step % length,
-            step / length, last_pass, deadline, step_secs, audible, rng, plocks, out,
-        );
+        // All eight lanes share one physical cursor, route, speed and
+        // wrap. A copied note's stored pitch must never choose the child.
+        if let Some(children) = track.children() {
+            let first =
+                session.devices[device_index].model.num_tracks + track_index * (CHILDREN + 1) + 1;
+            let local_solo = children.iter().any(|c| c.solo);
+            for (i, child) in children.iter().enumerate() {
+                let sounds = audible && !child.mute && (!local_solo || child.solo);
+                self.play_trig(
+                    track,
+                    &child.notes,
+                    Some(TRIGGER_PITCHES[i]),
+                    first + i,
+                    device_id,
+                    device_index,
+                    port,
+                    channel,
+                    step % length,
+                    step / length,
+                    last_pass,
+                    deadline,
+                    step_secs,
+                    sounds,
+                    rng,
+                    plocks,
+                    out,
+                );
+            }
+        } else {
+            self.play_trig(
+                track,
+                &track.notes,
+                None,
+                track_index,
+                device_id,
+                device_index,
+                port,
+                channel,
+                step % length,
+                step / length,
+                last_pass,
+                deadline,
+                step_secs,
+                audible,
+                rng,
+                plocks,
+                out,
+            );
+        }
     }
 
     /// One step of one track: the trig, its condition, its notes and its lanes.
@@ -1008,7 +1060,9 @@ impl Scheduler {
     fn play_trig(
         &mut self,
         track: &Track,
-        track_index: usize,
+        notes: &[Note],
+        trigger: Option<u8>,
+        history_slot: usize,
         device_id: DeviceId,
         device_index: usize,
         port: PortId,
@@ -1028,14 +1082,6 @@ impl Scheduler {
         // Notes sitting on this step. The box has trigs on whole steps and
         // carries the sub-step offset in `micro`, so the step is matched by
         // rounding rather than by an `f64` equality nobody should rely on.
-        let has_note = track
-            .notes
-            .iter()
-            .any(|n| n.step.round() as i64 == step_in_pattern as i64);
-        if !has_note {
-            return;
-        }
-
         // **One roll per trig, not per note.** `js/midi.js` filters note by note
         // and therefore draws the dice once per note, which lets a 50% chord fire
         // three of its five notes. On the box a trig is one roll: notes sharing a
@@ -1043,14 +1089,15 @@ impl Scheduler {
         // doc comment in `core` says so, and `edit_ops::adopt_step_trig` enforces
         // it. Rolling once is the hardware behaviour; rolling per note was an
         // artifact of the browser having no trig concept.
-        let trig = track
-            .notes
+        let Some(trig) = notes
             .iter()
             .find(|n| n.step.round() as i64 == step_in_pattern as i64)
-            .expect("checked by has_note");
+        else {
+            return;
+        };
 
         let mut ctx =
-            self.histories[device_index].context_for(track_index, loop_index, self.fill_active);
+            self.histories[device_index].context_for(history_slot, loop_index, self.fill_active);
         ctx.last_pass = last_pass;
         let outcome = should_play(
             trig.prob,
@@ -1065,7 +1112,7 @@ impl Scheduler {
         // is audible. Muting is a mixing decision and must not rewrite what a
         // later PRE on that track reads — unmuting mid-bar would otherwise
         // resume a different pattern of conditions than the one that was running.
-        self.histories[device_index].record(track_index, outcome);
+        self.histories[device_index].record(history_slot, outcome);
 
         if !outcome.plays || !audible {
             return;
@@ -1075,7 +1122,9 @@ impl Scheduler {
         // already where the lane says by the time the trig sounds — and only when
         // something is actually playing, because a trig silenced by probability
         // does not apply its locks on the box either.
-        if !track.plocks.is_empty() {
+        // No verified child parameter addressing. Never replay shared
+        // parent automation eight times or turn a lock into a hit.
+        if trigger.is_none() && !track.plocks.is_empty() {
             self.plock_scratch.clear();
             plocks.messages(device_id, channel, &track.plocks, step_in_pattern, &mut self.plock_scratch);
             let at = (deadline - PLOCK_LEAD_SECONDS).max(0.0);
@@ -1084,20 +1133,24 @@ impl Scheduler {
             }
         }
 
-        for note in track
-            .notes
+        for note in notes
             .iter()
             .filter(|n| n.step.round() as i64 == step_in_pattern as i64)
         {
+            let pitch = trigger.unwrap_or(note.pitch);
             let at = deadline + note.micro * step_secs;
             let off_at = at + note_duration_seconds(note.len, step_secs);
-            if let Some(displaced) = self.active.note_on(port, channel, note.pitch, at, off_at) {
+            if let Some(displaced) = self.active.note_on(port, channel, pitch, at, off_at) {
                 out.push(displaced);
             }
             out.push(ScheduledEvent::new(
                 at,
                 port,
-                MidiMsg::NoteOn { channel, pitch: note.pitch, velocity: note.velocity },
+                MidiMsg::NoteOn {
+                    channel,
+                    pitch,
+                    velocity: note.velocity,
+                },
             ));
         }
     }
