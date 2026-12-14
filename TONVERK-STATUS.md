@@ -1,8 +1,62 @@
-# Tonverk checkpoint — 2026-12-12
+# Tonverk checkpoint — 2026-12-14
 
 Branch: `codex/tonverk-project-import`, based on `0785d03` (merged PR #16).
 The kit-builder milestone is merged; this branch starts the read-only saved-project
 decoder. No release has been published or installed by this continuation.
+
+## P3 live validation — December 14
+
+**Playback and external-keyboard recording passed the live checks below.**
+The Redo shortcut fix was verified separately in an automated test.
+Native pattern transfer and sound recall remain outside P3.
+
+Used the separate Tonverk Steps 0.6.1.18 test app with the local Drum Steps
+UI changes and the 0.6.1.17 rehearsal. The build has isolated recovery and
+auto-connect off. The only DRS hardware output was Elektron Tonverk, with
+clock output off. No native project transfer. See the private working copies
+and observations in `local/tonverk-p3-live-20261214/`.
+
+- **Playback and row controls.** User confirmed audible A01 playback with
+  DRS-Layer-RR-Check on T8, receive channel 8, and confirmed row mute and
+  solo. The first sweep looped during a control timeout. The user tried
+  grid edits, then we reopened the intact 16-hit baseline. DRS showed
+  stopped and zero sounding. No per-hit audio measurement.
+- **Physical input.** Playing the Tonverk Subtracks keys produced no USB
+  notes in our input-only trial. We did not test a MIDI SRC machine.
+  The Mac saw LUMI Keys BLOCK directly alongside the existing synth bus.
+  The user confirmed live thru to the T8 kit at the mapped octave.
+- **A04 recording.** The user played freely into T8 at 120 BPM, LEN 32.
+  DRS reported 22 placements over two passes and one replacement. S1–S8
+  held 4, 5, 6, 3, 2, 1, 0 and 0 hits respectively. The independent input
+  log matched all 21 retained pitches and velocities. The first C was
+  replaced on the same step 4.02 seconds later. Step 18 retained D, E and
+  F at velocities 65, 127 and 63. No notes spilled into the parent.
+- **Undo and persistence.** One Cmd+Z cleared the entire take. Edit →
+  History → Redo on a flat track restored it. The saved `P3-LUMI-T8.json`
+  was byte-identical to the snapshot taken before Undo. Reopening showed
+  A04 T8, 21 hits and zero sounding. The user confirmed audible playback
+  of the reopened take, a stopped hardware sequencer and no stuck sound
+  after Stop. S7 and S8 were not played during the recorded take.
+- **A02 three-track playback.** With Tonverk on A01, DRS played a second
+  drum kit on T1/channel 1, a rising four-note phrase on T2/channel 2 and
+  the diagnostic kit on T8/channel 8. The user confirmed that muting the
+  T8 parent left T1 and T2 playing. Tonverk's sequencer stayed stopped
+  and DRS stopped cleanly. T8 was still muted when inspected after Stop.
+  Cleared the mute and verified the original pattern data before A03.
+- **A03 playback and page tracking.** DRS ran two 256-step parents at 120 BPM. T8 was
+  at 1× and T1 at ½×. With Follow on T8, DRS displayed page 7 at bar 7,
+  page 6 at bar 22 and page 9 at bar 41. This confirms two T8 wraps in
+  the editor. The user confirmed the listening check for the bursts around
+  16, 32, 48 and 64 seconds and clean Stop. These are expected times from
+  `A03-expected.txt` alongside the session copies. No timing jitter or
+  per-note audio measurements were made. Left DRS stopped on A03 T8,
+  page 1, Follow off, REC disabled and zero sounding. Tonverk stayed on
+  the disposable A01. No hardware save requested.
+- **Redo follow-up.** Cmd+Shift+Z failed in 0.6.1.18. In `ui/edit.rs`,
+  egui's Cmd+Z matcher consumed the shifted event first. The fix checks
+  Cmd+Shift+Z first. A regression test exercises Undo, Redo and Redo
+  with an empty stack. The running test build has not been replaced.
+  The nested Edit panel still omits the History controls.
 
 ## Sequencing and migration follow-up — December 12
 
@@ -30,14 +84,14 @@ copying music. Tested speeds remain 1× and ½×.
 **Offline checks** — 2,431 workspace tests, the separate 44-save archive
 test, five Python reader tests and all-target Clippy passed. The workspace
 run required macOS port enumeration. No MIDI was sent. The running app,
-hardware, saved sessions and multisample work were left alone. P3 hardware
-acceptance remains open.
+hardware, saved sessions and multisample work were left alone. The December
+14 section above records the subsequent P3 live checks.
 
 ## P3 — Drum Steps and MIDI, offline implementation
 
 Local work above `0511f64` and the measured P2 conversions below. The
 running DRS session and existing archives are preserved. No installation,
-app restart, native write or live MIDI test. Hardware acceptance is open.
+app restart, native write or live MIDI test during this offline phase.
 
 ### Using the editor
 
@@ -81,7 +135,7 @@ the selected route separately. An unbound output permits silent recording.
   playback remain outside this implementation. Shared lock counts are
   displayed separately. Missing selectors stay Unknown and initially muted.
 
-### Offline verification and next hardware check
+### Offline verification
 
 **2,425 workspace tests passed**, plus the private 44-save archive test.
 All-target Clippy with warnings denied, scoped formatting and whitespace
@@ -92,12 +146,8 @@ two drum parents, a pitched track, half speed, local conditions, shared
 note-offs, scene changes, thru filtering and eight-child recording. Reopening
 the 31 subset scheduled both A02 T8 step 129 hits at velocities 1 and 127.
 
-**Next** — verify the new build separately from the running session.
-Reconfirm device state and routing before any live work. Use a disposable
-destination with the matching kit and the hardware sequencer stopped.
-Check all eight sounds, concurrent parents, a pitched track, late-page
-timing, mute/solo, Stop and a recorded pass. Earlier diagnostic playback
-predates this scheduler and cannot establish its hardware result.
+For the subsequent live rehearsal and its limits, see
+[P3 live validation](#p3-live-validation--december-14).
 
 ## P2 hardware follow-up — Decode 32–43, December 12
 

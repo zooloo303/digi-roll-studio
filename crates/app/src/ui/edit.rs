@@ -1758,18 +1758,17 @@ pub fn shortcuts(
     if crate::ui::tracks::typing_elsewhere(ui.ctx(), session) {
         return false;
     }
-    let (undo, redo) = ui.ctx().input_mut(|i| {
+    // egui lets Cmd+Z match an extra Shift. Consume the more specific
+    // shortcut first, even when there is nothing to redo.
+    let (redo, undo) = ui.ctx().input_mut(|i| {
         (
-            i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z),
             i.consume_key(
                 egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
                 egui::Key::Z,
             ),
+            i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z),
         )
     });
-    // Redo first: `Cmd+Shift+Z` also satisfies a plain `Cmd+Z` matcher on some
-    // platforms, and consuming the more specific one first is what keeps a redo
-    // from arriving as an undo.
     if redo {
         return step_forward(session, roll, history);
     }
