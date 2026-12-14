@@ -686,19 +686,24 @@ pub fn duplicate_last_bar_up_to(track: &mut Track, max_steps: u16) -> Option<(u1
 /// exactly what writing this back to the box should do. `js/main.js` says the
 /// same thing above its own `clear`.
 ///
-/// Returns whether anything went, so a clear on an empty track leaves no undo
-/// step and reports nothing.
+/// Includes all eight Tonverk rows and shared locks, even beyond the current
+/// loop length. An empty track leaves no undo step.
 pub fn clear_track(track: &mut crate::model::Track) -> bool {
-    if track.children().is_some() {
-        return false;
-    }
-    let had_trigs = track.tonverk.as_mut().is_some_and(|tv| !std::mem::take(&mut tv.lock_trigs).is_empty());
-    if !had_trigs && track.notes.is_empty() && track.plocks.is_empty() {
-        return false;
+    let mut changed = !track.notes.is_empty() || !track.plocks.is_empty();
+    if let Some(tv) = track.tonverk.as_deref_mut() {
+        changed |= !tv.lock_trigs.is_empty();
+        tv.lock_trigs.clear();
+        if let Some(children) = tv.children_mut() {
+            for row in children {
+                if row.has_sequence_data() {
+                    changed |= std::sync::Arc::make_mut(row).clear_sequence();
+                }
+            }
+        }
     }
     track.notes.clear();
     track.plocks.clear();
-    true
+    changed
 }
 
 // --- Transpose ---------------------------------------------------------------

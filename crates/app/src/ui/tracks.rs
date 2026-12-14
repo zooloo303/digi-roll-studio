@@ -206,7 +206,8 @@ pub fn track_tooltip_text(track_number: usize, track: &Track, pattern_source: Op
         return format!(
             "Track {track_number} — {}\nDrum parent · 8 rows · {} hits · LEN {} · {} · CH{}\n\
              Shift+C copies this parent from its pattern. Shift+V replaces the destination music and keeps its routing.\n\
-             Use Copy into in Drum Steps to copy individual rows.",
+             Click this track and press Delete to clear all 8 rows and locks in this pattern. Cmd+Z restores them.\n\
+             Use Clear or Copy into in Drum Steps for individual rows.",
             track.name,
             track.note_count(),
             track.length_steps,
@@ -813,7 +814,10 @@ fn handle_clipboard_shortcuts(ui: &Ui, session: &mut Session, selection: Selecti
 /// Returns whether the session changed, which is false for every branch that
 /// found nothing to clear.
 fn handle_clear_shortcut(ui: &Ui, session: &mut Session, selection: Selection) -> bool {
-    if !a_track_cell_has_focus(ui.ctx(), session) {
+    let Some(device) = session.devices.get(selection.device) else {
+        return false;
+    };
+    if !ui.ctx().memory(|m| m.has_focus(cell_id(device.id, selection.track))) {
         return false;
     }
     let pressed = ui.ctx().input_mut(|i| {
@@ -828,21 +832,24 @@ fn handle_clear_shortcut(ui: &Ui, session: &mut Session, selection: Selection) -
         return false;
     }
 
+    clear_track_pattern(ui.ctx(), session, selection)
+}
+
+pub(super) fn clear_track_pattern(ctx: &egui::Context, session: &mut Session, selection: Selection) -> bool {
     let label = cell_label(session, selection);
     let Some(track) = track_mut(session, selection) else {
         // No cell on screen to report this against — the same silence
         // `PasteOutcome::NoTarget` keeps.
         return false;
     };
-    if track.children().is_some() {
-        console::post(ui.ctx(), "Subtracks are protected from flat-track clearing.");
-        return false;
-    }
-    let notes = track.notes.len();
+    let nested = track.children().is_some();
+    let notes = track.note_count();
     let lanes = track.plocks.len();
     let cleared = digi_core::edit_ops::clear_track(track);
 
-    let message = if cleared {
+    let message = if cleared && nested {
+        format!("Cleared {label} · all 8 rows and locks ({notes} hits). Kit kept. Cmd+Z to undo.")
+    } else if cleared {
         format!(
             "Cleared {label} — {notes} trig{}{} gone. Cmd+Z brings them back.",
             if notes == 1 { "" } else { "s" },
@@ -855,7 +862,7 @@ fn handle_clear_shortcut(ui: &Ui, session: &mut Session, selection: Selection) -
     } else {
         format!("{label} was already empty.")
     };
-    console::post(ui.ctx(), message);
+    console::post(ctx, message);
 
     cleared
 }
@@ -2671,6 +2678,42 @@ mod tests {
     /// Both keys, because the key labelled "delete" on the Mac this app is
     /// written on sends `Backspace` — binding `Delete` alone would ship dead on
     /// the one machine that was going to try it first.
+    #[test]
+    fn drum_parent_clear_requires_its_own_focused_cell_and_counts_all_rows() {
+        for key in [egui::Key::Delete, egui::Key::Backspace] {
+            let ctx = egui::Context::default();
+            let mut session = Session::default();
+            let id = session.add_device(digi_core::Device::new("TV", &digi_core::device::TONVERK, 1));
+            let sel = Selection {
+                device: 0,
+                track: 7,
+            };
+            let t = track_mut(&mut session, sel).unwrap();
+            t.tonverk = Some(Box::new(digi_core::TonverkTrack::subtracks(Some(0))));
+            for i in 0..8 {
+                let a = digi_core::LaneAddress {
+                    device: id,
+                    pattern: digi_core::PatternRef::new(0, 0),
+                    parent: 7,
+                    lane: digi_core::LaneKind::Subtrack(i),
+                };
+                session
+                    .subtrack_mut(a)
+                    .unwrap()
+                    .notes
+                    .push(digi_core::Note::new(0.0, 60, 1.0, 100, 0.0));
+            }
+            ctx.memory_mut(|m| m.request_focus(cell_id(id, 0)));
+            assert!(!run_clear(&ctx, key, &mut session, sel, false));
+            assert_eq!(track(&session, sel).unwrap().note_count(), 8);
+            assert!(run_clear(&ctx, key, &mut session, sel, true));
+            assert_eq!(track(&session, sel).unwrap().note_count(), 0);
+            let message = said(&ctx).unwrap();
+            assert!(message.contains("8 hits") && message.contains("Cmd+Z"));
+            assert!(!run_clear(&ctx, key, &mut session, sel, true));
+        }
+    }
+
     #[test]
     fn delete_and_backspace_both_empty_the_focused_cells_track() {
         for key in [egui::Key::Delete, egui::Key::Backspace] {

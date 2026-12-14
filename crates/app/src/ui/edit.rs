@@ -642,7 +642,9 @@ impl EditPanel {
             return out;
         };
         if ctx.track.children().is_some() {
-            ui.weak("Edit the selected child in Drum Steps. Shift-click hits for velocity, length and timing.");
+            ui.weak("In Drum Steps, Shift-click hits for velocity, length and timing. Use Clear to empty one row or all eight.");
+            ui.add_space(10.0);
+            out.stepped |= self.history_group(ui, session, roll, history);
             return out;
         }
         let (track_name, device, swing) = (ctx.track.name.clone(), ctx.device, ctx.swing);

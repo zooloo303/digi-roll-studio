@@ -104,6 +104,21 @@ pub struct Subtrack {
     pub lock_trigs: Vec<LockTrig>,
 }
 
+impl Subtrack {
+    pub fn has_sequence_data(&self) -> bool {
+        !self.notes.is_empty() || !self.plocks.is_empty() || !self.lock_trigs.is_empty()
+    }
+
+    /// Clear the entire row, preserving its name, mute and solo.
+    pub fn clear_sequence(&mut self) -> bool {
+        let changed = self.has_sequence_data();
+        self.notes.clear();
+        self.plocks.clear();
+        self.lock_trigs.clear();
+        changed
+    }
+}
+
 pub type Children = [Arc<Subtrack>; CHILDREN];
 
 /// Mapping zero is valid. Only the current machine's mapping belongs here.

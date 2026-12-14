@@ -86,6 +86,83 @@ fn reopen(s: &Session) -> Session {
 }
 
 #[test]
+fn clear_parent_is_one_edit_across_all_pages_and_keeps_the_kit_and_mix() {
+    let (mut s, id) = mixed();
+    let row = s.subtrack_mut(address(id, 7, Subtrack(3))).unwrap();
+    row.name = "Clap".into();
+    row.mute = true;
+    row.solo = true;
+    let t = parent(&mut s, 7);
+    t.length_steps = 32; // All stored events are beyond this loop.
+    t.out_port = Some("Drum bus".into());
+    t.tonverk.as_mut().unwrap().lock_trigs.push(LockTrig {
+        step: 12.0,
+        source: None,
+    });
+    s.devices[0].patterns[1] = Arc::clone(&s.devices[0].patterns[0]);
+    let before = s.clone();
+    let mut h = History::default();
+    h.begin(Content::of(&s));
+    assert!(digi_core::edit_ops::clear_track(parent(&mut s, 7)));
+    assert!(h.commit(&s));
+    let cleared = reopen(&s);
+    let t = parent(&mut s, 7);
+    assert_eq!(t.note_count(), 0);
+    assert!(t.plocks.is_empty());
+    assert_eq!((t.length_steps, t.channel), (32, 7));
+    assert_eq!(t.out_port.as_deref(), Some("Drum bus"));
+    let tv = t.tonverk.as_ref().unwrap();
+    assert_eq!(tv.kit_id, Some(1));
+    assert!(tv.lock_trigs.is_empty());
+    assert!(matches!(
+        tv.machine,
+        TonverkMachine::Subtracks {
+            mapping: Some(7),
+            ..
+        }
+    ));
+    let rows = t.children().unwrap();
+    assert!(rows.iter().all(|c| !c.has_sequence_data()));
+    assert_eq!(rows[3].name, "Clap");
+    assert!(rows[3].mute && rows[3].solo);
+    assert!(!digi_core::edit_ops::clear_track(t));
+    assert_eq!(s.devices[0].pattern(1), before.devices[0].pattern(1));
+    for i in [0, 3] {
+        assert_eq!(
+            s.devices[0].pattern(0).unwrap().track(i),
+            before.devices[0].pattern(0).unwrap().track(i)
+        );
+    }
+    assert!(h.undo(&mut s));
+    assert_eq!(s, before);
+    assert!(h.redo(&mut s));
+    assert_eq!(s, cleared);
+}
+
+#[test]
+fn clear_one_row_preserves_siblings_and_shared_locks_and_handles_lock_only_rows() {
+    let (mut s, id) = mixed();
+    let a = address(id, 7, Subtrack(5));
+    let row = s.subtrack_mut(a).unwrap();
+    row.notes.clear();
+    row.plocks.clear();
+    let before = s.clone();
+    let row = s.subtrack_mut(a).unwrap();
+    assert!(row.clear_sequence());
+    assert!(row.lock_trigs.is_empty());
+    assert!(!row.clear_sequence());
+    let old = before.lane(a).unwrap().parent;
+    let new = s.lane(a).unwrap().parent;
+    assert_eq!(old.plocks, new.plocks);
+    for i in [0, 1, 2, 3, 4, 6, 7] {
+        assert!(Arc::ptr_eq(
+            &old.children().unwrap()[i],
+            &new.children().unwrap()[i]
+        ));
+    }
+}
+
+#[test]
 fn mixed_parents_are_scoped_by_slot_device_and_child_not_pitch() {
     let (s, id) = mixed();
     let mut s = reopen(&s);

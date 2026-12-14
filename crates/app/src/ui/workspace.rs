@@ -101,67 +101,35 @@ impl Workspace {
         );
         ui.separator();
 
-        if let Some(device) = session.devices.get(selection.device) {
-            if selection.track >= device.model.note_tracks {
-                self.cancel_gesture();
-                ui.label(
-                    "Bus, send and mix-track editing is unavailable. Select an audio track (1–8).",
-                );
-                return edited;
-            }
-            if device.model.key == "TV" {
-                let original = *selection;
-                if let Some(pattern) = session.current_pattern(device.id) {
-                    let parents = pattern
-                        .tracks()
-                        .iter()
-                        .enumerate()
-                        .take(device.model.note_tracks)
-                        .filter(|(_, t)| t.children().is_some());
-                    if parents.clone().next().is_some() {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.weak("DRUM PARENT");
-                            for (i, t) in parents {
-                                if ui
-                                    .selectable_label(
-                                        selection.track == i,
-                                        format!("T{} · {} hits", i + 1, t.note_count()),
-                                    )
-                                    .on_hover_text(format!("Open all eight rows of {}", t.name))
-                                    .clicked()
-                                {
-                                    selection.track = i;
-                                }
-                            }
-                        });
-                    }
-                }
-                if *selection != original {
-                    self.cancel_gesture();
-                    roll.clear_selection();
-                }
-                if let Some(track) = tracks::track(session, *selection) {
-                    if track.tonverk.is_none() && track.notes.is_empty() && track.plocks.is_empty()
-                        && ui.small_button("Create eight subtracks on this empty track")
-                        .on_hover_text("Creates a DRS drum parent. Load a matching instrument on Tonverk separately.").clicked() {
-                        if let Some(t) = tracks::track_mut(session, *selection) {
-                            t.tonverk = Some(Box::new(digi_core::TonverkTrack::subtracks(None)));
-                            edited = true;
-                        }
-                    }
-                }
-            }
+        if session
+            .devices
+            .get(selection.device)
+            .is_some_and(|device| selection.track >= device.model.note_tracks)
+        {
+            self.cancel_gesture();
+            ui.weak("Select T1–T8");
+            return edited;
         }
 
         // A drum parent always opens its children. Retain the user's editor
         // preference for ordinary pitched tracks when leaving that parent.
         let nested = tracks::track(session, *selection).is_some_and(|t| t.children().is_some());
         let old_view = self.view;
-        if !nested {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.view, EditorView::PianoRoll, "PIANO ROLL");
-                ui.selectable_value(&mut self.view, EditorView::DrumSteps, "DRUM STEPS");
+        // Keep the grid in place across the first hit of a paint gesture.
+        let mut view = if nested {
+            EditorView::DrumSteps
+        } else {
+            self.view
+        };
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(!nested, |ui| {
+                ui.selectable_value(&mut view, EditorView::PianoRoll, "PIANO ROLL")
+                    .on_disabled_hover_text("Subtracks use Drum Steps");
             });
+            ui.selectable_value(&mut view, EditorView::DrumSteps, "DRUM STEPS");
+        });
+        if !nested {
+            self.view = view;
         }
         if self.view != old_view {
             self.cancel_gesture();
@@ -225,7 +193,7 @@ mod tests {
     use eframe::egui;
 
     #[test]
-    fn parent_picker_opens_eight_children_and_preserves_piano_roll_preference() {
+    fn track_selection_opens_eight_children_and_preserves_piano_roll_preference() {
         let mut session = Session::default();
         let mut device = Device::new("TV", &TONVERK, 1);
         let p = device.pattern_mut(0).unwrap();
@@ -258,7 +226,7 @@ mod tests {
             output
         };
         let mut frame = draw(&mut selection, vec![]);
-        for (label, parent) in [("T8 · 0 hits", 7), ("T1 · 0 hits", 0)] {
+        for label in ["DRUM STEPS", "PIANO ROLL"] {
             let pos = frame
                 .shapes
                 .iter()
@@ -268,7 +236,7 @@ mod tests {
                     }
                     _ => None,
                 })
-                .expect("visible parent selector");
+                .expect("visible editor tab");
             let button = |pressed| egui::Event::PointerButton {
                 pos,
                 pressed,
@@ -281,7 +249,23 @@ mod tests {
             );
             draw(&mut selection, vec![button(false)]);
             frame = draw(&mut selection, vec![]);
-            assert_eq!(selection.track, parent);
+            let labels: Vec<_> = frame
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text()),
+                    _ => None,
+                })
+                .collect();
+            assert!(!labels
+                .iter()
+                .any(|l| l.contains("Create eight") || *l == "DRUM PARENT"));
+            assert_eq!(labels.contains(&"S1   C5"), label == "DRUM STEPS");
+            assert_eq!(labels.contains(&"S8   C6"), label == "DRUM STEPS");
+        }
+        for parent in [7, 0] {
+            selection.track = parent;
+            draw(&mut selection, vec![]);
             assert_eq!(
                 ctx.read_response(egui::Id::new("digi-drum-grid"))
                     .unwrap()

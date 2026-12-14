@@ -8,7 +8,14 @@ The TRACKS overview continues to select the device and track, and keeps its
 existing length, scale, channel, mute and solo controls. The editor selector
 underneath switches between **PIANO ROLL** and **DRUM STEPS**.
 
-Drum Steps shows the selected device's current pattern as one hardware track
+On Tonverk, select T1–T8 and choose **DRUM STEPS** to see S1–S8. Each row
+shares the selected track's channel, length and speed. On unassigned tracks,
+MIDI notes 60, 62, 64, 65, 67, 69, 71 and 72 appear on their respective rows.
+The first edit creates the subtracks and Undo restores the original track.
+Existing Subtracks open directly. Assigned pitched machines and tracks
+containing other pitches keep the hardware track grid.
+
+For other devices, Drum Steps shows the current pattern as one hardware track
 per row and sixteen steps per page. This is useful for sampled drums and synth
 percussion alike: no General MIDI mapping or conversion is involved. The two
 views share the same notes, selection, undo history, transport and session file.
@@ -45,7 +52,9 @@ new box (otherwise the last available track).
 | Right-click / middle-click / other mouse buttons | No edit; right-click is reserved for a future context menu |
 | Shift-click | Add/remove that cell's notes from the shared selection without changing them |
 | Shift + left-drag vertically | Change velocity: up is louder, down is softer, one unit per pixel; a selected cell brings the selected group, an unselected cell selects its own notes |
-| Delete / Backspace | Delete selected notes when no field has keyboard focus |
+| Delete / Backspace in the grid | Delete selected notes when no field has keyboard focus |
+| Click a Tonverk drum track in TRACKS, then Delete / Backspace | Clear all eight rows and shared locks across every page of this pattern |
+| Clear… in Tonverk Drum Steps | Clear the selected row and its locks, or the whole drum track. Clearing one row keeps shared locks. Both choices keep the kit, routing, length and mix. Cmd+Z restores the edit. |
 | Drag the velocity lane | Set the cell's velocity; touching a selected cell applies it to the selection |
 | Click a track name | Select the track and show its detail lanes |
 | M | Toggle that row's session mute |

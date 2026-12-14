@@ -8,8 +8,9 @@
 //! fixes its add/erase intent at the first cell, so revisiting a cell is harmless.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use digi_core::device::DeviceId;
+use digi_core::device::{DeviceId, TONVERK};
 use digi_core::edit_ops::{duplicate_bar_blocker, duplicate_last_bar_up_to, nudge_velocities};
 use digi_core::lanes::{CHILDREN, TRIGGER_PITCHES};
 use digi_core::{LaneAddress, LaneKind, Note, PatternRef, Session, Track};
@@ -525,6 +526,29 @@ mod tests {
     }
 
     #[test]
+    fn delete_in_the_drum_grid_only_removes_selected_hits() {
+        let mut h = nested_grid();
+        h.click(1, 2, false);
+        h.click(0, 2, false);
+        h.click(0, 3, false);
+        assert_eq!(h.roll.selection().len(), 1);
+        assert!(h.frame(
+            vec![egui::Event::Key {
+                key: egui::Key::Backspace,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            egui::Modifiers::NONE,
+        ));
+        let rows = h.track().children().unwrap();
+        assert_eq!(h.track().note_count(), 2);
+        assert_eq!(rows[0].notes[0].step, 2.0);
+        assert_eq!(rows[1].notes[0].step, 2.0);
+    }
+
+    #[test]
     fn nested_grid_keeps_parent_focus_and_edits_only_the_addressed_child() {
         let mut h = nested_grid();
         assert_eq!(page_count(&h.session, h.selection), 16);
@@ -609,14 +633,70 @@ mod tests {
     }
 
     #[test]
+    fn tonverk_first_drum_edit_moves_trigger_notes_and_is_one_undo_step() {
+        let mut h = Harness::new();
+        h.session
+            .add_device(digi_core::Device::new("TV", &TONVERK, 1));
+        h.selection.device = 2;
+        let hits = vec![
+            Note::new(0.0, 60, 1.0, 100, 0.0),
+            Note::new(8.0, 60, 0.5, 87, -0.125),
+        ];
+        tracks::track_mut(&mut h.session, h.selection)
+            .unwrap()
+            .notes = hits.clone();
+        let sibling = Selection {
+            device: 2,
+            track: 1,
+        };
+        tracks::track_mut(&mut h.session, sibling)
+            .unwrap()
+            .notes
+            .push(Note::new(1.0, 61, 1.0, 87, 0.0));
+        let before = h.session.clone();
+        for _ in 0..2 {
+            assert!(!h.frame(vec![], egui::Modifiers::NONE));
+        }
+        assert!(Arc::ptr_eq(
+            &before.devices[2].patterns[0],
+            &h.session.devices[2].patterns[0]
+        ));
+        h.click(0, 8, true);
+        assert_eq!(h.roll.selection(), vec![hits[1].id]);
+        assert_eq!(h.session, before);
+        h.click(7, 4, false);
+        assert_eq!(h.selection.track, 0);
+        assert!(h.track().notes.is_empty());
+        let children = h.track().children().unwrap();
+        assert_eq!(children[0].notes, hits);
+        let n = &children[7].notes[0];
+        assert_eq!((n.pitch, n.step), (72, 4.0));
+        assert_eq!(
+            tracks::track(&h.session, sibling),
+            tracks::track(&before, sibling)
+        );
+        h.session.validate().unwrap();
+        let after = h.session.clone();
+        assert!(h.history.undo(&mut h.session));
+        assert!(!h.frame(vec![], egui::Modifiers::NONE));
+        assert_eq!(h.session, before);
+        assert!(h.history.redo(&mut h.session));
+        assert_eq!(h.session, after);
+        assert!(drum_preview(&mut h.session, sibling).is_none());
+        assert_eq!(h.session, after);
+    }
+
+    #[test]
     fn tonverk_flat_midi_grid_edits_pages_eight_nine_and_sixteen() {
         let mut h = Harness::new();
         h.session
             .add_device(digi_core::Device::new("TV", &digi_core::device::TONVERK, 1));
         h.selection.device = 2;
-        tracks::track_mut(&mut h.session, h.selection)
-            .unwrap()
-            .length_steps = 256;
+        let t = tracks::track_mut(&mut h.session, h.selection).unwrap();
+        t.tonverk = Some(Box::new(digi_core::TonverkTrack::new(
+            digi_core::TonverkMachine::SinglePlayer,
+        )));
+        t.length_steps = 256;
         h.frame(vec![], egui::Modifiers::NONE);
         assert_eq!(page_count(&h.session, h.selection), 16);
         for step in [127, 128, 254, 255] {
@@ -818,6 +898,39 @@ fn play_step(track: &Track, position: f64) -> usize {
         as usize
 }
 
+/// Only unassigned audio tracks with an unambiguous row for every hit
+/// can be projected. Imported machines and pitched material stay intact.
+fn drum_preview(
+    session: &mut Session,
+    selection: Selection,
+) -> Option<(usize, Arc<digi_core::Pattern>)> {
+    let device = session.devices.get(selection.device)?;
+    if device.model != &TONVERK || selection.track >= device.model.note_tracks {
+        return None;
+    }
+    let slot = session
+        .slot_in_scene(session.current_scene, device.id)?
+        .slot();
+    let original = device.patterns.get(slot)?;
+    let t = original.track(selection.track)?;
+    if t.tonverk.is_some() {
+        return None;
+    }
+    let mut parent = digi_core::TonverkTrack::subtracks(None);
+    let digi_core::TonverkMachine::Subtracks { children, .. } = &mut parent.machine else {
+        unreachable!()
+    };
+    for n in &t.notes {
+        let row = TRIGGER_PITCHES.iter().position(|&pitch| pitch == n.pitch)?;
+        Arc::make_mut(&mut children[row]).notes.push(n.clone());
+    }
+    let original = Arc::clone(original);
+    let track = tracks::track_mut(session, selection)?;
+    track.tonverk = Some(Box::new(parent));
+    track.notes.clear();
+    Some((slot, original))
+}
+
 fn page_count(session: &Session, selection: Selection) -> usize {
     if let Some(t) = tracks::track(session, selection).filter(|t| t.children().is_some()) {
         return usize::from(t.length_steps).div_ceil(PAGE).max(1);
@@ -855,7 +968,34 @@ impl DrumSequencer {
         if super::device_focus::ui(ui, session, selection) {
             self.cancel_gesture();
             roll.clear_selection();
+            if let Some(d) = session.devices.get(selection.device) {
+                selection.track = selection.track.min(d.model.note_tracks.saturating_sub(1));
+            }
         }
+
+        // The editor can show an unassigned Tonverk track as eight rows
+        // without changing the file format, playback or undo history on view
+        // changes. Only the first actual edit commits this parent.
+        let device_index = selection.device;
+        let preview = drum_preview(session, *selection);
+        let edited = self.grid_ui(ui, session, selection, roll, position, recording);
+        if !edited {
+            if let Some((slot, original)) = preview {
+                session.devices[device_index].patterns[slot] = original;
+            }
+        }
+        edited
+    }
+
+    fn grid_ui(
+        &mut self,
+        ui: &mut Ui,
+        session: &mut Session,
+        selection: &mut Selection,
+        roll: &mut PianoRoll,
+        position: Option<f64>,
+        recording: bool,
+    ) -> bool {
         let Some(device) = session.devices.get(selection.device) else {
             self.cancel_gesture();
             ui.weak("Add a box in Setup to start a drum pattern.");
@@ -910,10 +1050,11 @@ impl DrumSequencer {
                 }
             }
         }
-        let mut owner = format!("{} · {}", device.name, slot.label());
-        if let Some(index) = parent {
-            owner.push_str(&format!(" · T{}", index + 1));
-        }
+        let owner = parent.map_or_else(
+            || format!("{} · {}", device.name, slot.label()),
+            |i| format!("{} · T{}", slot.label(), i + 1),
+        );
+        let mut parent_edited = false;
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new(owner).strong());
             ui.label("PAGE");
@@ -932,9 +1073,7 @@ impl DrumSequencer {
             }
             ui.checkbox(&mut self.follow, "Follow")
                 .on_hover_text("Follow the selected track's playhead");
-            if let Some(pitch) = session.lane(selected_lane).and_then(|l| l.trigger_pitch) {
-                ui.label(format!("S{} · MIDI {pitch}", self.child + 1));
-            } else {
+            if parent.is_none() {
                 ui.label("NEW NOTE");
                 let pitch = self
                     .pitches
@@ -956,10 +1095,14 @@ impl DrumSequencer {
             {
                 roll.set_default_velocity(velocity);
             }
+            if parent.is_some() {
+                parent_edited = parent_tools(ui, session, selected_lane);
+                parent_edited |= clear_menu(ui, session, *selection, selected_lane);
+            }
         });
 
         let mut changed = false;
-        if parent.is_some() && parent_tools(ui, session, selected_lane) {
+        if parent_edited {
             self.cancel_gesture();
             roll.clear_selection();
             ui.ctx().request_repaint();
@@ -992,13 +1135,15 @@ impl DrumSequencer {
             }
         }
 
-        ui.label(
-            egui::RichText::new(
-                "Left-click toggles · drag paints · Shift-drag velocity · Shift-click selects",
-            )
-            .small()
-            .color(super::TEXT_MUTED),
-        );
+        if parent.is_none() {
+            ui.label(
+                egui::RichText::new(
+                    "Left-click toggles · drag paints · Shift-drag velocity · Shift-click selects",
+                )
+                .small()
+                .color(super::TEXT_MUTED),
+            );
+        }
         let lane_h = tracks::track(session, *selection)
             .filter(|_| parent.is_none())
             .map_or(0.0, |t| plocklane::strip_height(t).min(68.0));
@@ -1025,16 +1170,15 @@ impl DrumSequencer {
                     FontId::proportional(10.0),
                     super::TEXT_MUTED,
                 );
-                ui.painter().text(
-                    Pos2::new(
-                        ruler.left() + if parent.is_some() { 111.0 } else { 131.0 },
-                        ruler.center().y,
-                    ),
-                    Align2::CENTER_CENTER,
-                    "LEN / x",
-                    FontId::proportional(10.0),
-                    super::TEXT_MUTED,
-                );
+                if parent.is_none() {
+                    ui.painter().text(
+                        Pos2::new(ruler.left() + 131.0, ruler.center().y),
+                        Align2::CENTER_CENTER,
+                        "LEN / x",
+                        FontId::proportional(10.0),
+                        super::TEXT_MUTED,
+                    );
+                }
                 for col in 0..PAGE {
                     let pos = Pos2::new(
                         ruler.left() + GUTTER + (col as f32 + 0.5) * cell_w,
@@ -1070,21 +1214,27 @@ impl DrumSequencer {
                     let prob = lane.parent.track_prob;
                     let selected = roll.selection();
                     let name = lane.child.map_or(&lane.parent.name, |c| &c.name);
-                    let label = format!(
-                        "T{:02}  {} · {} selected",
-                        selection.track + 1,
-                        name,
-                        selected.len()
-                    );
+                    let label = if parent.is_some() {
+                        format!("S{}", self.child + 1)
+                    } else {
+                        format!(
+                            "T{:02}  {} · {} selected",
+                            selection.track + 1,
+                            name,
+                            selected.len()
+                        )
+                    };
                     let Some(notes) = session.lane_mut(address).and_then(|l| l.notes) else {
                         return;
                     };
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new(label).color(super::TEXT_PRIMARY));
-                        if parent.is_some() {
-                            changed |= child_expression(ui, notes, &selected);
-                        }
-                    });
+                    if parent.is_none() || !selected.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new(label).color(super::TEXT_PRIMARY));
+                            if parent.is_some() {
+                                changed |= child_expression(ui, notes, &selected);
+                            }
+                        });
+                    }
                     let (velocity, _) =
                         ui.allocate_exact_size(Vec2::new(width, VELOCITY_H), Sense::hover());
                     let cols = Cols {
@@ -1384,11 +1534,11 @@ impl DrumSequencer {
             );
             let name_rect = Rect::from_min_size(
                 Pos2::new(full.left() + 3.0, top + 2.0),
-                Vec2::new(if child.is_some() { 86.0 } else { 105.0 }, ROW_H - 4.0),
+                Vec2::new(if child.is_some() { 124.0 } else { 105.0 }, ROW_H - 4.0),
             );
             let label = if let Some(pitch) = trigger {
                 if name.is_empty() || name == &format!("Subtrack {}", row + 1) {
-                    format!("S{} · MIDI {pitch}", row + 1)
+                    format!("S{}   {}", row + 1, note_name(pitch))
                 } else {
                     format!("S{} · {name}", row + 1)
                 }
@@ -1402,21 +1552,18 @@ impl DrumSequencer {
                         .selected(active)
                         .truncate(),
                 )
-                .on_hover_text(name);
-            let settings_rect = Rect::from_min_size(
-                Pos2::new(
-                    full.left() + if child.is_some() { 90.0 } else { 110.0 },
-                    top,
-                ),
-                Vec2::new(42.0, ROW_H),
-            );
-            painter.text(
-                settings_rect.center(),
-                Align2::CENTER_CENTER,
-                scale_text(track),
-                FontId::proportional(11.0),
-                super::TEXT_MUTED,
-            );
+                .on_hover_text(
+                    trigger.map_or_else(|| name.clone(), |p| format!("{name} · MIDI {p}")),
+                );
+            if child.is_none() {
+                painter.text(
+                    Pos2::new(full.left() + 131.0, top + ROW_H / 2.0),
+                    Align2::CENTER_CENTER,
+                    scale_text(track),
+                    FontId::proportional(11.0),
+                    super::TEXT_MUTED,
+                );
+            }
             let mute = child.map_or(track.mute, |c| c.mute);
             let soloed = child.is_some_and(|c| {
                 let rect = Rect::from_min_size(
@@ -1650,7 +1797,6 @@ impl DrumSequencer {
 
 fn child_expression(ui: &mut Ui, notes: &mut [Note], selected: &[u32]) -> bool {
     let Some(first) = notes.iter().find(|n| selected.contains(&n.id)) else {
-        ui.weak("Shift-click a hit to edit length and timing");
         return false;
     };
     let mut length = first.len;
@@ -1684,6 +1830,73 @@ fn child_expression(ui: &mut Ui, notes: &mut [Note], selected: &[u32]) -> bool {
         }
     }
     true
+}
+
+fn clear_menu(
+    ui: &mut Ui,
+    session: &mut Session,
+    selection: Selection,
+    target: LaneAddress,
+) -> bool {
+    let LaneKind::Subtrack(index) = target.lane else {
+        return false;
+    };
+    let Some(lane) = session.lane(target) else {
+        return false;
+    };
+    let track = lane.parent;
+    let has_row = lane.child.is_some_and(|c| c.has_sequence_data());
+    let has_track = !track.plocks.is_empty()
+        || track
+            .tonverk
+            .as_ref()
+            .is_some_and(|tv| !tv.lock_trigs.is_empty())
+        || track
+            .children()
+            .is_some_and(|rows| rows.iter().any(|c| c.has_sequence_data()));
+    let row = index + 1;
+    let parent = target.parent + 1;
+    let mut clear_row = false;
+    let mut clear_all = false;
+    // A menu opened on one row must never follow a pattern or track change.
+    ui.push_id(target, |ui| {
+        ui.menu_button("Clear…", |ui| {
+            ui.weak(format!(
+                "{} · All pages · Keeps kit and routing",
+                target.pattern.label()
+            ));
+            clear_row = ui
+                .add_enabled(has_row, egui::Button::new(format!("Clear S{row} only")))
+                .on_hover_text("Remove this row’s hits and locks. Keep shared locks.")
+                .clicked();
+            clear_all = ui
+                .add_enabled(
+                    has_track,
+                    egui::Button::new(format!("Clear T{parent} · all 8 rows")),
+                )
+                .on_hover_text("Remove all hits, row locks and shared locks on this track.")
+                .clicked();
+            ui.weak("Includes locks · Cmd+Z to undo");
+            if clear_row || clear_all {
+                ui.close();
+            }
+        });
+    });
+    if clear_all {
+        return tracks::clear_track_pattern(ui.ctx(), session, selection);
+    }
+    if clear_row
+        && session
+            .subtrack_mut(target)
+            .is_some_and(|c| c.clear_sequence())
+    {
+        super::console::post(
+            ui.ctx(),
+            format!("Cleared T{parent} S{row} across all pages. Cmd+Z to undo."),
+        );
+        return true;
+    }
+    false
 }
 
 /// The destination is always the visible child or its own parent. Resolve
@@ -1721,53 +1934,77 @@ fn parent_tools(ui: &mut Ui, session: &mut Session, target: LaneAddress) -> bool
                 && t.out_port.as_deref().or(default_port) == port
         });
     let mut action = None;
-    let mut duplicate = false;
     let limit = device.model.max_steps;
-    ui.horizontal_wrapped(|ui| {
-        ui.strong("DRUM STEPS").on_hover_text("REC and keyboard thru follow MIDI notes 60, 62, 64, 65, 67, 69, 71 and 72 on this parent.");
-        if track.mute {
-            ui.colored_label(ui.visuals().warn_fg_color, "Parent muted");
-        }
-        ui.label(mapping.map_or_else(|| "No mapping".into(), |m| format!("Mapping {m}")))
-            .on_hover_text("Load the matching kit on Tonverk. Kit Builder follows row focus only.");
-        ui.label(format!("{} · CH {}", port.unwrap_or("No output"), u16::from(track.channel) + 1))
-            .on_hover_text("Use the parent's dedicated receive channel. Avoid AUTO and duplicate hardware playback.");
-        if let Some((i,_)) = other {
-            ui.colored_label(ui.visuals().warn_fg_color, format!("Shared with T{}", i+1));
-        }
-        ui.weak(format!("Shared · {} locks · {} lanes", tv.lock_trigs.len(), track.plocks.len()))
-            .on_hover_text("Shared automation stays on the parent. Native locks are preserved without MIDI output.");
-        let blocked = duplicate_bar_blocker(track, limit);
-        duplicate = ui
-            .add_enabled(blocked.is_none(), egui::Button::new("Duplicate bar"))
-            .on_hover_text("Extend this parent by up to 16 steps, copying all eight rows and shared locks.")
-            .on_disabled_hover_text(blocked.unwrap_or_default())
-            .clicked();
-        ui.menu_button(format!("Copy into T{} · S{}…", target.parent+1, index+1), |ui| {
-            ui.weak("Replace from this pattern · Undo available");
-            for (i, t) in pattern.tracks().iter().enumerate() {
-                let Some(children) = t.children() else { continue };
-                ui.menu_button(format!("From T{}", i+1), |ui| {
-                    for (j,c) in children.iter().enumerate() {
-                        let src = LaneAddress { parent: i, lane: LaneKind::Subtrack(j as u8), ..target };
-                        if src != target && ui.button(format!("S{} · {} to S{}", j+1, c.name, index+1)).clicked() {
-                            action = Some((src, target, false));
+    ui.separator();
+    ui.label(format!("CH {}", u16::from(track.channel) + 1))
+        .on_hover_ui(|ui| {
+            ui.label(port.unwrap_or("No output"));
+            if let Some(m) = mapping {
+                ui.label(format!("Mapping {m}"));
+            }
+            ui.label(format!(
+                "{} shared locks · {} lanes",
+                tv.lock_trigs.len(),
+                track.plocks.len()
+            ));
+        });
+    if track.mute {
+        ui.colored_label(ui.visuals().warn_fg_color, "Muted");
+    }
+    if let Some((i, _)) = other {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            format!("Shared with T{}", i + 1),
+        );
+    }
+    let blocked = duplicate_bar_blocker(track, limit);
+    let duplicate = ui
+        .add_enabled(blocked.is_none(), egui::Button::new("Duplicate bar"))
+        .on_hover_text(
+            "Extend this parent by up to 16 steps, copying all eight rows and shared locks.",
+        )
+        .on_disabled_hover_text(blocked.unwrap_or_default())
+        .clicked();
+    ui.menu_button(format!("Copy into S{}…", index + 1), |ui| {
+        ui.weak("Replace from this pattern · Undo available");
+        for (i, t) in pattern.tracks().iter().enumerate() {
+            let Some(children) = t.children() else {
+                continue;
+            };
+            ui.menu_button(format!("From T{}", i + 1), |ui| {
+                for (j, c) in children.iter().enumerate() {
+                    let src = LaneAddress {
+                        parent: i,
+                        lane: LaneKind::Subtrack(j as u8),
+                        ..target
+                    };
+                    if src != target
+                        && ui
+                            .button(format!("S{} · {} to S{}", j + 1, c.name, index + 1))
+                            .clicked()
+                    {
+                        action = Some((src, target, false));
+                        ui.close();
+                    }
+                }
+                if i != target.parent {
+                    ui.separator();
+                    for (label, whole) in [
+                        ("Replace all eight sequences", false),
+                        ("Replace entire parent + shared data", true),
+                    ] {
+                        if ui.button(label).clicked() {
+                            let dest = LaneAddress {
+                                lane: LaneKind::Supertrack,
+                                ..target
+                            };
+                            action = Some((LaneAddress { parent: i, ..dest }, dest, whole));
                             ui.close();
                         }
                     }
-                    if i != target.parent {
-                        ui.separator();
-                        for (label, whole) in [("Replace all eight sequences", false), ("Replace entire parent + shared data", true)] {
-                            if ui.button(label).clicked() {
-                                let dest = LaneAddress { lane: LaneKind::Supertrack, ..target };
-                                action = Some((LaneAddress { parent: i, ..dest }, dest, whole));
-                                ui.close();
-                            }
-                        }
-                    }
-                });
-            }
-        });
+                }
+            });
+        }
     });
     if duplicate {
         return session

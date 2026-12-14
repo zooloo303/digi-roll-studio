@@ -7,7 +7,7 @@ decoder. No release has been published or installed by this continuation.
 ## P3 live validation — December 14
 
 **Playback and external-keyboard recording passed the live checks below.**
-The Redo shortcut fix was verified separately in an automated test.
+The user confirmed Undo and Redo in Tonverk Steps 0.6.1.19.
 Native pattern transfer and sound recall remain outside P3.
 
 Used the separate Tonverk Steps 0.6.1.18 test app with the local Drum Steps
@@ -55,8 +55,17 @@ and observations in `local/tonverk-p3-live-20261214/`.
 - **Redo follow-up.** Cmd+Shift+Z failed in 0.6.1.18. In `ui/edit.rs`,
   egui's Cmd+Z matcher consumed the shifted event first. The fix checks
   Cmd+Shift+Z first. A regression test exercises Undo, Redo and Redo
-  with an empty stack. The running test build has not been replaced.
-  The nested Edit panel still omits the History controls.
+  with an empty stack.
+- **Track clearing in 0.6.1.20.** Checked the separate local build in
+  `dist/tonverk-steps-20/` with auto-connect off and an offline copy of
+  the A04 T8 take. Mac Delete cleared 21 hits, Undo restored 21 and
+  Redo cleared them again. The Clear menu removed only the four S1 hits
+  when requested and all 21 when targeting T8. Edit → History now works
+  on a drum parent. Restored 21 hits and left playback stopped, no ports.
+  The user confirmed track clearing works in Tonverk Steps 0.6.1.20.
+  The workspace rerun with two test threads passed (2,437 passed, one
+  ignored), as did Clippy. The first run failed the song-mode stop check
+  once. It also passed three isolated repetitions.
 
 ## Sequencing and migration follow-up — December 12
 
@@ -95,10 +104,11 @@ app restart, native write or live MIDI test during this offline phase.
 
 ### Using the editor
 
-1. Open an imported pattern and select a **Drum Parent** in the workspace.
-   An empty flat Tonverk audio track also offers **Create eight subtracks**.
-   This changes the DRS session only. Pitched tracks retain the previous
-   editor preference, initially Piano Roll.
+1. Select Tonverk T1–T8 in Tracks and choose **Drum Steps**. Existing
+   Subtracks parents open automatically. On an unassigned track, empty
+   rows or existing trigger notes appear immediately. The first edit
+   saves the eight rows with that edit in one undo step. Imported pitched
+   machines and tracks with other pitches keep their original layout.
 2. Each row edits one child. The parent determines LEN, speed and output.
    Click or paint hits, Shift-click to select, Shift-drag for velocity.
    Edit length and signed microtiming in the detail row. The PROB, COND
@@ -108,7 +118,12 @@ app restart, native write or live MIDI test during this offline phase.
    **Copy into** replaces one sequence, all eight sequences or a complete
    parent from the current pattern. The last option includes shared data
    and machine settings, keeping destination routing. Undo restores the edit.
-4. Kit Builder and the selected row share slot focus. The draft stays
+4. Click the parent in **Tracks**, then press Delete or Backspace to clear
+   all eight rows and shared locks in this pattern, including stored events
+   beyond LEN. **Clear…** in Drum Steps also offers just the selected row
+   and its locks. Both keep kit, routing, length and mix. Cmd+Z restores
+   the entire edit. In the grid, Delete removes selected hits only.
+5. Kit Builder and the selected row share slot focus. The draft stays
    independent. No sample assignment, audio transfer or hardware loading
    happens when selecting a row.
 
