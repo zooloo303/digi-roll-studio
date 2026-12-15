@@ -269,6 +269,39 @@ fn held_velocities_keep_distinct_source_bytes_for_the_same_display_value() {
 }
 
 #[test]
+fn measured_step_13_velocities_preserve_explicit_event_bytes() {
+    // A01 T1 S3, including the explicit 100 which must not use a placeholder.
+    for (raw, displayed) in [
+        (2u8, 1),
+        (126, 63),
+        (129, 64),
+        (131, 65),
+        (133, 66),
+        (201, 100),
+        (255, 127),
+    ] {
+        let p = modified(BASELINE, |rows| {
+            let event = rows
+                .iter_mut()
+                .find(|r| r.key == "/project/data/sequences/00000/data/events/0000000033")
+                .unwrap();
+            event.value_hex.replace_range(12..14, &format!("{raw:02x}"));
+        });
+        assert_eq!(p.coverage.velocity_placeholders, 0, "raw byte {raw}");
+        let children = p.patterns()[&0]
+            .pattern
+            .track(0)
+            .unwrap()
+            .children()
+            .unwrap();
+        let note = children[2].notes.iter().find(|n| n.step == 12.0).unwrap();
+        let src = note.source.as_ref().unwrap();
+        assert_eq!(src.event.event_id, 33);
+        assert_eq!((src.velocity_raw, note.velocity), (Some(raw), displayed));
+    }
+}
+
+#[test]
 fn finite_length_does_not_infer_a_machine_or_convert_a_lock_into_a_note() {
     let p = preview(LEN64);
     let pattern = &p.patterns()[&0].pattern;

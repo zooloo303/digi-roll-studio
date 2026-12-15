@@ -1,5 +1,8 @@
 # Read-only Tonverk project research tools
 
+The separate [P5 offline export experiment](TONVERK-PROJECT-EXPORT.md)
+uses this reader for verification. Folder import remains read-only.
+
 ## Import into Digi Roll Studio
 
 Choose **Session → Import Tonverk Project**. You can preview a copied local

@@ -1,9 +1,10 @@
 # Tonverk saved-project inspection — 2026-12-11
 
-Research follow-up to merged PR #16, separate from its kit-builder implementation.
-A read-only record decoder and inventory command are now implemented; no app
-importer or 256-step editor has been added. Multisample authoring
-remains in the separate `TONVERK-MULTISAMPLE-PLAN.md` proposal.
+These notes follow the hardware captures in chronological order. The original
+decoder work preceded the app importer and 256-step editor. Both are now
+implemented. See the [December 14 checkpoint](TONVERK-STATUS.md) for measured
+coverage and the [P5 export handoff](TONVERK-STATUS.md#p5-handoff--native-saved-project-export).
+Multisample authoring remains a separate proposal.
 
 ## Decoder milestone
 
@@ -20,8 +21,8 @@ Rust inventory finds all 51 events, all 32 tick records, and the boundary event
 without loss; its candidate schedules agree with the tick keys. Original raw
 values and unknown modifiers remain intact. A curated native fixture and
 separately labelled synthetic corruption/256-step cases cover this foundation.
-Full native project import, reliable effective child assignment, editing and
-hardware-equivalent playback remain later gates.
+At this stage, project import, child assignment, editing and playback were
+still ahead. Later captures below establish the supported cases.
 
 ## Controlled track 8 captures
 
@@ -63,7 +64,7 @@ Five unchanged structural subsets with source/fixture hashes are committed under
 `crates/protocol/tests/fixtures/tonverk-os151-controlled/`. Three regression tests
 cover checkpoint progression, native autocopy, and the four late-step notes with
 the shared tick at step 129. The decoder already handled these bytes without
-algorithm changes. App editing remains limited to 128 steps.
+algorithm changes. At this checkpoint the app still had a 128-step limit.
 
 ### Pattern copy and instrument replacement: 05–06
 
@@ -283,6 +284,9 @@ as defaults. No third-party implementation code was copied.
 
 ## 256-step model implications
 
+This section records the original design audit. For the implemented model,
+see [sequencing and session migration](TONVERK-STATUS.md#sequencing-model-and-session-migration--december-12).
+
 Pattern length is **3,840 ticks**; sequence 1 is **15,360 ticks**, while the
 other 15 sequences are 3,840. Using the prior research's 120 ticks per step
 gives 32 and 128 steps, but the units still need a controlled V19 capture.
@@ -497,6 +501,54 @@ The operator rechecked subtrack 5 steps 11 and 3 in 37. Both displayed
 displayed 87. Preserve the original byte alongside the display value.
 These observations cover all five unresolved T1 bytes across 51 notes
 in archived 31. They do not establish a universal inverse conversion.
+
+### P5 reference pair
+
+Decode 33 and 34 have identical sets of 4,273 logical keys. The sole
+changed key is `/project/data/sequences/00000/data/events/0000000033`.
+It addresses the A01 T1 S3 step 13 measurement above.
+
+| Hardware save | VEL | Exact value in hex |
+|---|---:|---|
+| 33 | 87 | `020200014001af010ca00b` |
+| 34 | 64 | `02020001400181010ca00b` |
+
+On December 14 all eight files in each archive matched their capture
+receipts. Both extracted snapshots matched the hashes in
+`34-c3-s13/diff.json`. Comparing their contents reproduced this one byte
+change. The [P5 writer trial](tools/TONVERK-PROJECT-EXPORT.md#hardware-results)
+subsequently reproduced this difference between two hardware resaves.
+Reloading the control and edited resaves showed VEL 87 and 64 respectively.
+The measured pair does not establish a general inverse velocity formula.
+
+### P5 held velocity follow-up — December 14
+
+On the same A01 T1 S3 step 13, the operator read each value on the
+Tonverk and saved each change under a fresh name. The baseline and the
+return to 64 from 63 both matched all 4,273 logical records of Decode 34.
+Each other save differed from 34 only at byte 6 of sequence 0 event 33.
+All 217 other events matched, including the two at the same tick.
+
+| Save suffix | Displayed VEL | Event byte (decimal) |
+|---|---:|---:|
+| V Base | 64 | 129 |
+| V063 | 63 | 126 |
+| V064 | 64 | 129 |
+| V065 | 65 | 131 |
+| V066 | 66 | 133 |
+| V127 | 127 | 255 |
+| V001 | 1 | 2 |
+| V100 | 100 | 201 |
+
+V100 retained an explicit event byte even though its displayed velocity
+matched the default. The importer now recognises 126, 131, 133 and 201
+as event velocities when no group velocity competes. All eight local
+snapshots passed format 3 save and reopen with the original event bytes
+and full logical records intact. The measurements fit rounding
+`VEL × 255 / 127` on this trig. Other measured events store alternative
+bytes for the same displayed value, so preserve the originals. The
+writer accepts only 87 to 64 and [87 to 63](tools/TONVERK-PROJECT-EXPORT.md#vel-63-offline-comparison)
+on the original Decode 33 trig. Only the first has passed hardware reload.
 
 ### Single Player group length on A01 T4
 

@@ -1,8 +1,99 @@
 # Tonverk checkpoint — 2026-12-14
 
-Branch: `codex/tonverk-project-import`, based on `0785d03` (merged PR #16).
-The kit-builder milestone is merged; this branch starts the read-only saved-project
-decoder. No release has been published or installed by this continuation.
+**P5 passed its first single-note hardware round trip.** The local P5 work
+builds on [`21d7bb9`](https://github.com/zooloo303/digi-roll-studio/commit/21d7bb9524004e8b079dfc5c94b5556acfc28792)
+on `codex/tonverk-project-import`. The latest local test build is Tonverk
+Steps **0.6.1.20**. No release or change to the installed app.
+
+| Phase | Evidence at handoff |
+|---|---|
+| P1 — sequence model | Format 3 supports 256 steps, eight child rows per drum track and shared automation. |
+| P2 — saved-project import | ProjectV19 import is read-only. All 44 private saves passed the archive test. Unknown records survive. Some machine selectors, modifiers and pitch semantics remain unresolved. |
+| P3 — editors and MIDI | [Live checks](#p3-live-validation--december-14) passed for playback, mutes, solo, LUMI recording and page tracking. User confirmed Undo/Redo in Steps 19 and track clearing in Steps 20. |
+| P4 — Kit Builder | [Diagnostic kits](#hardware-evidence-and-limits) loaded and round-tripped on OS 1.5.1. All eight slots, the measured layer boundaries and five variation modes were heard. |
+| P5 — native project export | Exact copy, zero-edit writer and one measured velocity change verified on OS 1.5.1. The exporter is a local research tool limited to Decode 33. |
+| P6 — live integration | Live pattern fetch, write and automatic sound assignment remain unverified. |
+
+## P5 handoff — native saved-project export
+
+### Paused before the first load of DRS P5 Velocity 63
+
+The export is already on the card. All ten native files matched the
+local export. All 197 files across 23 named projects were stable across
+three reads, including the 187 unchanged earlier files. The card readback
+matched all 4,273 logical records of the hardware reference **DRS P5 V063**.
+Spotlight indexing was enabled. The Mac safely ejected the Tonverk in
+0.77 seconds. The operator returned to normal mode without warnings.
+The last confirmed active project was DRS P5 V100 on A01.
+
+On resuming, confirm the current project and any unsaved work. Guide one
+step at a time. The next action is to load **DRS P5 Velocity 63** and
+check A01 and any warnings. Leave the existing V063 reference alone.
+Then inspect T1 S3 step 13 for VEL 63 and S2 and S5 for default 100.
+Keep playback stopped. A fresh Save As, recapture, comparison and
+separate reload are still pending. The private baseline is
+`local/tonverk-p5-card-20261214/usb-baseline/velocity63-14/pass-3.json`.
+
+### Hardware result — December 14
+
+The zero-edit and VEL 64 exports loaded on A01, saved under new names and reloaded
+without warnings. After switching between the two **hardware resaves**,
+the operator read T1 S3 step 13 as VEL 87 on Writer Zero R1 and VEL 64
+on Velocity 64 R1. Their 4,273 logical records differed by exactly one
+byte. The other 217 events matched. See the
+[export results and limits](tools/TONVERK-PROJECT-EXPORT.md#hardware-results).
+
+The [eight follow-up saves](TONVERK-PROJECT-IMPORT-NOTES.md#p5-held-velocity-follow-up--december-14)
+passed offline import and format 3 save/reopen. The local importer
+recognises four additional explicit velocity bytes. The installed app
+is unchanged. The local writer now supports two measured edits on the
+original trig. The [87 to 63 export](tools/TONVERK-PROJECT-EXPORT.md#vel-63-offline-comparison)
+matched all 4,273 records of DRS P5 V063 offline. Only the 87 to 64
+edit has passed hardware reload. Rechecking Decode 36 confirmed that
+events 43 and 45 on the same subtrack store 129 and 128 respectively
+for VEL 64. Playback and general project export remain untested.
+
+Spotlight indexing was restored on the Tonverk volume before both
+follow-up captures. Keep private evidence under
+`local/tonverk-p5-card-20261214/` out of Git.
+
+### Original trial procedure
+
+Start offline on the same checkout. Preserve the running DRS sessions,
+private archives and receipts. Leave the separate multisample proposal
+and generated image alone. The last hardware save in the decoder series
+was Decode 43. The later playback tests used a different disposable
+project. Recheck the active project before any hardware work.
+
+1. **Unchanged copy.** Use the complete local `33-c3-s1/capture/DRS Decode 33`
+   under `local/tonverk-p2-validation-20261212/`. Verify the source file list,
+   sizes and SHA-256s against `capture-receipt.json`. Export to a fresh local
+   directory, refusing collisions and overlapping paths. Verify every copied
+   file and recheck the source. Use the [isolated reader](tools/TONVERK-PROJECT-READER.md)
+   on a disposable copy to compare all 4,273 logical records against
+   `33-c3-s1/extracted/records.json`. Keep receipts and reader sidecars
+   outside the exported project. An exact copy establishes the baseline.
+   Exercise any database writer with zero edits separately.
+2. **One measured edit.** Import 33, change only A01 T1 S3 step 13 from
+   VEL 87 to 64 and export another fresh copy. Compare the entire reopened
+   record set against `34-c3-s13/extracted/records.json`. The two captures
+   were rechecked on December 14 against their file receipts and snapshot
+   hashes. Only byte 6 (zero-based) of sequence 0 event 33 changed, from
+   `af` to `81`, at tick 1440. See the [exact record](TONVERK-PROJECT-IMPORT-NOTES.md#p5-reference-pair).
+   Use 34 only for verification. Reject ambiguous targets and unsupported
+   edits. Never infer a general inverse velocity formula from this pair.
+3. **Hardware acceptance.** After offline verification, agree on a new
+   disposable destination with the user. Check the unchanged export first,
+   then the single edit. Load, inspect, save under new names and recapture
+   each for comparison. Verify unrelated patterns, kits, routing, sample
+   references and opaque records. Account for hardware-generated changes
+   explicitly. Expand editing support only after these checks.
+
+Format 3 embeds logical records. Native database files and referenced audio
+remain external. Preserve paths and report missing dependencies. Never open
+an archive or mounted card directly with the database library. Keep the
+first implementation local, with no hardware writes, transport or MIDI.
+See the [write acceptance criteria](TONVERK-INTEGRATION-PLAN.md#9-verification-and-write-acceptance).
 
 ## P3 live validation — December 14
 
@@ -347,7 +438,7 @@ parent selection, child Drum Steps and Kit Builder controls, addressed
 playback and recording. The current app protects nested parents from flat
 note editing. It does not schedule children or perform live Tonverk writes.
 
-## Latest controlled experiments
+## Earlier controlled experiments — Decode 14–31
 
 Read the [December 12 comparisons](TONVERK-PROJECT-IMPORT-NOTES.md#controlled-follow-up--2026-12-12)
 before using the older capture history below. Full copies, hashes and logical
@@ -630,12 +721,12 @@ At the kit-builder checkpoint, pending work included saved Tonverk project/patte
 audio conversion, or live kit assignment. At that checkpoint DRS sequencing was limited to
 128 steps and triggered a loaded Subtracks kit via its parent MIDI channel.
 
-## Builds and local state
+## Historical Kit Builder build and local state — December 11
 
-Latest packaged checkpoint: **0.6.1.16**, including the tester rename and AMP tip:
+The packaged checkpoint was **0.6.1.16**, including the tester rename and AMP tip:
 `dist/tonverk-checkpoint/Digi-Roll Studio.app` and its sibling DMG.
 The `/Applications` installation was not replaced and no release was published.
-Checkpoint 0.6.1.16 is now open on the preserved `05-ui-working.json`, with the
+Checkpoint 0.6.1.16 was left open on the preserved `05-ui-working.json`, with the
 24.5 first-layer centre visible, playback stopped and zero sounding notes.
 The saved working file's SHA-256 is unchanged from the start of the follow-up.
 

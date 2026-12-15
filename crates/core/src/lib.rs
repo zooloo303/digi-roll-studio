@@ -28,6 +28,7 @@ pub mod record;
 pub mod session;
 pub mod song;
 pub mod syntakt_transfer;
+pub mod tonverk_export;
 pub mod tonverk_import;
 pub mod tonverk_kit;
 pub mod track_clip;

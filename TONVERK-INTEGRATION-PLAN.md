@@ -1,6 +1,6 @@
 # Tonverk integration for DRS
 
-Original implementation plan — 2026-12-09, updated 2026-12-11. The research
+Original implementation plan — 2026-12-09, updated 2026-12-14. The research
 below began from DRS commit `53fcf65` and Elektron's OS 1.5 documentation.
 Current implementation and hardware evidence supersede the original planning
 status: see [TONVERK-STATUS.md](TONVERK-STATUS.md).
@@ -11,8 +11,11 @@ Undo/Redo, plus MIDI-only Tonverk connection and verified note playback.
 DRS export → Tonverk load/export → DRS import/re-export passed for the diagnostic
 kit on OS 1.5.1. The project-import branch subsequently added saved-project
 import, 256-step editing, parent-scoped Drum Steps and addressed MIDI playback
-and recording. [P3 offline verification](TONVERK-STATUS.md) describes the
-remaining hardware checks. Live pattern access is still unresolved.
+and recording. [P3 live validation](TONVERK-STATUS.md#p3-live-validation--december-14)
+records the hardware checks and acceptance of Steps 19 and 20.
+The [P5 handoff](TONVERK-STATUS.md#p5-handoff--native-saved-project-export)
+starts from `21d7bb9` with a new local copy of Decode 33 and a single
+velocity edit checked against Decode 34. Live pattern access remains unresolved.
 
 ## Agreed implementation baseline — 2026-12-11
 
@@ -230,7 +233,12 @@ The adjacent plugin-device project concerns hosted instruments and is not a prer
 | P5 — safe project export | Edit a copied project and export a new project destination | No-change and single-edit exports reload on hardware; unrelated content, assets and OS 1.5 data survive. |
 | P6 — live integration | Live fetch, assignment and eventually pattern writes, only where proven | Repeatable freshness, correct destination, backup, minimal change, independent readback and restore. |
 
-After P0, P1 and the pure instrument codec can proceed in parallel. P2/P3 and Kit Builder UI share P1's addressing model. P5 depends on a lossless P2 codec. P6 is a research-dependent milestone and must not hold up usable file-based support.
+P2 preserves the complete logical snapshot. The [first P5 hardware trial](tools/TONVERK-PROJECT-EXPORT.md#hardware-results)
+verified one velocity transition on a full OS 1.5.1 ProjectV19 save.
+The control and edited hardware resaves differed by one byte across
+4,273 records, including unknown values. Broader editing, asset playback
+and other layouts still require independent verification.
+P6 remains independent of file export.
 
 Size calendar estimates after P0. The largest uncertainty is recovering complete, editable pattern semantics and live transport; UI reuse is comparatively predictable. Ship support by capability instead of claiming one blanket “Tonverk supported” status.
 
@@ -254,7 +262,7 @@ Any project/live-write feature must retain the repository's [write rules](PLAN.m
 
 RocksDB serialization may legitimately change physical bytes. Establish comparisons at both layers: retain original source files exactly, compare untouched logical records/unknown fields, and verify intended musical changes after hardware load and resave. A database library successfully opening exported files is not sufficient acceptance.
 
-## 10. First implementation work package
+## 10. Original P0 work package — historical
 
 Start with P0 and a deliberately small vertical slice:
 

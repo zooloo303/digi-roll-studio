@@ -500,12 +500,15 @@ fn expression(
         group.and_then(|g| g.velocity_raw).map(f32::to_bits),
     ) {
         (Some(2), None) => 1,
-        (Some(127), None) | (None, Some(0x3efeff01)) => 63,
+        (Some(126 | 127), None) | (None, Some(0x3efeff01)) => 63,
         (Some(128 | 129), None) | (None, Some(0x3f008082)) => 64,
+        (Some(131), None) => 65,
+        (Some(133), None) => 66,
         (Some(145), None) => 72,
         (Some(172), None) => 86,
         (Some(174 | 175), None) => 87,
         (Some(177), None) => 88,
+        (Some(201), None) => 100,
         (Some(255), None) => 127,
         (None, None) if seq.default_velocity_raw == Some(201) => 100,
         (raw, bits) => {
