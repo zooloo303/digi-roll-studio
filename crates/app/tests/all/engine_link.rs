@@ -1282,3 +1282,77 @@ fn tonverk_thru_filters_unmapped_keys_and_releases_on_same_channel_machine_chang
     assert_eq!(messages[2], (0, 0x95, 61, 90));
     engine.stop();
 }
+
+#[test]
+fn audition_track_strip_and_subtrack_reach_the_parent_route_and_release_while_stopped() {
+    use digi_core::{device::TONVERK, Device, TonverkTrack};
+    use digi_roll_studio::ui::{pianoroll::PianoRoll, tracks, workspace::Workspace};
+    use egui::{Event, Modifiers, PointerButton, Pos2};
+
+    let (log, sinks) = recording();
+    let mut engine = EngineLink::with_sinks(sinks);
+    let mut session = Session::default();
+    let mut device = Device::new("TV", &TONVERK, 1);
+    let id = device.id;
+    for parent in [0, 2] {
+        let track = device.pattern_mut(0).unwrap().track_mut(parent).unwrap();
+        track.tonverk = Some(Box::new(TonverkTrack::subtracks(None)));
+        if parent == 2 {
+            track.channel = 5;
+            track.out_port = Some("Override".into());
+        }
+    }
+    session.add_device(device);
+    bind_output(&mut session, 0, "Main");
+    engine.reroute(&session);
+    let (port, channel) = engine.resolve_track_port(&session, id, 2).unwrap();
+    assert_eq!(channel, 5);
+    assert_ne!(port, engine.resolve_track_port(&session, id, 0).unwrap().0);
+    let saved = session.clone();
+    let mut selection = tracks::Selection::default();
+    let mut ws = Workspace::default();
+    let mut roll = PianoRoll::default();
+    roll.set_default_velocity(86);
+    let ctx = egui::Context::default();
+    let mut frame = |events| {
+        let mut output = ctx.run_ui(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1100., 840.))),
+            events,
+            ..Default::default()
+        }, |ui| {
+            assert!(!ws.ui(ui, &mut session, &mut engine, &mut selection, &mut roll, false));
+        });
+        output.textures_delta.clear();
+        output
+    };
+    let first = frame(vec![]);
+    let toggle = first.shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == "Audition" => Some(t.pos + t.galley.size() * 0.5),
+        _ => None,
+    }).unwrap();
+    let mut click = |pos| {
+        for pressed in [true, false] {
+            frame(vec![Event::PointerMoved(pos), Event::PointerButton {
+                pos, pressed, button: PointerButton::Primary, modifiers: Modifiers::NONE,
+            }]);
+        }
+    };
+    click(toggle);
+    click(ctx.read_response(tracks::cell_id(id, 2)).unwrap().rect.center());
+    let rect = ctx.read_response(egui::Id::new("digi-drum-grid")).unwrap().rect;
+    click(Pos2::new(rect.left() - 140., rect.bottom() - 15.));
+    assert_eq!(selection.track, 2);
+    assert_eq!(session, saved);
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while voice_messages(&log).len() < 4 && std::time::Instant::now() < until {
+        settle();
+    }
+    assert_eq!(voice_messages(&log), vec![
+        (port.0, 0x95, 60, 86), (port.0, 0x85, 60, 0),
+        (port.0, 0x95, 72, 86), (port.0, 0x85, 72, 0),
+    ]);
+    assert!(!engine.is_playing());
+    let mut recorded = Vec::new();
+    engine.drain_placed(&mut recorded);
+    assert!(recorded.is_empty());
+}

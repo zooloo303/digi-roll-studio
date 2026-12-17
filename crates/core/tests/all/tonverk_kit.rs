@@ -67,3 +67,36 @@ fn asset_names_do_not_alias_same_named_files_from_different_folders() {
     assert_ne!(first, second);
     assert_eq!(draft.assets.len(), 2);
 }
+
+#[test]
+fn multi_and_drum_drafts_coexist_in_history_and_only_multi_requires_format_four() {
+    use digi_core::tonverk_multi::MultiDraft;
+    let mut s = Session {
+        tonverk_kit: Some(Arc::new(KitDraft::default())),
+        ..Default::default()
+    };
+    let old = Project::new(s.clone());
+    assert_eq!(old.format, 2);
+    let mut history = History::default();
+    history.begin(Content::of(&s));
+    let mut draft = MultiDraft::default();
+    draft.add_zone(60).unwrap();
+    draft.add_zone(64).unwrap();
+    assert_eq!(draft.nearest(62), vec![60, 64]);
+    assert!(draft.move_zone(60, 64).is_err());
+    assert!(draft.add_zone(64).is_err());
+    draft.instrument.key_zones[0].key_center = 60.25;
+    draft.move_zone(60, 65).unwrap();
+    assert_eq!(draft.instrument.key_zones[1].key_center, 65.25);
+    s.tonverk_multi = Some(Arc::new(draft));
+    history.commit(&s);
+    let project = Project::new(s.clone());
+    let json = project.to_json().unwrap();
+    assert_eq!(project.format, 4);
+    assert_eq!(Project::from_json(&json).unwrap(), project);
+    assert!(Project::from_json(&json.replacen("\"format\":4", "\"format\":3", 1)).is_err());
+    assert!(history.undo(&mut s));
+    assert_eq!(Project::new(s.clone()), old);
+    assert!(history.redo(&mut s));
+    assert_eq!(s, project.session);
+}

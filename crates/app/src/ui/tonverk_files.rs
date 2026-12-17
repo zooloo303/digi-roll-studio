@@ -12,7 +12,7 @@ use std::{
 
 const DOCUMENT_LIMIT: u64 = 4 * 1024 * 1024;
 
-fn read_document(path: &Path) -> Result<String, String> {
+pub(super) fn read_document(path: &Path) -> Result<String, String> {
     let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut text = String::new();
     file.take(DOCUMENT_LIMIT + 1)
@@ -26,7 +26,7 @@ fn read_document(path: &Path) -> Result<String, String> {
 
 /// Native references must stay within the chosen kit directory, including symlinks.
 /// Missing paths remain repairable references; absolute/traversing ones are refused.
-fn resolve_sample(root: &Path, reference: &str) -> Result<PathBuf, String> {
+pub(super) fn resolve_sample(root: &Path, reference: &str) -> Result<PathBuf, String> {
     let path = Path::new(reference);
     if reference.contains(['\\', ':'])
         || path
@@ -321,7 +321,7 @@ fn write_bundle(draft: &KitDraft, destination: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_region(sample: &SampleSlot, frames: u64) -> Result<(), String> {
+pub(super) fn validate_region(sample: &SampleSlot, frames: u64) -> Result<(), String> {
     for key in [
         "trim-start",
         "trim-end",

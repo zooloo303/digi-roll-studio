@@ -437,3 +437,153 @@ mod multisample {
         assert_eq!(fs::read(input).unwrap(), wav);
     }
 }
+
+mod multi_editor {
+    use super::*;
+    use digi_core::{tonverk_multi::MultiDraft, Project};
+    use digi_roll_studio::ui::{
+        recovery::Recovery,
+        tonverk_multi::{diagnostics, export_instrument, import_instrument, Source},
+    };
+    const MULTI: &str =
+        include_str!("../../../protocol/tests/fixtures/tonverk-synthetic-pitched.elmulti");
+
+    #[test]
+    fn portable_native_draft_and_recovery_keep_loops_centres_and_both_instruments() {
+        let temp = Temp::new();
+        let path = temp.0.join("test.elmulti");
+        fs::write(
+            &path,
+            MULTI.replace("100\n", "10\n").replace("300\n", "30\n"),
+        )
+        .unwrap();
+        for key in [47, 48] {
+            fs::write(temp.0.join(format!("Key-{key:03}.wav")), wave(2, 24)).unwrap();
+        }
+        let draft = import_instrument(&path).unwrap();
+        assert!(diagnostics(&draft).is_empty());
+        let dir = temp.0.join("portable");
+        export_instrument(&draft, &dir).unwrap();
+        assert!(export_instrument(&draft, &dir).is_err());
+        let moved = temp.0.join("moved");
+        fs::rename(dir, &moved).unwrap();
+        for ext in ["elmulti", "drs-multi.json"] {
+            let reimport = import_instrument(&moved.join(format!("Two keys.{ext}"))).unwrap();
+            assert_eq!(reimport.instrument, draft.instrument);
+            assert!(reimport
+                .assets
+                .values()
+                .all(|p| p.starts_with(moved.canonicalize().unwrap())));
+            assert!(diagnostics(&reimport).is_empty());
+        }
+        let session = Session {
+            tonverk_kit: Some(Arc::new(KitDraft::default())),
+            tonverk_multi: Some(Arc::new(draft)),
+            ..Default::default()
+        };
+        let recovery = Recovery::at(temp.0.join("recovery"));
+        recovery.write(&session, None).unwrap();
+        let found = recovery.find().unwrap().unwrap();
+        assert_eq!(Project::from_json(&found.json).unwrap().session, session);
+    }
+
+    #[test]
+    fn sfz_zone_edit_export_reimport_retains_intent_and_detects_replaced_audio() {
+        let temp = Temp::new();
+        let path = temp.0.join("Simple.sfz");
+        fs::write(
+            &path,
+            "<region> sample=one.wav lokey=0 hikey=127 pitch_keycenter=60 end=32 volume=-6",
+        )
+        .unwrap();
+        let wav = temp.0.join("one.wav");
+        let mut bytes = wave(1, 16);
+        bytes[44..].fill(0);
+        bytes[24..28].copy_from_slice(&44100u32.to_le_bytes());
+        bytes[28..32].copy_from_slice(&88200u32.to_le_bytes());
+        fs::write(&wav, &bytes).unwrap();
+        let mut d = Source::open(&temp.0, &path)
+            .unwrap()
+            .draft("Simple")
+            .unwrap();
+        d.move_zone(60, 72).unwrap();
+        let out = temp.0.join("converted");
+        export_instrument(&d, &out).unwrap();
+        let again = import_instrument(&out.join("Simple.drs-multi.json")).unwrap();
+        assert_eq!(again.sources["Key-072.wav"].root, 60);
+        assert_eq!(again.instrument.key_zones[0].pitch, 72);
+        assert_eq!(again.omitted, d.omitted);
+        assert_eq!(inspect_wave(&out.join("Key-072.wav")).unwrap().frames, 35);
+        export_instrument(&again, &temp.0.join("again")).unwrap();
+        bytes[44] ^= 1;
+        fs::write(&wav, bytes).unwrap();
+        let changed = temp.0.join("changed");
+        assert!(export_instrument(&d, &changed)
+            .unwrap_err()
+            .contains("changed since import"));
+        assert!(!changed.exists());
+    }
+
+    #[test]
+    fn native_missing_or_invalid_samples_are_repairable_but_cannot_export() {
+        let temp = Temp::new();
+        let path = temp.0.join("test.elmulti");
+        for invalid in ["../escape.wav", "/tmp/escape.wav", "C:\\other.wav"] {
+            fs::write(&path, MULTI.replace("Key-047.wav", invalid)).unwrap();
+            assert!(import_instrument(&path).is_err());
+        }
+        fs::write(&path, MULTI).unwrap();
+        let draft = import_instrument(&path).unwrap();
+        assert_eq!(diagnostics(&draft).len(), 2);
+        fs::write(temp.0.join("Key-047.wav"), wave(1, 16)).unwrap();
+        let dest = temp.0.join("invalid");
+        assert!(export_instrument(&draft, &dest).is_err());
+        assert!(!dest.exists());
+    }
+
+    #[test]
+    fn multi_panel_keeps_large_mappings_unchanged_at_all_widths() {
+        let mut d = MultiDraft::default();
+        for note in 24..=111 {
+            d.add_zone(note).unwrap();
+            let key =
+                d.add_asset(format!("/test/{note}-long-filename example for layout.wav").into());
+            let layer = &mut d.instrument.key_zones.last_mut().unwrap().velocity_layers[0];
+            layer.velocity = 0.49411768;
+            layer
+                .sample_slots
+                .push(digi_protocol::tonverk_instrument::SampleSlot::new(key));
+        }
+        let s = Session {
+            tonverk_multi: Some(Arc::new(d)),
+            ..Default::default()
+        };
+        for width in [330., 640., 700., 1100.] {
+            let mut panel = PresetsPanel::default();
+            panel.multi_visible = true;
+            let ctx = egui::Context::default();
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 1200.),
+                    )),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    let out = panel.ui(ui, &s, Selection::default(), false);
+                    assert!(out.tonverk_kit.is_none() && out.tonverk_multi.is_none());
+                    assert!(
+                        ui.min_rect().width() <= width,
+                        "overflow at {width}: {:?}",
+                        ui.min_rect()
+                    );
+                    if width >= 700. {
+                        assert!(ui.min_rect().height() <= 760., "height {:?}", ui.min_rect());
+                    }
+                });
+                output.textures_delta.clear();
+            }
+        }
+    }
+}

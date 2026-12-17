@@ -317,6 +317,8 @@ enum Wheel {
 const TRACKPAD_NOTCH: f32 = 40.0;
 
 pub struct PianoRoll {
+    keyboard: super::audition::KeyGesture,
+    pub(super) audition: Option<u8>,
     /// The cell size, as a multiple of [`CELL_W`]/[`CELL_H`], between
     /// [`ZOOM_MIN`] and [`ZOOM_MAX`].
     ///
@@ -480,6 +482,8 @@ struct Grabbed {
 impl Default for PianoRoll {
     fn default() -> Self {
         Self {
+            keyboard: Default::default(),
+            audition: None,
             zoom: 1.0,
             scroll_x: 0.0,
             scroll_y: -((PITCH_MAX - TOP_PITCH) as f32 * CELL_H),
@@ -847,9 +851,14 @@ impl PianoRoll {
             );
         }
 
-        self.paint_keyboard(&painter, rect, &grid);
-
+        let key = response.interact_pointer_pos()
+            .filter(|pos| rect.contains(*pos) && pos.x < rect.min.x + KEY_W)
+            .and_then(|pos| grid.pitch_at(pos.y));
+        // Keep the origin through release so a slight slip across the key
+        // edge cannot turn an audition into a step-zero edit.
         changed |= self.interact(&response, &grid, track, harmony);
+        self.audition = self.keyboard.update(&response, key);
+        self.paint_keyboard(&painter, rect, &grid);
         // After `interact`, which ran `update_hover` and so owns this frame's
         // dwell clock; this only reads it back.
         let hovering = response.hover_pos().filter(|p| p.x >= rect.min.x + KEY_W);
@@ -1223,7 +1232,9 @@ impl PianoRoll {
             painter.rect_filled(
                 key,
                 0.0,
-                if is_black(pitch) {
+                if self.keyboard.held == Some(pitch) {
+                    super::ACCENT
+                } else if is_black(pitch) {
                     Color32::from_rgb(0x0c, 0x0d, 0x10)
                 } else {
                     Color32::from_rgb(0xe8, 0xe6, 0xe0)
@@ -1768,7 +1779,7 @@ impl PianoRoll {
             });
         }
 
-        // A press in the gutter is on the (future) keyboard, not on step 0 —
+        // A press in the gutter is on the keyboard, not on step 0 —
         // without this, `step_at` comes back negative there and the clamp below
         // would turn a gutter click into a note on the downbeat.
         let in_gutter =
@@ -2161,7 +2172,7 @@ impl PianoRoll {
             self.readout = None;
         }
 
-        if response.clicked() {
+        if response.clicked() && self.keyboard.held.is_none() {
             if let Some(pos) = response.interact_pointer_pos().filter(|pos| !in_gutter(*pos)) {
                 match self.note_at(grid, track, pos) {
                     // **Alt+click deletes**, which is the click half of the
@@ -5471,6 +5482,30 @@ mod tests {
             phase: egui::TouchPhase::Move,
             modifiers,
         }
+    }
+
+    #[test]
+    fn audition_plays_the_visible_row_without_editing_or_repeating() {
+        let ctx = egui::Context::default();
+        let mut roll = PianoRoll::default();
+        let mut track = Track::new(0, TrackKind::Audio);
+        let pos = Pos2::new(KEY_W * 0.5, 2.5 * CELL_H);
+        let next = pos + Vec2::new(0., CELL_H);
+        let mut send = |events| {
+            assert!(!frame(&ctx, &mut roll, &mut track, egui::Modifiers::NONE, events));
+            roll.audition.take()
+        };
+        assert_eq!(send(vec![egui::Event::PointerMoved(pos)]), None);
+        assert_eq!(send(vec![button(pos, true)]), Some(TOP_PITCH - 2));
+        assert_eq!(send(vec![]), None);
+        assert_eq!(send(vec![egui::Event::PointerMoved(next)]), Some(TOP_PITCH - 3));
+        assert_eq!(send(vec![button(next, false)]), None);
+        assert_eq!(send(vec![button(next, true), button(next, false)]), Some(TOP_PITCH - 3));
+        let edge = Pos2::new(KEY_W - 1., pos.y);
+        let across = Pos2::new(KEY_W + 1., pos.y);
+        assert_eq!(send(vec![egui::Event::PointerMoved(edge), button(edge, true)]), Some(TOP_PITCH - 2));
+        assert_eq!(send(vec![egui::Event::PointerMoved(across), button(across, false)]), None);
+        assert!(track.notes.is_empty());
     }
 
     /// Somewhere inside the roll's own rect — above the trig lane, right of the

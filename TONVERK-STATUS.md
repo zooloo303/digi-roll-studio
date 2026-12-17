@@ -1,9 +1,10 @@
-# Tonverk checkpoint — 2026-12-16
+# Tonverk checkpoint — 2026-12-17
 
 **P5 passed hardware Save As and separate reload for three simultaneous
 velocity edits across S3 and S5.**
-This local work builds on `9cf26e2` on `codex/tonverk-project-import`. The latest local test build
-is Tonverk Steps **0.6.1.20**. No release or change to the installed app.
+The operator reported that [auditioning in Multi Player 0.6.1.22](#audition-in-build-22)
+worked well. This is a local test build on `codex/tonverk-multi-player`.
+The installed app is unchanged.
 
 | Phase | Evidence at handoff |
 |---|---|
@@ -14,13 +15,46 @@ is Tonverk Steps **0.6.1.20**. No release or change to the installed app.
 | P5 — native project export | Exact copy, zero-edit writer, two S3 edits and one S5 edit verified through Save As on OS 1.5.1. The three individual edits and one three-trig batch survived separate reloads. |
 | P6 — live integration | Live pattern fetch, write and automatic sound assignment remain unverified. |
 
-## Multi Player — December 16
+## Multi Player — December 17
 
 The [M0 offline pilot](TONVERK-MULTISAMPLE-PLAN.md#run-the-offline-pilot)
 converted all 88 Buzzard samples to a reproducible instrument bundle. All
 128 modeled key selections matched. The 2,455 standard tests and separate
-44-save archive check passed, as did workspace Clippy. Hardware playback
-and Kit Builder integration remain open. P5 is checkpointed at `953b375`.
+44-save archive check passed, as did workspace Clippy. On December 17 the
+operator confirmed Buzzard loaded and sounded great on Tonverk. The
+[native R1 comparison](TONVERK-MULTISAMPLE-PLAN.md#december-1617-results-and-native-export)
+matched all 88 WAVs byte for byte and all key assignments. DRS preserved the
+slightly changed native velocity centres.
+
+The [Kit Builder editor](TONVERK-MULTISAMPLE-PLAN.md#using-the-editor)
+is available in `dist/tonverk-multi-22/` with a local Buzzard R1 session.
+Sessions containing this draft require format 4. Both SFZ and native editor
+exports matched all 88 expected WAVs. The 2,466 standard tests, separate
+44-save archive test and workspace Clippy passed. The app and mounted disk
+image passed signature verification. Native loop and layer edits have yet
+to be checked on the device.
+
+### Audition in build 22
+
+- Click or glide on the Multi Player keyboard to hear the mapped WAV
+  through the computer. The local Buzzard R1 session needs no MIDI device.
+  The editor previews one variation at a time before trim and looping.
+- Click or glide on the main piano roll keyboard to send a 350 ms note to
+  the selected track at the current note velocity. The track needs a MIDI
+  output and the receiving device needs its own sound loaded.
+- In Drum Steps, enable **Audition** beside the view tabs. Clicking a track
+  cell or row name then plays the new-note pitch or the selected subtrack's
+  trigger on its parent channel. The toggle starts off. Step edits, mute,
+  solo and focus changes do not trigger previews.
+
+A recording sink verified channel and port overrides, retrigger and release
+while stopped. Local checks verified all 128 Buzzard R1 key assignments.
+Silent WAVs exercised the macOS player during repeated editor clicks.
+On December 17 the operator tried build 22 and reported that auditioning
+worked well. Separate live Tonverk checks for the piano roll and Drum Steps
+remain unconfirmed.
+
+M0 is checkpointed at `4cac586` and P5 at `953b375`.
 
 ## P5 handoff — native saved-project export
 

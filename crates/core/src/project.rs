@@ -11,7 +11,7 @@ use crate::session::Session;
 
 /// Bumped only for a change a previous build could not read correctly. Adding a
 /// field with `#[serde(default)]` does not need it.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,6 +43,10 @@ impl Project {
     }
 
     fn minimum_format(session: &Session, writing: bool) -> u32 {
+        // A v3 reader would silently discard a pitched draft when resaving.
+        if session.tonverk_multi.is_some() {
+            return 4;
+        }
         // Older rolls allowed notes past the loop. Accept those in v1/v2,
         // then gate a new save containing late Tonverk positions.
         if !session.tonverk_sources.is_empty()
@@ -80,6 +84,9 @@ impl Project {
             });
         }
         self.session.validate().map_err(ProjectError::Model)?;
+        if let Some(multi) = &self.session.tonverk_multi {
+            multi.validate().map_err(ProjectError::Instrument)?;
+        }
         if let Some(kit) = &self.session.tonverk_kit {
             kit.validate().map_err(ProjectError::Instrument)?;
         }

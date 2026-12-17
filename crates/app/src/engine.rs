@@ -420,6 +420,13 @@ impl EngineLink {
         Some((self.ports.get(name?)?, track.channel))
     }
 
+    /// Preview on the same wire as a note on this track, outside the recorder.
+    pub fn audition(&self, session: &Session, device: DeviceId, track: usize, pitch: u8, velocity: u8) {
+        if let Some((port, channel)) = self.resolve_track_port(session, device, track) {
+            self.send(TransportCommand::Audition { port, channel, pitch, velocity });
+        }
+    }
+
     // ------------------------------------------------------------- recording
 
     /// Point thru at a track, or at nothing — PLAN.md §12.4.2.

@@ -31,6 +31,7 @@ pub mod syntakt_transfer;
 pub mod tonverk_export;
 pub mod tonverk_import;
 pub mod tonverk_kit;
+pub mod tonverk_multi;
 pub mod track_clip;
 
 pub use chords::{Harmony, Scale};

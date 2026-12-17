@@ -174,7 +174,10 @@ pub fn ui(
                     presets_panel.ui(ui, session, selection, transfers_busy || mixer_panel.busy())
                 })
                 .inner;
-            let edited = out.tonverk_kit.is_some();
+            let edited = out.tonverk_kit.is_some() || out.tonverk_multi.is_some();
+            if let Some(multi) = out.tonverk_multi {
+                session.tonverk_multi = Some(multi);
+            }
             if let Some(kit) = out.tonverk_kit {
                 session.tonverk_kit = Some(kit);
             }

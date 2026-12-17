@@ -68,6 +68,7 @@ pub struct Content(
     Vec<(DeviceId, Vec<Arc<Pattern>>)>,
     Option<Arc<crate::tonverk_kit::KitDraft>>,
     crate::tonverk_import::Sources,
+    Option<Arc<crate::tonverk_multi::MultiDraft>>,
 );
 
 impl Content {
@@ -76,6 +77,7 @@ impl Content {
             session.devices.iter().map(|d| (d.id, d.patterns.clone())).collect(),
             session.tonverk_kit.clone(),
             session.tonverk_sources.clone(),
+            session.tonverk_multi.clone(),
         )
     }
 
@@ -86,6 +88,7 @@ impl Content {
     /// pattern that was edited is compared note by note.
     pub fn matches(&self, session: &Session) -> bool {
         self.1 == session.tonverk_kit
+            && self.3 == session.tonverk_multi
             && (Arc::ptr_eq(&self.2, &session.tonverk_sources) || self.2 == session.tonverk_sources)
             && self.0.len() == session.devices.len()
             && self.0.iter().zip(&session.devices).all(|((id, patterns), device)| {
@@ -108,6 +111,8 @@ impl Content {
     pub fn restore(&self, session: &mut Session) -> bool {
         let mut changed = self.1 != session.tonverk_kit;
         session.tonverk_kit = self.1.clone();
+        changed |= self.3 != session.tonverk_multi;
+        session.tonverk_multi = self.3.clone();
         changed |= self.2 != session.tonverk_sources;
         session.tonverk_sources = self.2.clone();
         for (id, patterns) in &self.0 {

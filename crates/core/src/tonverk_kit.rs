@@ -55,21 +55,25 @@ impl KitDraft {
 
     /// Reuse a source, but never alias two different files with the same basename.
     pub fn add_asset(&mut self, path: PathBuf) -> String {
-        if let Some((key, _)) = self.assets.iter().find(|(_, source)| **source == path) {
-            return key.clone();
-        }
-        let original = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        let mut key = original.clone();
-        let mut n = 1;
-        while self.assets.contains_key(&key) {
-            key = format!("{n}-{original}");
-            n += 1;
-        }
-        self.assets.insert(key.clone(), path);
-        key
+        add_asset(&mut self.assets, path)
     }
+}
+
+pub(super) fn add_asset(assets: &mut BTreeMap<String, PathBuf>, path: PathBuf) -> String {
+    if let Some((key, _)) = assets.iter().find(|(_, source)| **source == path) {
+        return key.clone();
+    }
+    let original = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let mut key = original.clone();
+    let mut n = 1;
+    while assets.contains_key(&key) {
+        key = format!("{n}-{original}");
+        n += 1;
+    }
+    assets.insert(key.clone(), path);
+    key
 }

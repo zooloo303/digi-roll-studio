@@ -175,6 +175,8 @@ pub struct Session {
     /// Offline kit document; no implied live device or pattern assignment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tonverk_kit: Option<std::sync::Arc<crate::tonverk_kit::KitDraft>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tonverk_multi: Option<std::sync::Arc<crate::tonverk_multi::MultiDraft>>,
     pub name: String,
     /// One clock for the whole session, sent to every device that takes it.
     /// Never written to a box: the DT2/DN2 pattern struct has a tempo field and
@@ -260,6 +262,7 @@ impl Default for Session {
         Self {
             name: String::from("Session"),
             tonverk_kit: None,
+            tonverk_multi: None,
             tonverk_sources: Default::default(),
             tempo_bpm: 120.0,
             devices: Vec::new(),

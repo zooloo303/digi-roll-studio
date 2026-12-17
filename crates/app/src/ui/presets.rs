@@ -1454,6 +1454,7 @@ pub struct Outcome {
     pub close: bool,
     pub selection: Option<Selection>,
     pub tonverk_kit: Option<Arc<digi_core::tonverk_kit::KitDraft>>,
+    pub tonverk_multi: Option<Arc<digi_core::tonverk_multi::MultiDraft>>,
 }
 
 /// Which banks the browser is showing.
@@ -1491,6 +1492,8 @@ impl View {
 
 pub struct PresetsPanel {
     pub tonverk_visible: bool,
+    pub multi_visible: bool,
+    multi: super::tonverk_multi::MultiPanel,
     tonverk: super::tonverk_kit::KitPanel,
     reference_visible: bool,
     /// The box whose library is on screen, so a change of selection is something
@@ -1545,6 +1548,8 @@ impl Default for PresetsPanel {
         Self {
             reference_visible: false,
             tonverk_visible: false,
+            multi_visible: false,
+            multi: Default::default(),
             tonverk: super::tonverk_kit::KitPanel::default(),
             showing: None,
             view: View::All,
@@ -1571,6 +1576,14 @@ impl Default for PresetsPanel {
 }
 
 impl PresetsPanel {
+    pub fn reset_multi(&mut self) {
+        self.multi = Default::default();
+    }
+
+    pub fn stop_audition(&mut self) {
+        self.multi.stop();
+    }
+
     pub fn tonverk_slot(&self) -> usize {
         self.tonverk.slot
     }
@@ -1646,7 +1659,7 @@ impl PresetsPanel {
         let mut out = Outcome::default();
         let initial_selection = selection;
         let mut selection = selection;
-        let context = if self.tonverk_visible {
+        let context = if self.tonverk_visible || self.multi_visible {
             "Tonverk".to_string()
         } else {
             session.devices.get(selection.device).map_or_else(
@@ -1657,9 +1670,31 @@ impl PresetsPanel {
         out.close =
             super::panel_title_bar(ui, "Kit builder", &context, &mut self.reference_visible);
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.tonverk_visible, false, "Device presets");
-            ui.selectable_value(&mut self.tonverk_visible, true, "Tonverk kit");
+            if ui.selectable_label(!self.tonverk_visible && !self.multi_visible, "Device presets").clicked() {
+                self.tonverk_visible = false;
+                self.multi_visible = false;
+            }
+            if ui.selectable_label(self.tonverk_visible && !self.multi_visible, "Tonverk kit").clicked() {
+                self.tonverk_visible = true;
+                self.multi_visible = false;
+            }
+            if ui.selectable_label(self.multi_visible, "Multi Player").clicked() {
+                self.tonverk_visible = false;
+                self.multi_visible = true;
+            }
         });
+        if self.multi_visible {
+            self.poll();
+            if self.reference_visible {
+                ui.label("Select a key to inspect the nearest zone. Use an empty key to add a root. Drop WAVs to add variations to a layer. Note names follow the piano roll (MIDI 60 = C5).");
+                ui.label("Save the session to keep both drafts. Export creates a new folder with a portable draft, mapping and WAVs. Transfer the mapping and WAVs together via USB Disk Mode.");
+            }
+            out.tonverk_multi = ui.push_id("tonverk-multi", |ui| {
+                self.multi.ui(ui, session.tonverk_multi.as_ref())
+            }).inner;
+            return out;
+        }
+        self.stop_audition();
         if self.tonverk_visible {
             self.poll();
             if self.reference_visible {

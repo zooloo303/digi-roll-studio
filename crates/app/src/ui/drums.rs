@@ -526,6 +526,29 @@ mod tests {
     }
 
     #[test]
+    fn audition_only_on_explicit_enabled_labels_and_repeated_clicks() {
+        for mut h in [Harness::new(), nested_grid()] {
+            let saved = h.session.clone();
+            let nested = h.selection.device == 2;
+            let mut pos = h.cell(2, 0);
+            pos.x = h.ctx.read_response(egui::Id::new("digi-drum-grid")).unwrap().rect.left() - 140.;
+            h.drums.pitches.insert((h.session.devices[h.selection.device].id, 2), 77);
+            for enabled in [false, true, true, false] {
+                h.drums.audition_enabled = enabled;
+                assert!(!h.button(pos, true, false, false));
+                assert_eq!(h.drums.audition, None);
+                assert!(!h.button(pos, false, false, false));
+                let pitch = if nested { TRIGGER_PITCHES[2] } else { 77 };
+                assert_eq!(h.drums.audition, enabled.then_some(pitch));
+                assert_eq!(h.session, saved);
+            }
+            h.drums.audition_enabled = true;
+            h.click(2, 0, false);
+            assert_eq!(h.drums.audition, None);
+        }
+    }
+
+    #[test]
     fn delete_in_the_drum_grid_only_removes_selected_hits() {
         let mut h = nested_grid();
         h.click(1, 2, false);
@@ -790,6 +813,8 @@ mod tests {
 
 #[derive(Default)]
 pub struct DrumSequencer {
+    pub(super) audition_enabled: bool,
+    pub(super) audition: Option<u8>,
     page: usize,
     follow: bool,
     paint: Option<Paint>,
@@ -977,7 +1002,11 @@ impl DrumSequencer {
         // without changing the file format, playback or undo history on view
         // changes. Only the first actual edit commits this parent.
         let device_index = selection.device;
+        self.audition = None;
         let preview = drum_preview(session, *selection);
+        if self.audition_enabled {
+            self.audition = self.track_click(ui, session, *selection);
+        }
         let edited = self.grid_ui(ui, session, selection, roll, position, recording);
         if !edited {
             if let Some((slot, original)) = preview {
@@ -985,6 +1014,27 @@ impl DrumSequencer {
             }
         }
         edited
+    }
+
+    // The track strip can select a parent above the grid. Check the actual
+    // click so tab focus, scene changes and step painting all stay silent.
+    fn track_click(&self, ui: &Ui, session: &Session, selection: Selection) -> Option<u8> {
+        let id = session.devices.get(selection.device)?.id;
+        let cell = ui.ctx().read_response(tracks::cell_id(id, selection.track))?;
+        if !cell.clicked_by(egui::PointerButton::Primary) {
+            return None;
+        }
+        let track = tracks::track(session, selection)?;
+        if track.children().is_some() {
+            TRIGGER_PITCHES.get(self.child).copied()
+        } else {
+            Some(self.new_pitch(id, selection.track, &track.notes))
+        }
+    }
+
+    fn new_pitch(&self, device: DeviceId, track: usize, notes: &[Note]) -> u8 {
+        self.pitches.get(&(device, track)).copied()
+            .unwrap_or_else(|| notes.first().map_or(60, |n| n.pitch))
     }
 
     fn grid_ui(
@@ -1685,6 +1735,9 @@ impl DrumSequencer {
                 }
             }
             if selected_name.clicked() {
+                if self.audition_enabled && selected_name.clicked_by(egui::PointerButton::Primary) {
+                    self.audition = Some(trigger.unwrap_or_else(|| self.new_pitch(device_id, row, row_notes)));
+                }
                 context.select(selection, &mut self.child, row, roll);
             }
             if muted || soloed {

@@ -581,7 +581,7 @@ impl KitPanel {
 const VELOCITY_VOLUME_TIP: &str = "To select layers without velocity also scaling their volume, set Velocity to Volume to Off in Tonverk's AMP settings. Change this on Tonverk; DRS does not set it. Samples can still differ in loudness.";
 
 // Native strategy identifiers: https://www.elektronauts.com/t/subtrack-round-robin/238226/77
-const ROUND_ROBIN_MODES: [(&str, &str, &str); 5] = [
+pub(super) const ROUND_ROBIN_MODES: [(&str, &str, &str); 5] = [
     (
         "Forward",
         "Forward (FWD)",
@@ -605,7 +605,7 @@ const ROUND_ROBIN_MODES: [(&str, &str, &str); 5] = [
     ),
 ];
 
-fn strategy_label(strategy: &str) -> &str {
+pub(super) fn strategy_label(strategy: &str) -> &str {
     ROUND_ROBIN_MODES
         .iter()
         .find(|(value, _, _)| *value == strategy)
@@ -614,7 +614,7 @@ fn strategy_label(strategy: &str) -> &str {
 
 /// Integer MIDI coverage used by the visual preview, including every tied layer.
 /// These are inferred ranges, not stored instrument fields or measured boundaries.
-fn velocity_ranges(layers: &[VelocityLayer]) -> Vec<Option<(u8, u8)>> {
+pub(super) fn velocity_ranges(layers: &[VelocityLayer]) -> Vec<Option<(u8, u8)>> {
     let mut ranges = vec![None; layers.len()];
     for velocity in 1..=127 {
         for index in nearest_layers(layers, velocity) {

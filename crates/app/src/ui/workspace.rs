@@ -127,6 +127,17 @@ impl Workspace {
                     .on_disabled_hover_text("Subtracks use Drum Steps");
             });
             ui.selectable_value(&mut view, EditorView::DrumSteps, "DRUM STEPS");
+            if view == EditorView::DrumSteps {
+                ui.checkbox(&mut self.drums.audition_enabled, "Audition")
+                    .on_hover_text("Play a short MIDI note when clicking a track or subtrack name");
+            }
+            if let Some(device) = session.devices.get(selection.device) {
+                if engine.resolve_track_port(session, device.id, selection.track).is_none()
+                    && (view == EditorView::PianoRoll || self.drums.audition_enabled)
+                {
+                    ui.weak("No MIDI output").on_hover_text("Route this track to audition it");
+                }
+            }
         });
         if !nested {
             self.view = view;
@@ -143,6 +154,9 @@ impl Workspace {
                 engine.is_playing().then(|| engine.position_steps()),
                 recording,
             );
+            if let (Some(pitch), Some(device)) = (self.drums.audition.take(), session.devices.get(selection.device)) {
+                engine.audition(session, device.id, selection.track, pitch, roll.default_velocity());
+            }
             return edited;
         }
 
@@ -176,6 +190,9 @@ impl Workspace {
             None => {
                 ui.weak("no track selected");
             }
+        }
+        if let (Some(pitch), Some(device)) = (roll.audition.take(), session.devices.get(selection.device)) {
+            engine.audition(session, device.id, selection.track, pitch, roll.default_velocity());
         }
         if session.harmony != harmony {
             session.harmony = harmony;

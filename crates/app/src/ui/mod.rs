@@ -151,6 +151,7 @@
 
 use eframe::egui::{self, Color32, Ui};
 
+mod audition;
 pub mod autoconnect;
 pub mod console;
 pub mod devices;

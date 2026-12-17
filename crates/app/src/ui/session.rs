@@ -952,7 +952,9 @@ impl SessionPanel {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 super::section_header(ui, "FILE", None);
-                if Project::required_format(session) >= 3 {
+                if session.tonverk_multi.is_some() {
+                    ui.label("This session needs format 4 for Multi Player. Older builds cannot open it. Use Save As to keep your original file.");
+                } else if Project::required_format(session) >= 3 {
                     ui.label("This session needs format 3 for Tonverk sequencing. Older builds cannot open it. Use Save As to keep your original file.");
                 }
                 ui.add_space(4.0);

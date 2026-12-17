@@ -1,9 +1,69 @@
 # Tonverk multisamples within Kit Builder
 
-**December 16, 2026 · M0 verified offline.** The Rust pilot converted Buzzard
-from SFZ to a portable Multi Player instrument. The Kit Builder editor and
-hardware playback checks remain open. The rest of this plan describes the
-intended workflow.
+**December 17, 2026 · Buzzard loaded and played on Tonverk.** The operator
+confirmed the converted instrument loaded successfully and sounded great.
+The native Buzzard R1 export preserved all audio and key assignments.
+The Multi Player editor debuted in local test build 0.6.1.21. The operator
+tried [auditioning in build 22](TONVERK-STATUS.md#audition-in-build-22)
+and reported that it worked well.
+
+## Using the editor
+
+Open **Kit builder → Multi Player**. Use **New** for a blank instrument
+or **Import…** for a native mapping, portable DRS draft or SFZ. For SFZ,
+select the folder containing both the preset and WAV folders. Inspect
+the findings before replacing a draft. **Cancel** leaves both instruments
+alone. The SFZ pilot restrictions below apply in the editor.
+
+- Click a key to hear the selected sample locally. Drag across keys to
+  audition each in turn. A new key stops the previous sample. Changing
+  roots selects the first layer and variation. Within a root, the keyboard
+  uses your selected layer and variation. Playback rate follows the key
+  centre. Equidistant roots are flagged and the first is previewed.
+- Search by sample, note or MIDI number. Notes use the piano roll convention
+  (MIDI 60 is C5). Dots mark roots. Gold indicates the selected zone's
+  estimated coverage.
+- Choose a free key and **+ Add zone**. Moving **Root** also shifts the
+  sample key centre, preserving fine tuning. Adjust **Key centre** to
+  change tuning independently. Use **Zone** to remove an assignment.
+- Drop WAVs or use **+ WAV** to add variations to the selected layer.
+  Use **Sample** to reorder, replace or remove a variation. Velocity ranges
+  are estimates based on nearest centres. Each layer can use its own
+  round-robin strategy.
+- **Audition** plays the unmodified WAV once at half gain. Playback uses
+  afplay on macOS and requires ffplay on other desktop platforms.
+  The waveform shows the selected source. Trim and loop fields use frames
+  for 48 kHz WAVs. For 44.1 kHz sources, export and reopen the converted
+  bundle before adding trim or loop settings. Local previews play one WAV
+  at a time and omit trim, loops and automatic round-robin or layer switching.
+- **Check samples** reports missing assets and invalid mappings.
+  **Export instrument…** takes a snapshot and creates a new folder with
+  a .elmulti, WAVs, a .drs-multi.json draft and manifest. Transfer the
+  .elmulti and WAVs together. There is no automatic assignment or device
+  write. Original assets are never edited.
+- Save the DRS session to keep both the drum kit and the Multi Player
+  draft. Sessions with a pitched draft require format 4. Use Save As
+  to preserve an older session. Audio stays on disk. Reopen the portable
+  draft in Kit Builder when moving the instrument to another machine.
+
+### Editor verification
+
+The editor file layer re-exported the original Buzzard SFZ and the native
+R1 capture into separate folders. Both mappings matched the corresponding
+inputs after parsing. All 88 WAVs were byte-identical to the verified
+48 kHz bundle in both exports. The UI was previewed with R1 at 640 and
+1100 pixels. Automated tests also cover 330 and 700 pixels, recovery,
+history, malformed references and altered source WAVs. Evidence and the
+local sample session are under `local/tonverk-editor/`.
+
+Build 22 checks covered all 128 Buzzard R1 key assignments, repeated
+clicks and dragging between keys. A recording sink verified MIDI routing
+and note release while stopped. See `local/tonverk-audition/` for the
+local test logs.
+
+The original Buzzard playback check applies to the single-layer instrument.
+Newly edited loops and multilayer mappings still need device tests. SFZ loop
+conversion, batch processing and automatic WAV filename mapping are pending.
 
 ## Run the offline pilot
 
@@ -35,7 +95,7 @@ block conversion. Each WAV is limited to 16 MiB. Mono and stereo PCM16/24 at
 sinc interpolation to PCM24 at 48 kHz with no automatic gain change. Clipping
 blocks export. The drum editor still requires 48 kHz.
 
-### December 16 results and next test
+### December 16–17 results and native export
 
 - The Junos From Mars scan covered 35 presets. 19 passed mapping analysis,
   12 require loop support and four others require review, including the
@@ -53,13 +113,26 @@ blocks export. The drum editor still requires 48 kHz.
   `Buzzard/` contains the mapping, WAVs and report. `Buzzard-preview.wav`
   is a short local performance rendered from the converted samples.
   `Junos-inventory.md` summarizes the scan. Keep these files private.
-- For the first device test, confirm a disposable track and an unused folder
-  in User/Multi-sampled Instruments. Transfer the mapping and 88 WAVs
-  together, verify the copy, eject and load in Multi Player. Check the low,
-  middle and high registers, adjacent keys, chords, stereo and note release.
+- On December 17, three card reads verified the mapping and 88 WAVs in
+  `User/Multi-sampled Instruments/Buzzard/`. All 241 project files matched
+  the previous baseline. The operator confirmed successful load and playback.
+  The report did not separately assess register, adjacent keys, chords,
+  stereo or note release. Transfer receipts are in `local/tonverk-multi-m0/udm-20261217/`.
   The source −6 dB volume, amp decay, release, velocity response, bend range
   and pitch LFO rate are listed in the manifest and omitted from the mapping.
-  Compare at matched levels and capture a native re-export for comparison.
+- The operator exported Buzzard R1 on Tonverk. Three reads agreed on all
+  89 files. All 88 WAVs were byte-identical to the DRS bundle. The filename
+  became `Buzzard R1.elmulti` and the internal name stayed `Buzzard`.
+  Tonverk changed string quoting and wrote 0.49411768 in place of
+  0.49411765 for all 88 single-layer velocity centres. No other bytes in
+  the mapping changed. Every zone has one layer, so there is no velocity
+  split to move. These observations do not establish multilayer behavior.
+- The DRS protocol codec parsed, encoded and reparsed the native file
+  without changing any values. The re-encoded text differed only in quoting.
+  The comparison and private capture are under
+  `local/tonverk-multi-m0/udm-20261217/r1/`. The original card bundle and
+  241 project files matched their pre-playback hashes. The volume was
+  safely ejected. No second hardware reload was attempted.
 
 ## Goal and scope
 
@@ -201,8 +274,8 @@ removes the need for mapping diagnostics and hardware acceptance.
    Unsupported sound settings remain in the report and draft provenance.
 5. Save through normal session/draft persistence. Export to a new folder with
    `.elmulti`, audio and a conversion report. Show the destination and transfer
-   instructions. A future hardware audition can play an already-loaded patch;
-   importing or selecting a zone does not write to the device.
+   instructions. The piano roll can audition an already-loaded patch over
+   MIDI. Importing or selecting a zone does not write to the device.
 
 For batch import, choose a library root, discover its presets, and select the
 patches to convert. Preserve categories in output folders. Do not also create

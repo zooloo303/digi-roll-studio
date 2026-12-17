@@ -140,6 +140,8 @@ pub enum TransportCommand {
     /// `PLAN.md` §3 keeps that knowledge out of this crate, and a command
     /// carrying finished [`MidiMsg`]s is how it stays out.
     SendNow(Vec<(PortId, MidiMsg)>),
+    /// One short editor preview. Its note-off runs even when playback is stopped.
+    Audition { port: PortId, channel: u8, pitch: u8, velocity: u8 },
     Quit,
 }
 
@@ -362,6 +364,7 @@ impl Transport {
                     placed_tx,
                     monitor: None,
                     held_thru: [false; 128],
+                    preview: None,
                     armed: false,
                     record_target: None,
                     quantize: false,
@@ -425,6 +428,7 @@ struct EngineThread {
     /// array rather than a list, because it is written from this thread on every
     /// arrival and read whole only when something has to release it.
     held_thru: [bool; 128],
+    preview: Option<(PortId, u8, u8, Instant)>,
     armed: bool,
     record_target: Option<(DeviceId, usize)>,
     quantize: bool,
@@ -446,6 +450,7 @@ impl EngineThread {
             // whole reason thru lives on this thread rather than in the UI,
             // which may not draw a frame for seconds at a time.
             self.drain_live();
+            self.expire_preview(Instant::now());
 
             let Some(started_at) = self.started_at else {
                 std::thread::sleep(IDLE_POLL);
@@ -497,7 +502,8 @@ impl EngineThread {
     /// Everything in the queue whose deadline has arrived, sent at its deadline.
     fn send_due(&mut self, started_at: Instant) {
         let mut sent = 0;
-        for event in &self.queue {
+        for index in 0..self.queue.len() {
+            let event = self.queue[index];
             let deadline = started_at + Duration::from_secs_f64(event.at.max(0.0));
             let now = Instant::now();
             if deadline > now + SPIN_MARGIN {
@@ -508,6 +514,9 @@ impl EngineThread {
             // timeslice, which a `yield_now` here would.
             while Instant::now() < deadline {
                 std::hint::spin_loop();
+            }
+            if let MidiMsg::NoteOn { channel, pitch, .. } = event.msg {
+                self.yield_preview(event.port, channel, pitch);
             }
             self.bytes.clear();
             event.msg.write_bytes(&mut self.bytes);
@@ -641,7 +650,11 @@ impl EngineThread {
                     .extend(msgs.into_iter().map(|(port, msg)| ScheduledEvent::new(0.0, port, msg)));
                 self.send_now();
             }
+            TransportCommand::Audition { port, channel, pitch, velocity } => {
+                self.audition(port, channel, pitch, velocity);
+            }
             TransportCommand::Panic => {
+                self.release_preview();
                 // Thru's held pitches are not in the scheduler's active table —
                 // nothing scheduled them — so a panic that only asked the
                 // scheduler would leave exactly the notes a user's hands are on.
@@ -719,6 +732,7 @@ impl EngineThread {
 
     /// Stop: release everything sounding, tell the boxes, and go idle.
     fn flush_stop(&mut self) {
+        self.release_preview();
         // **Above the early return.** Thru is held outside the scheduler's
         // active table, so a stop pressed while the transport was never running
         // — which takes that return — still has to let go of the keyboard.
@@ -753,6 +767,48 @@ impl EngineThread {
     }
 
     // --- recording, PLAN.md §12.4.2 ------------------------------
+
+    fn audition(&mut self, port: PortId, channel: u8, pitch: u8, velocity: u8) {
+        if channel > 15 || pitch > 127 || !(1..=127).contains(&velocity) {
+            return;
+        }
+        self.release_preview();
+        // MIDI has no voice ID. Never steal a held key or a sequenced voice.
+        // Lookahead can already have moved its off from the table to the queue.
+        let key = (port, channel, pitch);
+        if (self.held_thru[pitch as usize]
+            && self.monitor.is_some_and(|m| (m.port, m.channel) == (port, channel)))
+            || self.scheduler.active_notes().iter().any(|n| (n.port, n.channel, n.pitch) == key)
+            || self.queue.iter().any(|e| matches!(e.msg,
+                MidiMsg::NoteOff { channel, pitch } if (e.port, channel, pitch) == key))
+        {
+            return;
+        }
+        self.bytes.clear();
+        MidiMsg::NoteOn { channel, pitch, velocity }.write_bytes(&mut self.bytes);
+        self.sink.send(port, &self.bytes);
+        self.preview = Some((port, channel, pitch, Instant::now() + Duration::from_millis(350)));
+    }
+
+    fn expire_preview(&mut self, now: Instant) {
+        if self.preview.is_some_and(|(_, _, _, deadline)| deadline <= now) {
+            self.release_preview();
+        }
+    }
+
+    fn yield_preview(&mut self, port: PortId, channel: u8, pitch: u8) {
+        if self.preview.is_some_and(|(p, c, k, _)| (p, c, k) == (port, channel, pitch)) {
+            self.release_preview();
+        }
+    }
+
+    fn release_preview(&mut self) {
+        if let Some((port, channel, pitch, _)) = self.preview.take() {
+            self.bytes.clear();
+            MidiMsg::NoteOff { channel, pitch }.write_bytes(&mut self.bytes);
+            self.sink.send(port, &self.bytes);
+        }
+    }
 
     /// Everything that arrived on the record input since the last pass: echoed
     /// to the monitor, and — while armed and playing — placed on the armed
@@ -789,6 +845,7 @@ impl EngineThread {
         }
         let msg = match kind {
             LiveKind::NoteOn { pitch, velocity } => {
+                self.yield_preview(port, channel, pitch);
                 self.held_thru[pitch as usize] = true;
                 MidiMsg::NoteOn { channel, pitch, velocity }
             }
@@ -965,10 +1022,45 @@ mod tests {
             placed_tx,
             monitor: None,
             held_thru: [false; 128],
+            preview: None,
             armed: false,
             record_target: None,
             quantize: false,
         }
+    }
+
+    #[test]
+    fn audition_releases_on_stop_panic_and_before_live_or_scheduled_notes() {
+        let mut engine = engine_at(120.);
+        let port = PortId(0);
+        let press = TransportCommand::Audition { port, channel: 2, pitch: 60, velocity: 90 };
+        engine.apply(press);
+        let deadline = engine.preview.unwrap().3;
+        engine.expire_preview(deadline);
+        assert_eq!(engine.bytes, [0x82, 60, 0]);
+        for command in [TransportCommand::Stop, TransportCommand::Panic] {
+            engine.audition(port, 2, 60, 90);
+            assert!(engine.preview.is_some());
+            engine.apply(command);
+            assert!(engine.preview.is_none());
+        }
+        engine.monitor = Some(MonitorRoute { port, channel: 2, drum_parent: None });
+        engine.audition(port, 2, 60, 90);
+        engine.thru(LiveKind::NoteOn { pitch: 60, velocity: 110 });
+        assert!(engine.preview.is_none());
+        engine.audition(port, 2, 60, 90);
+        assert!(engine.preview.is_none());
+        assert_eq!(engine.bytes, [0x92, 60, 110]);
+        engine.thru(LiveKind::NoteOff { pitch: 60 });
+        engine.audition(port, 2, 60, 90);
+        engine.queue.push(ScheduledEvent::new(0., port,
+            MidiMsg::NoteOn { channel: 2, pitch: 60, velocity: 120 }));
+        engine.queue.push(ScheduledEvent::new(10., port, MidiMsg::NoteOff { channel: 2, pitch: 60 }));
+        engine.send_due(Instant::now());
+        assert!(engine.preview.is_none());
+        engine.audition(port, 2, 60, 90);
+        assert!(engine.preview.is_none());
+        assert_eq!(engine.bytes, [0x92, 60, 120]);
     }
 
     #[test]

@@ -19,7 +19,8 @@ keep-looping-on-release = true
 pitch = 48
 key-center = 48.0
 [[key-zones.velocity-layers]]
-velocity = 0.49411765
+# Native single-layer centre observed on Buzzard R1. Keep both precisions.
+velocity = 0.49411768
 strategy = 'Forward'
 [[key-zones.velocity-layers.sample-slots]]
 sample = 'Key-048.wav'

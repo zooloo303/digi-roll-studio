@@ -26,6 +26,9 @@ impl eframe::App for Preview {
         });
         egui::ScrollArea::vertical().show(ui, |ui| {
             let out = self.panel.ui(ui, &self.session, self.selection, false);
+            if let Some(multi) = out.tonverk_multi {
+                self.session.tonverk_multi = Some(multi);
+            }
             if let Some(kit) = out.tonverk_kit {
                 self.session.tonverk_kit = Some(kit);
             }
@@ -39,6 +42,13 @@ fn main() -> eframe::Result {
     let store = PresetIndex::at(std::env::temp_dir().join("digi-kit-builder-preview"));
     let mut session = Session::default();
     let tonverk = std::env::args().any(|arg| arg == "--tonverk");
+    let multi = std::env::args().any(|arg| arg == "--multi");
+    if let Some(path) = std::env::args().skip_while(|arg| arg != "--multi").nth(1) {
+        session.tonverk_multi = Some(std::sync::Arc::new(
+            digi_roll_studio::ui::tonverk_multi::import_instrument(std::path::Path::new(&path))
+                .expect("preview instrument"),
+        ));
+    }
     if tonverk {
         session.tonverk_kit = Some(std::sync::Arc::new(digi_core::tonverk_kit::KitDraft {
             instrument: digi_protocol::tonverk_instrument::Instrument::parse(
@@ -112,6 +122,7 @@ fn main() -> eframe::Result {
                 panel: {
                     let mut panel = PresetsPanel::with_store(store);
                     panel.tonverk_visible = tonverk;
+                    panel.multi_visible = multi;
                     panel
                 },
                 selection: Selection::default(),

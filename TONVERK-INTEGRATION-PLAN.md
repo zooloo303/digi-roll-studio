@@ -1,6 +1,6 @@
 # Tonverk integration for DRS
 
-Original implementation plan — 2026-12-09, updated 2026-12-16. The research
+Original implementation plan — 2026-12-09, updated 2026-12-17. The research
 below began from DRS commit `53fcf65` and Elektron's OS 1.5 documentation.
 Current implementation and hardware evidence supersede the original planning
 status: see [TONVERK-STATUS.md](TONVERK-STATUS.md).
@@ -15,6 +15,12 @@ and recording. [P3 live validation](TONVERK-STATUS.md#p3-live-validation--decemb
 records the hardware checks and acceptance of Steps 19 and 20.
 The [P5 handoff](TONVERK-STATUS.md#p5-handoff--native-saved-project-export)
 covers hardware reloads of three single-trig edits and a three-trig batch. Live pattern access remains unresolved.
+
+The [Multi Player editor](TONVERK-MULTISAMPLE-PLAN.md#using-the-editor)
+is available in Kit Builder on `codex/tonverk-multi-player`. Buzzard loaded
+and played on Tonverk. Its R1 export preserved all 88 WAVs and key assignments.
+The operator reported that [build 22 auditioning](TONVERK-STATUS.md#audition-in-build-22)
+worked well.
 
 ## Agreed implementation baseline — 2026-12-11
 
@@ -64,7 +70,7 @@ Tonverk has 16 physical tracks: eight audio, four buses, three sends and a mix t
 |---|---|
 | Subtracks editor with velocity layers and round robins | Kit Builder needs instrument authoring and sample alternatives, beyond whole-track preset loading. |
 | Individual subtrack sends and signal-chain routing | Store routing at child scope; keep parent processing separate. |
-| Multi Player instrument editor | Design reusable instrument/asset types; deliver drum authoring first. |
+| Multi Player instrument editor | Kit Builder supports native import and export, SFZ pilot import, zone and layer editing, and local sample audition. Device tests for edited loops and layers remain open. |
 | Stretcher and Waveswarmer | Recognize new machine identities and preserve their settings; pitched note editing should not require a complete synthesizer editor. |
 | Channel EQ, Parametric EQ, Transient CTRL and Pulse-Gate | Preserve new FX identities and data; parameter UI can follow measured coverage. |
 | MIDI machines on Send FX tracks | Determine editor eligibility from the assigned machine, not just track number. |
@@ -282,7 +288,7 @@ Success means a real Tonverk pattern is understood well enough to display correc
 2026-12-11 follow-up: [multisample implementation plan and refreshed SFZ converter review](TONVERK-MULTISAMPLE-PLAN.md)
 pins elmconv, ConvertWithMoss and a browser converter. ConvertWithMoss now has
 Tonverk mapping and full-preset code; neither converter's velocity assumptions
-replace the measured DRS hardware evidence. The proposed Kit Builder extension
+replace the measured DRS hardware evidence. The Kit Builder extension
 remains independent of saved-project import. The review below records the earlier investigation.
 
 Reviewed 2026-12-09. This was static source/documentation inspection, not execution or Tonverk hardware validation. Search covered Tonverk and elmulti repositories plus tools linked by the community. The most useful references are below; repository claims are not treated as proof of hardware compatibility.

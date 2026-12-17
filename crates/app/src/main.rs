@@ -408,6 +408,9 @@ impl eframe::App for App {
             self.selection = selection;
         }
         self.bars.tool_open = tool_open && !tool_outcome.close;
+        if !self.bars.tool_open || tool != digi_roll_studio::ui::rail::Tool::Presets {
+            self.presets.stop_audition();
+        }
         edited |= tool_outcome.edited;
         stepped |= tool_outcome.stepped;
         // **Not folded into `edited`.** A session just read off disk needs the
@@ -525,6 +528,7 @@ impl eframe::App for App {
         // A load or a history move abandons any open step rather than committing
         // it: it would be measured against music no longer in the window.
         if reloaded {
+            self.presets.reset_multi();
             digi_roll_studio::ui::tracks::clear_clipboard(ui.ctx());
             self.roll.clear_selection();
             self.workspace.cancel_gesture();
