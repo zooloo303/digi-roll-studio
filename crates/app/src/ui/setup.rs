@@ -101,10 +101,10 @@ use crate::ui::write::WritePanel;
 ///   three wrapped lines it cost in a permanently-visible block — see
 ///   [`super::destructive_note_tip`] for why the eyebrow and the amber rule
 ///   stayed on screen when the sentence did not.
-const OUT_WARNING_EYEBROW: &str = "OVERWRITES THE DEVICE";
+/// * Build 24 scopes the warning to MIDI sends. Tonverk OUT is disabled.
+const OUT_WARNING_EYEBROW: &str = "MIDI SEND OVERWRITES DEVICE";
 const OUT_WARNING_BODY: &str =
-    "Everything in here overwrites what is on the device. The destination is re-read and backed \
-     up whole first, you agree to what it changes, and it is verified byte for byte afterwards.";
+    "MIDI sends overwrite the destination on the device. Review the changes before sending. DRS backs up the slot and verifies the result.";
 
 /// OUT's mode toggle, and what it is for.
 ///
@@ -117,12 +117,11 @@ const OUT_WARNING_BODY: &str =
 /// Neil, 2026-08-26, after a send landed on the wrong slot.
 const PER_TRACK_LABEL: &str = "PER-TRACK";
 const PER_TRACK_TIP: &str =
-    "Off: send the whole pattern to one slot, the mirror of IN. On: pick one track and one \
-     destination track at a time.";
+    "Send a single MIDI track instead of a whole pattern.";
 
-/// The IN block's reassurance line, under the fetch rows.
+/// Tooltip beside the IN arrow.
 const IN_REASSURANCE: &str =
-    "Reading is safe. It replaces the pattern here, never the one on the device.";
+    "Reading changes this session only. The device stays unchanged.";
 
 /// Fold state that has to survive the panel closing and reopening.
 ///
@@ -132,12 +131,35 @@ const IN_REASSURANCE: &str =
 /// foot of the panel.
 #[derive(Default)]
 pub struct SetupPanel {
+    disk: super::tonverk_disk::DiskPanel,
     devices_expanded: bool,
     ports_open: bool,
     backups_open: bool,
     /// OUT's mode. Off — the default — is the whole-pattern send that mirrors
     /// IN; on is `ui::write`'s one-track-at-a-time row. See [`PER_TRACK_LABEL`].
     per_track_send: bool,
+}
+
+impl SetupPanel {
+    pub fn writing_disk(&self) -> bool {
+        self.disk.writing()
+    }
+
+    /// Run outside both collapsible panels so a worker and its preview always finish.
+    pub fn tonverk_dialogs(
+        &mut self,
+        ui: &mut Ui,
+        session: &mut Session,
+        file: &mut super::session::SessionPanel,
+        presets: &mut super::presets::PresetsPanel,
+        idle: bool,
+    ) -> bool {
+        if let Some(draft) = presets.send_to_tonverk.take() {
+            self.disk.instrument(draft);
+        }
+        self.disk.dialog(ui, &mut file.tonverk, idle);
+        file.tonverk.dialog(ui, session, idle)
+    }
 }
 
 /// Draw the panel. Returns `(the session changed, the × was clicked)`.
@@ -217,6 +239,11 @@ pub fn ui(
 
             ui.add_space(8.0);
             super::section_header(ui, "DATA TRANSFER", None);
+            let has_tv = session.devices.iter().any(|d| d.model == &digi_core::device::TONVERK);
+            let midi_out = session.devices.iter().any(|d| d.model.pattern_route().transfers());
+            if has_tv {
+                panel.disk.refresh(ui.ctx());
+            }
 
             egui::Frame::new()
                 .fill(super::INSET_BG)
@@ -227,17 +254,14 @@ pub fn ui(
 
                     // --- IN --------------------------------------------------
                     egui::Frame::new().inner_margin(egui::Margin::symmetric(9, 8)).show(ui, |ui| {
-                        direction_header(ui, false, super::TRIG_GREEN, "IN", "read a slot off the box");
+                        direction_header(ui, false, super::TRIG_GREEN, "IN", IN_REASSURANCE);
                         ui.add_space(8.0);
                         // One transfer at a time, in any direction: each group's
                         // button is held off while any other is working.
                         let elsewhere =
                             browsing || write.busy() || restore.busy() || sync.busy();
                         changed |= transfer.ui(ui, session, engine, elsewhere);
-                        ui.add_space(7.0);
-                        ui.label(
-                            egui::RichText::new(IN_REASSURANCE).size(10.5).color(super::TEXT_DIMMER),
-                        );
+                        panel.disk.inputs(ui, session, elsewhere || transfer.busy() || engine.is_playing());
                     });
 
                     ui.painter().hline(
@@ -253,8 +277,9 @@ pub fn ui(
                             true,
                             super::WARN_AMBER,
                             "OUT",
-                            "write onto the box",
+                            "Send patterns from this session to the device.",
                             |ui| {
+                                if !midi_out { return; }
                                 // Right-aligned on the header row, where it reads
                                 // as a property *of* OUT rather than as another
                                 // control inside it — and above the amber rule,
@@ -276,8 +301,10 @@ pub fn ui(
                             },
                         );
                         ui.add_space(8.0);
-                        super::destructive_note_tip(ui, OUT_WARNING_EYEBROW, OUT_WARNING_BODY);
-                        ui.add_space(9.0);
+                        if midi_out {
+                            super::destructive_note_tip(ui, OUT_WARNING_EYEBROW, OUT_WARNING_BODY);
+                            ui.add_space(9.0);
+                        }
 
                         let busy = transfer.busy();
                         // One or the other, never both: two send surfaces on
@@ -300,6 +327,10 @@ pub fn ui(
                                 browsing || busy || restore.busy() || write.busy(),
                                 engine.is_playing(),
                             );
+                        }
+                        if has_tv {
+                            if midi_out { ui.separator(); }
+                            panel.disk.output(ui, session);
                         }
                     });
                 });
@@ -344,13 +375,11 @@ fn record_input_row(
 ) -> bool {
     super::section_header(ui, "RECORD INPUT", None);
     let choices = devices::plain_port_choices(inputs);
-    let chosen = devices::port_picker(
-        ui,
-        "record-input",
-        "in",
-        &session.record_input,
-        &choices,
-    );
+    let picker = ui.scope(|ui| {
+        devices::port_picker(ui, "record-input", "in", &session.record_input, &choices)
+    });
+    picker.response.on_hover_text("Record all channels from this input and play through the selected track.");
+    let chosen = picker.inner;
     let changed = chosen != session.record_input;
     if changed {
         let what = match &chosen {
@@ -361,30 +390,8 @@ fn record_input_row(
         crate::ui::console::post(ui.ctx(), what);
     }
 
-    match engine.input_failure() {
-        Some(failure) => {
-            ui.label(
-                egui::RichText::new(format!("will not open — {failure}"))
-                    .size(10.5)
-                    .color(super::WARN_AMBER),
-            );
-        }
-        None if session.record_input.is_some() => {
-            ui.label(
-                egui::RichText::new(
-                    "Every channel is merged; thru plays the selected track's box.",
-                )
-                .size(10.5)
-                .color(super::TEXT_DIMMER),
-            );
-        }
-        None => {
-            ui.label(
-                egui::RichText::new("Pick a keyboard to record and play through.")
-                    .size(10.5)
-                    .color(super::TEXT_DIMMER),
-            );
-        }
+    if let Some(failure) = engine.input_failure() {
+        ui.colored_label(super::WARN_AMBER, format!("Input unavailable · {failure}"));
     }
     changed
 }
@@ -494,16 +501,24 @@ fn status_strip(
 /// with it off, "watching" would be a lie, so the copy follows the setting.
 /// The caller draws `devices::add_box_row` underneath for the uncabled case.
 fn empty_desk(ui: &mut Ui, autoconnect: &mut AutoConnect) {
-    let copy = if autoconnect.enabled() {
-        "No boxes yet. Watching for Elektron boxes — plug one in over USB and it \
-         joins the session with its ports set."
-    } else {
-        "No boxes yet, and auto-connect is off — turn it on to find your boxes \
-         over USB, or add one below."
-    };
+    let copy = if autoconnect.enabled() { "Looking for Elektron devices…" } else { "No devices" };
     ui.label(egui::RichText::new(copy).size(11.0).color(super::TEXT_SECONDARY));
     ui.add_space(6.0);
     autoconnect.ui(ui);
+}
+
+pub(super) fn slot_arrow(ui: &mut Ui, tip: &str) {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(14., 12.), egui::Sense::hover());
+    super::paint_direction_arrow(ui.painter(), rect, true, super::TEXT_DIM);
+    response.on_hover_text(tip);
+}
+
+pub(super) fn unavailable(ui: &mut Ui, name: &str, reason: &str) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new(name).size(11.).color(super::TEXT_SECONDARY));
+        ui.weak("Unavailable").on_hover_text(reason);
+        super::info_icon(ui, super::WARN_AMBER, reason);
+    });
 }
 
 /// The `←`/`→` label row over each half of the transfer container.
@@ -527,7 +542,7 @@ fn direction_header_with(
         let (rect, _) = ui.allocate_exact_size(egui::vec2(11.0, 13.0), egui::Sense::hover());
         super::paint_direction_arrow(ui.painter(), rect, pointing_right, colour);
         ui.label(egui::RichText::new(label).size(10.0).color(colour));
-        ui.label(egui::RichText::new(description).size(11.0).color(super::TEXT_DIM));
+        super::info_icon(ui, super::TEXT_DIM, description);
         trailing(ui);
     });
 }

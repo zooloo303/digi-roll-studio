@@ -1,0 +1,347 @@
+use super::*;
+
+pub(super) fn disk(path: &Path) -> Card {
+    for folder in [PROJECTS, DRUMS, MULTI] {
+        fs::create_dir_all(path.join(folder)).unwrap();
+    }
+    Card::detect(path.to_owned()).unwrap()
+}
+
+#[test]
+fn layout_beats_label_and_only_named_projects_are_listed() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Tonverk");
+    fs::create_dir_all(root.join(PROJECTS)).unwrap();
+    assert!(Card::detect(root).is_none());
+    let card = disk(&temp.path().join("My SD"));
+    for name in ["Session", ".system", "Empty"] {
+        let p = card.root.join(PROJECTS).join(name);
+        fs::create_dir(&p).unwrap();
+        if name != "Empty" {
+            fs::write(p.join("CURRENT"), "MANIFEST-01").unwrap();
+        }
+    }
+    assert_eq!(card.projects().unwrap(), ["Session"]);
+    assert!(card.snapshot("../.system").is_err());
+    fs::rename(&card.root, temp.path().join("Gone")).unwrap();
+    assert!(card.projects().is_err());
+    assert!(Export::Kit(Default::default())
+        .send(&card, "Unplugged")
+        .is_err());
+    assert!(!card.root.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn refuse_redirected_library_and_linked_files() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let card = disk(temp.path());
+    let path = card.root.join(PROJECTS).join("Saved");
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("CURRENT"), "MANIFEST-01").unwrap();
+    symlink(path.join("CURRENT"), path.join("escape")).unwrap();
+    assert!(project_files(&path).is_err());
+    fs::remove_dir(card.root.join(DRUMS)).unwrap();
+    symlink(&path, card.root.join(DRUMS)).unwrap();
+    assert!(card.check().is_err());
+}
+
+#[test]
+fn disk_export_roundtrips_both_native_mappings_and_never_replaces_a_folder() {
+    let temp = tempfile::tempdir().unwrap();
+    let card = disk(temp.path());
+    let source = temp.path().join("sources");
+    fs::create_dir(&source).unwrap();
+    let mut wav = b"RIFF".to_vec();
+    wav.extend(1060u32.to_le_bytes());
+    wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    wav.extend(48000u32.to_le_bytes());
+    wav.extend(96000u32.to_le_bytes());
+    wav.extend(b"\x02\0\x10\0data");
+    wav.extend(1024u32.to_le_bytes());
+    wav.extend([0; 1024]);
+    for file in [
+        "soft.wav",
+        "shared.wav",
+        "two.wav",
+        "Key-047.wav",
+        "Key-048.wav",
+    ] {
+        fs::write(source.join(file), &wav).unwrap();
+    }
+    let kit = source.join("Kit.eldrum");
+    let multi = source.join("Two keys.elmulti");
+    fs::write(
+        &kit,
+        include_str!("../../../../protocol/tests/fixtures/tonverk-synthetic-layered.eldrum")
+            .replace("café \"two\".wav", "two.wav"),
+    )
+    .unwrap();
+    fs::write(
+        &multi,
+        include_str!("../../../../protocol/tests/fixtures/tonverk-synthetic-pitched.elmulti"),
+    )
+    .unwrap();
+    let kit = Export::Kit(Arc::new(tonverk_files::import_kit(&kit).unwrap()));
+    let multi = Export::Multi(Arc::new(tonverk_multi::import_instrument(&multi).unwrap()));
+    for invalid in ["", "..", ".system", "../new", "/new", "x\\y", "A:", "new."] {
+        assert!(kit.destination(&card, invalid).is_err());
+    }
+    let folder = kit.send(&card, "Test").unwrap();
+    assert_eq!(folder, card.root.join(DRUMS).join("Test"));
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 4);
+    assert!(tonverk_files::diagnostics(
+        &tonverk_files::import_kit(&folder.join("Kit.eldrum")).unwrap()
+    )
+    .is_empty());
+    fs::write(folder.join("Kit.eldrum"), "Keep").unwrap();
+    assert!(kit.send(&card, "Test").is_err());
+    assert_eq!(fs::read(folder.join("Kit.eldrum")).unwrap(), b"Keep");
+    let folder = multi.send(&card, "Test").unwrap();
+    assert_eq!(folder, card.root.join(MULTI).join("Test"));
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
+    assert_eq!(fs::read(folder.join("Key-047.wav")).unwrap(), wav);
+    assert!(tonverk_multi::diagnostics(
+        &tonverk_multi::import_instrument(&folder.join("Two keys.elmulti")).unwrap()
+    )
+    .is_empty());
+    fs::remove_file(source.join("Key-047.wav")).unwrap();
+    assert!(multi.send(&card, "Broken").is_err());
+    assert!(!card.root.join(MULTI).join("Broken").exists());
+}
+
+#[test]
+#[ignore = "requires a local Tonverk card backup and the pinned reader"]
+fn disk_copy_matches_local_reader() {
+    let root = PathBuf::from(std::env::var_os("DRS_TEST_TONVERK_BACKUP").unwrap());
+    let card = Card::detect(root).unwrap();
+    let projects = card.projects().unwrap();
+    assert!(!projects.is_empty());
+    for name in projects {
+        let local = tonverk_project::read_snapshot(&card.root.join(PROJECTS).join(&name)).unwrap();
+        let copy = card.snapshot(&name).unwrap();
+        assert_eq!(copy, local);
+        let preview = digi_core::tonverk_import::Preview::new(&name, Arc::new(copy)).unwrap();
+        assert!(!preview.patterns().is_empty());
+        println!("{name}: {} records", preview.record_count());
+    }
+}
+
+#[test]
+#[ignore = "requires the private OS 1.5.1 captures and DRS_TONVERK_PYTHON"]
+fn p5_exports_a_new_project_matching_independent_hardware_saves() {
+    use digi_core::{
+        device::TONVERK, tonverk_export::ProjectPlan, tonverk_import::Preview, Device, LaneAddress,
+        LaneKind, PatternRef, Project, Session,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    use super::project::export_local;
+    let archive = Path::new("../../local/tonverk-p2-validation-20261212");
+    let reference = |capture: &str| {
+        tonverk_project::read_snapshot(&archive.join(capture).join("extracted/records.json"))
+            .unwrap()
+    };
+    let folder = temp.path().join("Native");
+    fs::create_dir(&folder).unwrap();
+    let install = |capture: &str| {
+        let source = fs::read_dir(archive.join(capture).join("capture"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.is_dir())
+            .unwrap();
+        for (name, _) in project_files(&source).unwrap() {
+            fs::copy(source.join(&name), folder.join(&name)).unwrap();
+        }
+    };
+    install("33-c3-s1");
+    let snapshot = tonverk_project::read_snapshot(&folder).unwrap();
+    let preview = Preview::new("Native", Arc::new(snapshot.clone())).unwrap();
+    let mut session = Session::default();
+    let device = session.add_device(Device::new("TV", &TONVERK, 16));
+    let pattern = PatternRef::from_slot(5);
+    preview
+        .apply(&mut session, device, &[(0, pattern)].into())
+        .unwrap();
+    for (sub, step, name, expected) in [
+        (2, 12, "One", "34-c3-s13"),
+        (4, 2, "Two", "35-c5-s3"),
+        (4, 10, "Three", "36-c5-s11"),
+    ] {
+        let address = LaneAddress {
+            device,
+            pattern,
+            parent: 0,
+            lane: LaneKind::Subtrack(sub),
+        };
+        session
+            .subtrack_mut(address)
+            .unwrap()
+            .notes
+            .iter_mut()
+            .find(|n| n.step == step as f64)
+            .unwrap()
+            .velocity = 64;
+        let saved = Project::new(session.clone()).to_json_pretty().unwrap();
+        let reopened = Project::from_json(&saved).unwrap();
+        let plan = ProjectPlan::new(&reopened.session, device, &[pattern]).unwrap();
+        let output_dir = export_local(&temp, &plan, name).unwrap();
+        let output = tonverk_project::read_snapshot(&output_dir).unwrap();
+        // Save 35 also selected S5. Export must retain the original selection.
+        let expected = reference(expected);
+        let selection = "/project/data/ui_settings/data/subtracks/00000";
+        assert_eq!(expected.records().len(), output.records().len());
+        for (key, bytes) in expected.records() {
+            let wanted = if key == selection {
+                &snapshot.records()[key]
+            } else {
+                bytes
+            };
+            assert_eq!(output.records().get(key), Some(wanted), "{name} {key}");
+        }
+        assert!(tonverk_project::read_snapshot(&folder).unwrap() == snapshot);
+        assert!(export_local(&temp, &plan, name).is_err());
+        println!(
+            "{name}: {} verified edits across {} records",
+            plan.changes().len(),
+            output.records().len()
+        );
+    }
+    let plan = ProjectPlan::new(&session, device, &[pattern]).unwrap();
+    assert!(export_local(&temp, &plan, "../escape").is_err());
+    fs::rename(&folder, temp.path().join("Previous")).unwrap();
+    fs::create_dir(&folder).unwrap();
+    install("34-c3-s13");
+    assert!(export_local(&temp, &plan, "Stale")
+        .unwrap_err()
+        .contains("changed since import"));
+    assert!(!temp.path().join("Stale").exists());
+}
+
+#[test]
+#[ignore = "requires the private OS 1.5.1 captures and DRS_TONVERK_PYTHON"]
+fn p5_matches_pitch_and_length_saves() {
+    use digi_core::{
+        device::TONVERK, tonverk_export::ProjectPlan, tonverk_import::Preview, Device, LaneAddress,
+        LaneKind, PatternRef, Session,
+    };
+    let archive = Path::new("../../local/tonverk-controlled-captures-20261211");
+    for (from, to, id) in [
+        ("07-velocity", "08-duration", 1),
+        ("12-single-player", "13-pitch", 2),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("Original");
+        fs::create_dir(&folder).unwrap();
+        let source = fs::read_dir(archive.join(from).join("capture"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.is_dir())
+            .unwrap();
+        for (name, _) in project_files(&source).unwrap() {
+            fs::copy(source.join(&name), folder.join(&name)).unwrap();
+        }
+        let original = Arc::new(tonverk_project::read_snapshot(&folder).unwrap());
+        let preview = Preview::new("Original", original.clone()).unwrap();
+        let mut session = Session::default();
+        let device = session.add_device(Device::new("TV", &TONVERK, 16));
+        let pattern = PatternRef::from_slot(0);
+        preview
+            .apply(&mut session, device, &[(id, pattern)].into())
+            .unwrap();
+        if id == 1 {
+            let addr = LaneAddress {
+                device,
+                pattern,
+                parent: 7,
+                lane: LaneKind::Subtrack(0),
+            };
+            session.subtrack_mut(addr).unwrap().notes[0].len = 10.;
+        } else {
+            session
+                .device_mut(device)
+                .unwrap()
+                .pattern_mut(0)
+                .unwrap()
+                .track_mut(7)
+                .unwrap()
+                .notes[0]
+                .pitch = 72;
+        }
+        let plan = ProjectPlan::new(&session, device, &[pattern]).unwrap();
+        let result = project::export_local(&temp, &plan, "Edited").unwrap();
+        let output = tonverk_project::read_snapshot(&result).unwrap();
+        let expected =
+            tonverk_project::read_snapshot(&archive.join(to).join("extracted/records.json"))
+                .unwrap();
+        assert_eq!(output.records().len(), expected.records().len());
+        for (key, bytes) in expected.records() {
+            // Save 13 also switched the front panel from Source to Trig.
+            let wanted = if key == "/project/data/ui_settings/data/parameter_page/data/tag" {
+                &original.records()[key]
+            } else {
+                bytes
+            };
+            assert_eq!(output.records().get(key), Some(wanted), "{to}: {key}");
+        }
+        println!("{to}: {} records verified", output.records().len());
+    }
+}
+
+#[test]
+fn kit_builder_sends_only_the_active_draft() {
+    use crate::ui::{presets::PresetsPanel, tracks::Selection};
+    use eframe::egui;
+    let session = digi_core::Session {
+        tonverk_kit: Some(Default::default()),
+        tonverk_multi: Some(Default::default()),
+        ..Default::default()
+    };
+    for multi in [false, true] {
+        let ctx = egui::Context::default();
+        let mut panel = PresetsPanel::default();
+        panel.tonverk_visible = !multi;
+        panel.multi_visible = multi;
+        let mut frame = |events| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1024., 800.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    panel.ui(ui, &session, Selection::default(), false);
+                },
+            );
+            out.textures_delta.clear();
+            out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Send to Tonverk…" => {
+                    Some(t.pos + t.galley.size() / 2.)
+                }
+                _ => None,
+            })
+        };
+        frame(vec![]);
+        let pos = frame(vec![]).unwrap();
+        for pressed in [true, false] {
+            frame(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+        assert!(matches!(
+            (multi, panel.send_to_tonverk.take()),
+            (true, Some(Export::Multi(_))) | (false, Some(Export::Kit(_)))
+        ));
+    }
+}

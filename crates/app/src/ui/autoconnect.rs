@@ -541,10 +541,10 @@ impl AutoConnect {
             if self.pending.is_some() {
                 ui.spinner();
             }
+            if let Some(said) = &self.said {
+                super::info_icon(ui, super::TEXT_DIM, said);
+            }
         });
-        if let Some(said) = &self.said {
-            ui.weak(said);
-        }
     }
 }
 

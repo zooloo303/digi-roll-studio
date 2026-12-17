@@ -1491,6 +1491,7 @@ impl View {
 }
 
 pub struct PresetsPanel {
+    pub(super) send_to_tonverk: Option<super::tonverk_disk::Export>,
     pub tonverk_visible: bool,
     pub multi_visible: bool,
     multi: super::tonverk_multi::MultiPanel,
@@ -1547,6 +1548,7 @@ impl Default for PresetsPanel {
     fn default() -> Self {
         Self {
             reference_visible: false,
+            send_to_tonverk: None,
             tonverk_visible: false,
             multi_visible: false,
             multi: Default::default(),
@@ -1682,12 +1684,34 @@ impl PresetsPanel {
                 self.tonverk_visible = false;
                 self.multi_visible = true;
             }
+            if self.tonverk_visible || self.multi_visible {
+                use super::tonverk_disk::Export;
+                let (draft, working) = if self.multi_visible {
+                    (session.tonverk_multi.clone().map(Export::Multi), self.multi.busy())
+                } else {
+                    (session.tonverk_kit.clone().map(Export::Kit), self.tonverk.busy())
+                };
+                ui.separator();
+                if ui.add_enabled(
+                    draft.is_some() && !working && !blocked && !self.busy(),
+                    egui::Button::new("Send to Tonverk…"),
+                )
+                .on_hover_text("Copy the mapping and WAVs to a new folder via USB Disk Mode.")
+                .on_disabled_hover_text(if draft.is_some() {
+                    "Finish the current operation first."
+                } else {
+                    "Open or create an instrument first."
+                })
+                .clicked() {
+                    self.send_to_tonverk = draft;
+                }
+            }
         });
         if self.multi_visible {
             self.poll();
             if self.reference_visible {
                 ui.label("Select a key to inspect the nearest zone. Use an empty key to add a root. Drop WAVs to add variations to a layer. Note names follow the piano roll (MIDI 60 = C5).");
-                ui.label("Save the session to keep both drafts. Export creates a new folder with a portable draft, mapping and WAVs. Transfer the mapping and WAVs together via USB Disk Mode.");
+                ui.label("Save the session to keep both drafts. Export creates a new folder with a portable draft, mapping and WAVs. Send to Tonverk copies the mapping and WAVs via USB Disk Mode.");
             }
             out.tonverk_multi = ui.push_id("tonverk-multi", |ui| {
                 self.multi.ui(ui, session.tonverk_multi.as_ref())

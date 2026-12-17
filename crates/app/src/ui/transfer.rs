@@ -192,11 +192,9 @@ impl TransferPanel {
             return edited;
         }
 
-        // Every box in the session, the A4 included: since 2026-08-31 it is
-        // fetched by request exactly as the digis are, so the FRONT-PANEL DUMP
-        // group this used to filter it out toward is gone. A live-only box
-        // still gets a row, with `blocker`'s sentence instead of pickers.
-        let devices: Vec<DeviceId> = session.devices.iter().map(|d| d.id).collect();
+        // Setup draws Tonverk's disk actions separately from MIDI transfers.
+        let devices: Vec<DeviceId> = session.devices.iter()
+            .filter(|d| d.model != &digi_core::device::TONVERK).map(|d| d.id).collect();
         let last = devices.len().saturating_sub(1);
         for (position, id) in devices.into_iter().enumerate() {
             edited |= self.device_ui(ui, session, engine, id, blocked);
@@ -217,12 +215,8 @@ impl TransferPanel {
         blocked: bool,
     ) -> bool {
         let Some(device) = session.device(id) else { return false };
-        ui.label(egui::RichText::new(&device.name).size(11.0).color(super::TEXT_SECONDARY));
-
-        // Why this box cannot be fetched from, if it cannot. Said before the
-        // pickers rather than behind a dead button.
         if let Some(reason) = blocker(device) {
-            ui.weak(reason);
+            super::setup::unavailable(ui, &device.name, &reason);
             return false;
         }
 
@@ -262,7 +256,7 @@ impl TransferPanel {
         // resizable, and at its narrow end this folds onto two lines instead of
         // pushing the Fetch button off the edge.
         ui.horizontal_wrapped(|ui| {
-            ui.weak("from");
+            ui.label(egui::RichText::new(&device.name).size(11.0).color(super::TEXT_SECONDARY));
             let mut picked = from;
             egui::ComboBox::from_id_salt(("fetch-from", id.0))
                 .selected_text(egui::RichText::new(from.label()).color(super::TEXT_DIMMER))
@@ -279,7 +273,7 @@ impl TransferPanel {
                 }
             }
 
-            ui.weak("into");
+            super::setup::slot_arrow(ui, "Device slot to session slot");
             let mut picked = into;
             egui::ComboBox::from_id_salt(("fetch-into", id.0))
                 .selected_text(egui::RichText::new(into.label()).color(super::TEXT_DIMMER))
@@ -331,7 +325,7 @@ impl TransferPanel {
             if occupied > 0 {
                 ui.colored_label(
                     super::CAUTION,
-                    format!("{} has {occupied} note(s) — a fetch replaces them", into.label()),
+                    format!("Replaces {occupied} {} in {}", if occupied == 1 { "note" } else { "notes" }, into.label()),
                 );
             }
         }

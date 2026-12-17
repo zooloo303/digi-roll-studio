@@ -3,6 +3,36 @@
 The separate [P5 offline export experiment](TONVERK-PROJECT-EXPORT.md)
 uses this reader for verification. Folder import remains read-only.
 
+## Setup and USB Disk Mode
+
+For patterns, open **Setup → Data Transfer** with Tonverk in the session.
+**OUT → Export project…** stays disabled during offline testing. If the disk
+is already mounted and MIDI is unavailable, add Tonverk with **+ Add a box**.
+Setup checks mounted volumes for the three user directories below. A renamed
+card or an SD reader can match. The app cannot identify the USB mode from
+MIDI. Check the displayed disk path, especially with more than one card.
+
+1. Stop playback. Save the project on Tonverk before importing.
+2. For patterns, click **IN → Import project…**. For instruments, select
+   **Tonverk kit** or **Multi Player** in **Kit Builder**, then click
+   **Send to Tonverk…**. If the disk is missing, the dialog waits while
+   you connect USB and select
+   **Settings → USB Disk Mode** on Tonverk. Press **Yes** twice.
+3. **IN** lists saved folders under `User/Projects`. The app copies the
+   selected database to temporary local storage and verifies each file.
+   Only this copy goes to the reader described below. Preview the patterns,
+   choose untouched slots and confirm. Samples and unsaved edits stay on
+   Tonverk.
+4. **Kit Builder** sends the active draft, even without MIDI. Confirm
+   the disk and a new folder in `User/Drum Sets` or
+   `User/Multi-sampled Instruments`. The app stages the bundle locally,
+   verifies the copied WAVs and copies the native mapping last. It leaves
+   existing folders alone. An interrupted export may leave a partial new
+   folder. Project and pattern write-back remain unavailable.
+5. After the preview appears or export verification finishes, safely eject
+   the disk on the computer, then press **No** on Tonverk. See
+   [Elektron’s manual §17.1](https://www.elektron.se/media/2026/11/Tonverk-User-Manual_ENG_OS1.5.0_261125.pdf#page=79).
+
 ## Import into Digi Roll Studio
 
 Choose **Session → Import Tonverk Project**. You can preview a copied local
@@ -19,7 +49,7 @@ and bytecode writes disabled. It uses `python3` or the interpreter named by
 virtual environment's Python before launching the app. The reader expects a
 flat local copy, at most 4,096 files and 512 MiB. It streams verified JSON
 to the preview via `--stdout`. The Rust reader limits snapshots to 64 MiB.
-Use a trusted local copy. No repairs, card discovery or asset loading.
+The Python helper only reads local copies. Setup handles disk discovery and staging.
 
 The preview covers the whole source. Skipping a pattern omits it from the
 editable slots. Format 3 retains the full snapshot, including original stored

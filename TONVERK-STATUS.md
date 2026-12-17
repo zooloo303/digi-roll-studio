@@ -3,7 +3,7 @@
 **P5 passed hardware Save As and separate reload for three simultaneous
 velocity edits across S3 and S5.**
 The operator reported that [auditioning in Multi Player 0.6.1.22](#audition-in-build-22)
-worked well. This is a local test build on `codex/tonverk-multi-player`.
+worked well. [Build 24](#build-24) separates pattern and instrument transfers on `codex/tonverk-multi-player`.
 The installed app is unchanged.
 
 | Phase | Evidence at handoff |
@@ -14,6 +14,39 @@ The installed app is unchanged.
 | P4 — Kit Builder | [Diagnostic kits](#hardware-evidence-and-limits) loaded and round-tripped on OS 1.5.1. All eight slots, the measured layer boundaries and five variation modes were heard. |
 | P5 — native project export | Exact copy, zero-edit writer, two S3 edits and one S5 edit verified through Save As on OS 1.5.1. The three individual edits and one three-trig batch survived separate reloads. |
 | P6 — live integration | Live pattern fetch, write and automatic sound assignment remain unverified. |
+
+## Build 24
+
+The Apple Silicon build in `dist/tonverk-disk-24/` uses this Mac’s pinned
+Python reader for saved projects. [Setup IN](tools/TONVERK-PROJECT-READER.md#setup-and-usb-disk-mode)
+imports patterns. **Export project…** in Setup OUT stays disabled for every
+session. Use **Kit Builder → Tonverk kit** or **Multi Player → Send to Tonverk…**
+to send the active draft. Setup now shows slot arrows and puts routine help in
+tooltips. MIDI overwrite warnings remain visible.
+
+The [P5 writer](tools/TONVERK-PROJECT-EXPORT.md#studio-pattern-edits)
+created five new projects in temporary storage from edited imports. All
+comparisons passed against archived hardware saves, preserving the original
+front-panel selections. The app excludes the native project write path.
+No physical Tonverk transfer or reload was tested with build 24.
+
+## Setup disk transfers in build 23
+
+The local Apple Silicon build in `dist/tonverk-disk-23/` uses the existing
+pinned Python environment on this Mac for project previews. See the
+[Setup instructions](tools/TONVERK-PROJECT-READER.md#setup-and-usb-disk-mode).
+The user chooses a saved project for IN or a drum kit or Multi Player draft
+for OUT. MIDI playback and the experimental P5 writer are unchanged.
+
+The 2,471 standard tests and workspace Clippy passed. Both opt-in checks
+passed, covering the 44-save archive and comparison of five staged projects
+with their local originals in the verified SD-reader backup. The earlier USB
+capture of Copy R1 failed the existing checksum check as expected. In a
+separate mounted exFAT disk image test, discovery found the test volume,
+the staged Copy R1 snapshot matched the verified source, and all 88 Buzzard
+WAVs matched after export. A repeated export to the same folder was refused.
+Physical USB mode transitions, device loading from this build and discovery
+on Windows and Linux remain unverified.
 
 ## Multi Player — December 17
 

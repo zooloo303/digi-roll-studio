@@ -175,6 +175,7 @@ pub mod session;
 pub mod setup;
 pub mod song;
 pub mod sync;
+mod tonverk_disk;
 pub mod tonverk_files;
 pub mod tonverk_kit;
 pub mod tonverk_multi;

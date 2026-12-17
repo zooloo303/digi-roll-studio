@@ -127,9 +127,7 @@ pub fn ui(
         let build = device.io.build.clone();
         let name = device.name.clone();
         let ports_pair = device.io.input.clone().zip(device.io.output.clone());
-        if device.model.key == "TV" {
-            ui.weak("Tonverk: MIDI ports only; identity/OS not read. Audio tracks 1–8 are available; buses/sends/mix and pattern transfer are not yet supported.");
-        }
+        let tonverk = device.model == &digi_core::device::TONVERK;
 
         let mut remove = false;
         ui.horizontal(|ui| {
@@ -163,7 +161,9 @@ pub fn ui(
             // test. A box that fetches and writes is the unremarkable case and
             // says nothing — the A4 included, since 2026-08-31 — and only a
             // live-only box names itself.
-            if !route.transfers() {
+            if tonverk {
+                ui.weak("· MIDI + USB disk").on_hover_text("MIDI playback on audio tracks 1–8. Identity and OS are unknown. Import projects in Setup. Send instruments from Kit Builder.");
+            } else if !route.transfers() {
                 ui.weak(format!("· {}", route.label()));
             }
         });
@@ -221,8 +221,10 @@ pub fn ui(
             }
         }
 
-        let (_, patched, _) = patch_read_row(ui, session, id, inputs, outputs, open_real);
-        *changed |= patched;
+        if !tonverk {
+            let (_, patched, _) = patch_read_row(ui, session, id, inputs, outputs, open_real);
+            *changed |= patched;
+        }
 
         if position != last {
             ui.add_space(6.0);
@@ -297,7 +299,9 @@ pub fn add_box_row(ui: &mut Ui, session: &mut Session) -> bool {
                 // for three days after its patterns started moving both ways.
                 // A box that transfers is unremarkable and gets no suffix.
                 let route = model.pattern_route();
-                let label = if route.transfers() {
+                let label = if *model == &digi_core::device::TONVERK {
+                    format!("{} · {} trk · MIDI + USB disk", model.display, model.num_tracks)
+                } else if route.transfers() {
                     format!("{} · {} trk", model.display, model.num_tracks)
                 } else {
                     format!("{} · {} trk · {}", model.display, model.num_tracks, route.label())
@@ -753,7 +757,7 @@ fn patch_read_row<D: PatternIo + Send + 'static>(
                      and nothing else. No notes, no lengths, no swing."
                 });
             if live {
-                ui.weak("the box's loaded kit")
+                ui.weak("Live kit")
                     .on_hover_text(
                         "No slot to choose: this box is asked for its edit buffer, which is \
                          whatever kit it has up — including edits nobody has saved yet.",
@@ -807,6 +811,7 @@ fn patch_read_row<D: PatternIo + Send + 'static>(
     // The live blocker takes priority over a stale result — a box that was
     // readable a minute ago and just lost its cable must not go on showing
     // last minute's success.
+    let unavailable = blocked.is_some();
     let status = match blocked {
         Some(why) => Some((why, true)),
         None => reads.get(&id).and_then(|s| s.last.clone()),
@@ -814,7 +819,9 @@ fn patch_read_row<D: PatternIo + Send + 'static>(
     drop(reads);
 
     if let Some((text, is_error)) = &status {
-        if *is_error {
+        if unavailable {
+            button.clone().on_disabled_hover_text(text);
+        } else if *is_error {
             ui.colored_label(egui::Color32::LIGHT_RED, text);
         } else {
             ui.weak(text);

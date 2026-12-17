@@ -75,6 +75,10 @@ impl Drop for MultiPanel {
 }
 
 impl MultiPanel {
+    pub(in crate::ui) fn busy(&self) -> bool {
+        self.work.is_some() || self.candidate.is_some()
+    }
+
     pub fn stop(&mut self) {
         if let Some(mut child) = self.player.take() {
             let _ = child.kill();

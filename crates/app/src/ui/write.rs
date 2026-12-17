@@ -766,10 +766,9 @@ impl WritePanel {
             return;
         }
 
-        // Every box in the session, the A4 included: its per-track write goes
-        // through the same ceremony as a digi's since 2026-08-31, so the
-        // FRONT-PANEL DUMP group this used to filter it out toward is gone.
-        let devices: Vec<DeviceId> = session.devices.iter().map(|d| d.id).collect();
+        // Setup draws Tonverk's disk actions separately from MIDI transfers.
+        let devices: Vec<DeviceId> = session.devices.iter()
+            .filter(|d| d.model != &digi_core::device::TONVERK).map(|d| d.id).collect();
         let last = devices.len().saturating_sub(1);
         for (position, id) in devices.into_iter().enumerate() {
             self.device_ui(ui, session, present, selection, id, blocked, playing);
@@ -791,13 +790,12 @@ impl WritePanel {
         playing: bool,
     ) {
         let Some(device) = session.device(id) else { return };
-        ui.label(egui::RichText::new(&device.name).size(11.0).color(super::TEXT_SECONDARY));
-
         if let Some(reason) = blocker(device, present) {
-            ui.weak(reason);
+            super::setup::unavailable(ui, &device.name, &reason);
             return;
         }
 
+        ui.label(egui::RichText::new(&device.name).size(11.0).color(super::TEXT_SECONDARY));
         // What each picker is following while nobody has touched it.
         let scene_slot = session
             .slot_in_scene(session.current_scene, id)

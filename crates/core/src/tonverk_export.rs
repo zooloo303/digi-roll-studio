@@ -1,10 +1,11 @@
-//! Offline P5 experiment. Keep the import immutable and compare the entire
-//! edited session against it. No file access or general velocity encoder.
+//! ProjectV19 pattern export and the original fixed hardware trials.
+mod project;
 use crate::{
     device::TONVERK, tonverk_import::Preview, Device, LaneAddress, LaneKind, Note, PatternRef,
     Session,
 };
 use digi_protocol::tonverk_project::Snapshot;
+pub use project::ProjectPlan;
 use std::sync::Arc;
 
 /// A measured transition in this trial. The native bridge separately

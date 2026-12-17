@@ -266,3 +266,92 @@ fn multi_edit_fails_as_a_whole_on_unsupported_or_unrelated_changes() {
         );
     }
 }
+
+#[test]
+fn project_plan_covers_multiple_native_patterns_and_rejects_partial_exports() {
+    use digi_core::{
+        device::TONVERK, tonverk_export::ProjectPlan, tonverk_import::Preview, Device,
+    };
+    let source = Snapshot::from_json(include_str!(
+        "../../../protocol/tests/fixtures/tonverk-os151-controlled/12-single-player.json"
+    ))
+    .unwrap();
+    let pitched = Snapshot::from_json(include_str!(
+        "../../../protocol/tests/fixtures/tonverk-os151-controlled/13-pitch.json"
+    ))
+    .unwrap();
+    let preview = Preview::new("Test", Arc::new(source.clone())).unwrap();
+    let mut session = Session::default();
+    let id = session.add_device(Device::new("TV", &TONVERK, 16));
+    let slots = [PatternRef::from_slot(6), PatternRef::from_slot(4)];
+    preview
+        .apply(&mut session, id, &[(0, slots[0]), (2, slots[1])].into())
+        .unwrap();
+    assert!(ProjectPlan::new(&session, id, &slots).is_err());
+    let track = session
+        .device_mut(id)
+        .unwrap()
+        .pattern_mut(4)
+        .unwrap()
+        .track_mut(7)
+        .unwrap();
+    track.notes[0].pitch = 72;
+    let plan = ProjectPlan::new(&session, id, &slots).unwrap();
+    assert_eq!(plan.patterns(), &[(slots[1], 2, 1)]);
+    plan.verify(&pitched).unwrap();
+    assert!(plan.verify(&source).is_err());
+    assert!(ProjectPlan::new(&session, id, &[slots[1]; 2]).is_err());
+    let address = LaneAddress {
+        device: id,
+        pattern: slots[0],
+        parent: 7,
+        lane: LaneKind::Subtrack(0),
+    };
+    session.subtrack_mut(address).unwrap().notes[0].len = 3.5;
+    let plan = ProjectPlan::new(&session, id, &slots).unwrap();
+    assert_eq!(plan.patterns().len(), 2);
+    let mut records: Vec<RawRecord> = serde_json::from_str(&source.to_json().unwrap()).unwrap();
+    for r in &mut records {
+        if let Some(c) = plan.changes().get(&r.key) {
+            r.value_hex = c.after.iter().map(|b| format!("{b:02x}")).collect();
+        }
+    }
+    let exported = Snapshot::from_records(records).unwrap();
+    plan.verify(&exported).unwrap();
+    let preview = Preview::new("New", Arc::new(exported)).unwrap();
+    assert_eq!(
+        preview.patterns()[&0]
+            .pattern
+            .track(7)
+            .unwrap()
+            .children()
+            .unwrap()[0]
+            .notes[0]
+            .len,
+        3.5
+    );
+    for kind in [
+        "moved",
+        "deleted",
+        "added",
+        "modified",
+        "velocity",
+        "precision",
+        "source",
+    ] {
+        let mut changed = session.clone();
+        let notes = &mut changed.subtrack_mut(address).unwrap().notes;
+        match kind {
+            "moved" => notes[0].step += 1.,
+            "deleted" => {
+                notes.remove(0);
+            }
+            "added" => notes.push(notes[0].clone()),
+            "modified" => notes[0].prob = Some(55),
+            "velocity" => notes[0].velocity = 53,
+            "precision" => notes[0].len = 3.1423,
+            _ => notes[0].source = None,
+        }
+        assert!(ProjectPlan::new(&changed, id, &slots).is_err(), "{kind}");
+    }
+}

@@ -165,7 +165,9 @@ impl eframe::App for App {
         // for the same reason the two write workers are: that panel can be
         // closed, and a question nobody can be shown is a window that will not
         // shut.
-        if ui.ctx().input(|i| i.viewport().close_requested()) && !self.session_file.allow_close() {
+        if ui.ctx().input(|i| i.viewport().close_requested())
+            && (self.setup.writing_disk() || !self.session_file.allow_close())
+        {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
@@ -444,6 +446,20 @@ impl eframe::App for App {
             setup_open &= !close;
         }
         self.bars.setup_open = setup_open;
+        edited |= self.setup.tonverk_dialogs(
+            ui,
+            &mut self.session,
+            &mut self.session_file,
+            &mut self.presets,
+            !self.engine.is_playing()
+                && !self.history.is_open()
+                && !talking
+                && !self.autoconnect.busy()
+                && !self.transfer.busy()
+                && !self.write.busy()
+                && !self.sync.busy()
+                && !self.restore.busy(),
+        );
 
         if reloaded || stepped {
             self.workspace.cancel_gesture();

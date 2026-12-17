@@ -40,6 +40,10 @@ impl Default for KitPanel {
 }
 
 impl KitPanel {
+    pub(in crate::ui) fn busy(&self) -> bool {
+        self.export.is_some()
+    }
+
     pub(super) fn focus_slot(&mut self, slot: usize) {
         if self.slot != slot && slot < DRUM_PITCHES.len() {
             self.slot = slot;

@@ -827,3 +827,50 @@ fn compact_track(data: &[u8]) -> Option<(u16, f32)> {
     };
     Some((u16::from(data[65]), speed))
 }
+
+/// Replace expression on one fully decoded compact note. Preserve the original
+/// group and schedule bytes. Tick lists and event identities never change.
+pub fn edit_note(
+    original: &[u8],
+    pitch: u8,
+    duration: Option<u32>,
+    velocity: Option<u8>,
+) -> Result<Vec<u8>, &'static str> {
+    let event = compact_event(original)?;
+    if !matches!(
+        event.shape,
+        EventShape::NoteCandidate {
+            explicit_pitch: Some(_),
+            ..
+        }
+    ) || pitch > 127
+        || duration.is_some_and(|d| !(1..=30720).contains(&d))
+    {
+        return Err("Unsupported note encoding or duration");
+    }
+    let mut cursor = Cursor::new(original)?;
+    cursor.byte()?;
+    cursor.optional(Cursor::uint)?;
+    cursor.optional(Cursor::byte)?;
+    cursor.optional(Cursor::byte)?;
+    let mut encoded = vec![2, 2, u8::from(duration.is_some())];
+    if let Some(mut n) = duration {
+        while n >= 128 {
+            encoded.push((n as u8 & 127) | 128);
+            n >>= 7;
+        }
+        encoded.push(n as u8);
+    }
+    encoded.extend([1, pitch, u8::from(velocity.is_some())]);
+    encoded.extend(velocity);
+    encoded.extend_from_slice(&original[cursor.pos..]);
+    let after = compact_event(&encoded)?;
+    if after.group_candidate != event.group_candidate
+        || after.schedule_ticks != event.schedule_ticks
+        || !matches!(after.shape, EventShape::NoteCandidate { duration_ticks, explicit_pitch, velocity_raw }
+            if duration_ticks == duration && explicit_pitch == Some(pitch) && velocity_raw == velocity)
+    {
+        return Err("Compact note failed readback");
+    }
+    Ok(encoded)
+}

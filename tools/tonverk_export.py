@@ -19,6 +19,7 @@ import tempfile
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tonverk_snapshot import inventory, read_snapshot, validate_source
+from tonverk_stage import apply_batch, write_private
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL = ROOT / "local"
@@ -287,23 +288,6 @@ def check_run(run):
     local_directory(run)
 
 
-def apply_batch(db, targets, replacements, batch_type):
-    # Check every preimage before submitting a single RocksDB WriteBatch.
-    for t in targets:
-        if db.get(t.key.encode()) != t.original:
-            raise ValueError(f"Stale event {t.event} or unsupported encoding")
-    if not replacements:
-        return
-    batch = batch_type(raw_mode=True)
-    for key, value in replacements.items():
-        batch.put(key.encode(), value)
-    db.write(batch)
-    db.flush(wait=True)
-    for key, value in replacements.items():
-        if db.get(key.encode()) != value:
-            raise ValueError(f"Velocity write failed readback: {key}")
-
-
 def writer(private, files, replacements, mode="roundtrip"):
     targets = trial_for(mode).targets
     if mode == "exact":
@@ -319,31 +303,7 @@ def writer(private, files, replacements, mode="roundtrip"):
     if any(p.stat().st_nlink != 1 for p in private.iterdir()):
         raise ValueError("Refusing hard links in staging copy")
     logs = run / "writer-logs"
-    # read_snapshot already checked the pinned RocksDict version. Use raw keys
-    # and values, and match the source SST format and compression explicitly.
-    from rocksdict import BlockBasedOptions, DBCompressionType, Options, Rdict, WriteBatch
-
-    options = Options(raw_mode=True)
-    options.create_if_missing(False)
-    options.set_disable_auto_compactions(True)
-    options.set_compression_type(DBCompressionType.snappy())
-    table = BlockBasedOptions()
-    table.set_format_version(5)
-    options.set_block_based_table_factory(table)
-    logs.mkdir()
-    options.set_level_compaction_dynamic_level_bytes(False)
-    # Setting db_log_dir would embed the host path in OPTIONS. Keep the
-    # original diagnostic log aside during open so it cannot be rotated.
-    saved = private.parent / "original-LOG"
-    (private / "LOG").rename(saved)
-    db = Rdict(str(private), options=options)
-    try:
-        apply_batch(db, targets, replacements, WriteBatch)
-    finally:
-        db.close()
-    # No Python configuration or workstation diagnostic logs in the export.
-    (private / "LOG").rename(logs / "LOG")
-    saved.rename(private / "LOG")
+    write_private(private, logs, targets, replacements)
     for options_file in private.glob("OPTIONS-*"):
         if bytes(str(ROOT), "utf-8") in options_file.read_bytes():
             raise ValueError("Writer embedded a host path")

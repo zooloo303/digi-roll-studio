@@ -1199,10 +1199,9 @@ impl SyncPanel {
             ui.weak("No boxes in this session.");
             return;
         }
-        // Every box in the session, the A4 included: its whole-pattern send
-        // goes through the same ceremony as a digi's since 2026-08-31, so the
-        // FRONT-PANEL DUMP group this used to filter it out toward is gone.
-        let devices: Vec<DeviceId> = session.devices.iter().map(|d| d.id).collect();
+        // Setup draws Tonverk's disk actions separately from MIDI transfers.
+        let devices: Vec<DeviceId> = session.devices.iter()
+            .filter(|d| d.model != &digi_core::device::TONVERK).map(|d| d.id).collect();
         let last = devices.len().saturating_sub(1);
         for (position, id) in devices.into_iter().enumerate() {
             self.device_ui(ui, session, present, id, blocked, playing);
@@ -1228,12 +1227,8 @@ impl SyncPanel {
         playing: bool,
     ) {
         let Some(device) = session.device(id) else { return };
-        ui.label(egui::RichText::new(&device.name).size(11.0).color(super::TEXT_SECONDARY));
-
-        // Why this box cannot be written to, if it cannot. Said before the
-        // pickers rather than behind a dead button — `ui::transfer`'s rule.
         if let Some(reason) = blocker(device, present) {
-            ui.weak(reason);
+            super::setup::unavailable(ui, &device.name, &reason);
             return;
         }
 
@@ -1276,7 +1271,7 @@ impl SyncPanel {
         // `horizontal_wrapped`, so the narrow end of a resizable panel folds the
         // button onto a second line instead of pushing it off the edge.
         ui.horizontal_wrapped(|ui| {
-            ui.weak("send");
+            ui.label(egui::RichText::new(&device.name).size(11.0).color(super::TEXT_SECONDARY));
             let mut picked = from;
             egui::ComboBox::from_id_salt(("sync-from", id.0))
                 .selected_text(egui::RichText::new(from.label()).color(super::TEXT_DIMMER))
@@ -1292,7 +1287,7 @@ impl SyncPanel {
             into = pinned_into.unwrap_or_else(|| aim(pattern, device.model.slug, from));
             home = is_home(pattern, device.model.slug, into);
 
-            ui.weak("to");
+            super::setup::slot_arrow(ui, "Session slot to device slot");
             let mut picked = into;
             egui::ComboBox::from_id_salt(("sync-into", id.0))
                 .selected_text(egui::RichText::new(into.label()).color(super::TEXT_DIMMER))
@@ -1319,12 +1314,8 @@ impl SyncPanel {
                     super::WARN_AMBER,
                     super::WARN_AMBER_INK,
                 )
-                .on_hover_text(
-                    "Put every track of this pattern that has notes onto the box, in the slot \
-                     picked here. One dialog lists every track and you can untick any of them; \
-                     the slot is re-read and backed up whole before anything is sent, and \
-                     verified byte for byte afterwards.",
-                )
+                .on_hover_text("Review the tracks to send. DRS backs up the destination and verifies the write.")
+                .on_disabled_hover_text(plan.blocked.first().map_or("Finish the current transfer first.", |r| r.why.as_str()))
                 .clicked();
             });
         });
@@ -1342,23 +1333,6 @@ impl SyncPanel {
         if (from, into) != standing {
             plan = plan_box(session, present, id, from, into);
         }
-        if !in_flight && self.dialog.is_none() {
-            // What the button would do, before the press — the same promise
-            // `ui::transfer` makes with its "A01 has 17 notes" line.
-            match plan.jobs.first() {
-                // `>`, not `→`: pre-existing tofu, see `row_label`.
-                Some(job) => ui.weak(format!(
-                    "{} > {}",
-                    plural(job.writes.len(), "track"),
-                    job.into.label()
-                )),
-                None => ui.weak(match plan.blocked.first() {
-                    Some(first) => first.why.clone(),
-                    None => "Nothing to send from this box.".into(),
-                }),
-            };
-        }
-
         if send_clicked && !plan.is_empty() {
             self.start(plan, playing);
         }

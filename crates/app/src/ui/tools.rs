@@ -112,11 +112,7 @@ pub fn ui(
                 close: out.close,
                 selection: None,
                 reloaded: out.reloaded,
-                edited: session_panel.tonverk.dialog(
-                    ui,
-                    session,
-                    !engine.is_playing() && !history.is_open() && !transfers_busy,
-                ),
+                edited: false, // Both Tonverk entry points share the shell's preview.
                 stepped: false,
                 settings: false,
             }

@@ -48,19 +48,31 @@ pub fn read_snapshot(path: &Path) -> Result<Snapshot, String> {
             .map_err(|e| format!("{help} {e}"))?;
         if !output.status.success() {
             let message = String::from_utf8_lossy(&output.stderr);
-            return Err(format!(
-                "{} {help}",
-                message
-                    .lines()
-                    .last()
-                    .unwrap_or("The folder reader failed.")
-            ));
+            let detail = message
+                .lines()
+                .last()
+                .unwrap_or("The folder reader failed.");
+            if detail.contains("checksum mismatch") {
+                return Err("The saved project failed its checksum check. Safely eject the disk and try a fresh copy or an SD card reader. The project was left unchanged.".into());
+            }
+            if detail.contains("rocksdict") || detail.contains("ModuleNotFoundError") {
+                return Err(format!("{detail} {help}"));
+            }
+            return Err(detail.to_owned());
         }
         String::from_utf8(output.stdout).map_err(|e| e.to_string())?
     } else {
         return Err("Choose a regular snapshot file or a local copied project folder.".into());
     };
     Snapshot::from_json(&text)
+}
+
+fn first_tonverk(session: &Session) -> Option<DeviceId> {
+    session
+        .devices
+        .iter()
+        .find(|d| d.model == &TONVERK)
+        .map(|d| d.id)
 }
 
 struct Review {
@@ -270,20 +282,16 @@ pub(super) struct ImportPanel {
     worker: Option<Receiver<Result<Review, String>>>,
     review: Option<Review>,
     message: Option<String>,
+    failure: Option<String>,
 }
 
 impl ImportPanel {
-    fn start(
+    pub(super) fn start(
         &mut self,
-        session: &Session,
+        target: Option<DeviceId>,
         source: String,
         load: impl FnOnce() -> Result<(String, Arc<Snapshot>), String> + Send + 'static,
     ) {
-        let target = session
-            .devices
-            .iter()
-            .find(|d| d.model == &TONVERK)
-            .map(|d| d.id);
         let (tx, rx) = mpsc::channel();
         self.worker = Some(rx);
         self.message = None;
@@ -320,9 +328,11 @@ impl ImportPanel {
                 || "age unknown".into(),
                 |age| format!("copy modified {} min ago", age.as_secs() / 60),
             );
-        self.start(session, format!("{} · {age}", path.display()), move || {
-            read_snapshot(&path).map(|s| (name, Arc::new(s)))
-        });
+        self.start(
+            first_tonverk(session),
+            format!("{} · {age}", path.display()),
+            move || read_snapshot(&path).map(|s| (name, Arc::new(s))),
+        );
     }
 
     pub(super) fn launcher(&mut self, ui: &mut Ui, session: &Session) {
@@ -364,7 +374,7 @@ impl ImportPanel {
                 if ui.button(&title).clicked() {
                     ui.close();
                     let snapshot = snapshot.clone();
-                    self.start(session, title, move || Ok((name, snapshot)));
+                    self.start(first_tonverk(session), title, move || Ok((name, snapshot)));
                 }
             }
         });
@@ -385,17 +395,31 @@ impl ImportPanel {
                     }
                     self.review = Some(review);
                 }
-                Ok(Err(e)) => self.message = Some(e),
+                Ok(Err(e)) => self.failure = Some(e),
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.message = Some("Tonverk reader stopped.".into())
+                    self.failure = Some("Tonverk reader stopped.".into())
                 }
                 Err(mpsc::TryRecvError::Empty) => {
+                    egui::Modal::new("tonverk-reading".into()).show(ui.ctx(), |ui| {
+                        ui.label("Checking saved project. Keep the source connected…");
+                    });
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_millis(75));
                     return false;
                 }
             }
             self.worker = None;
+        }
+        if let Some(message) = &self.failure {
+            let response = egui::Modal::new("tonverk-read-error".into()).show(ui.ctx(), |ui| {
+                ui.set_width(420.);
+                ui.heading("Could not read Tonverk project");
+                ui.label(message);
+                ui.button("Close").clicked()
+            });
+            if response.inner || response.should_close() {
+                self.failure = None;
+            }
         }
         let Some(review) = &mut self.review else {
             return false;

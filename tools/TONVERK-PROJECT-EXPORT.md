@@ -1,6 +1,50 @@
 # Tonverk P5 offline project export
 
-This experiment accepts three pinned local OS 1.5.1 ProjectV19 saves,
+## Studio pattern edits
+
+Build 24 keeps **Setup → OUT → Export project…** disabled. The native
+project writer runs only in offline tests. It creates a new project in a
+private temporary directory and removes it after verification.
+
+`ProjectPlan` compares selected slots with the immutable ProjectV19 import.
+It uses the original pattern IDs even when import assigned different DRS
+slots. Select patterns from one source only. The writer supports these edits
+to existing, explicitly pitched notes without native modifiers.
+
+- Change velocity to a measured value of 1, 63–66, 72, 86–88, 100 or 127.
+- Change length to 1–30,720 whole ticks at 120 ticks per step.
+- Change pitch on recognized Single Player and Multi Player tracks.
+  Drum notes must stay on the same subtrack.
+
+Adding, deleting or moving notes, editing automation, and changing pattern
+or track settings reject the batch. Studio routing, mutes and solos stay local.
+The writer checks the entire source against the import, applies one RocksDB
+batch to a private copy, and checks every record after staging and again
+after copying to a new folder. It preserves unknown records and asset
+references. It does not copy external samples or instruments.
+
+Run from the repository root with the private OS 1.5.1 archives present and
+`DRS_TONVERK_PYTHON` set to the [pinned reader](TONVERK-PROJECT-READER.md).
+
+```sh
+cargo test -p digi_core project_plan_covers
+cargo test -p digi_roll_studio --lib tonverk_disk::tests::p5_ -- --ignored --nocapture
+```
+
+| Source | Edited copy compared with | Records checked per copy |
+|---|---|---:|
+| Decode 33 | 34, 35 and 36 after one, two and three velocity edits | 4,273 |
+| 07-velocity | 08-duration after changing length to 10 steps | 3,003 |
+| 12-single-player | 13-pitch after changing pitch to MIDI 72 | 4,241 |
+
+All five comparisons passed. The writer kept the source subtrack selection
+for 35 and 36 and the original parameter page for 13. All other records
+matched the hardware saves. The multi-pattern test also checks two remapped
+slots together. Hardware loading and playback of these outputs remain untested.
+
+## Original fixed trials
+
+The standalone experiment accepts three pinned local OS 1.5.1 ProjectV19 saves,
 **Decode 33**, **Decode 35** and **Writer Zero R1**. Each mode selects its own source.
 It runs independently of the installed app and running sessions. It offers no
 card destination, overwrite, MIDI, transport or general session export.
