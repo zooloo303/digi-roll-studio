@@ -313,7 +313,13 @@ fn project_plan_covers_multiple_native_patterns_and_rejects_partial_exports() {
     let mut records: Vec<RawRecord> = serde_json::from_str(&source.to_json().unwrap()).unwrap();
     for r in &mut records {
         if let Some(c) = plan.changes().get(&r.key) {
-            r.value_hex = c.after.iter().map(|b| format!("{b:02x}")).collect();
+            r.value_hex = c
+                .after
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
         }
     }
     let exported = Snapshot::from_records(records).unwrap();
@@ -331,9 +337,8 @@ fn project_plan_covers_multiple_native_patterns_and_rejects_partial_exports() {
         3.5
     );
     for kind in [
-        "moved",
-        "deleted",
-        "added",
+        "past end",
+        "duplicate",
         "modified",
         "velocity",
         "precision",
@@ -342,16 +347,197 @@ fn project_plan_covers_multiple_native_patterns_and_rejects_partial_exports() {
         let mut changed = session.clone();
         let notes = &mut changed.subtrack_mut(address).unwrap().notes;
         match kind {
-            "moved" => notes[0].step += 1.,
-            "deleted" => {
-                notes.remove(0);
-            }
-            "added" => notes.push(notes[0].clone()),
+            "past end" => notes[0].step = 256.,
+            "duplicate" => notes.push(notes[0].clone()),
             "modified" => notes[0].prob = Some(55),
             "velocity" => notes[0].velocity = 53,
             "precision" => notes[0].len = 3.1423,
             _ => notes[0].source = None,
         }
         assert!(ProjectPlan::new(&changed, id, &slots).is_err(), "{kind}");
+    }
+}
+
+mod structural {
+    use super::*;
+    use digi_core::{
+        device::TONVERK, tonverk_export::ProjectPlan, tonverk_import::Preview, Device, Note,
+    };
+    const S7: &str =
+        include_str!("../../../protocol/tests/fixtures/tonverk-os151-controlled/29-child7.json");
+    const S8: &str =
+        include_str!("../../../protocol/tests/fixtures/tonverk-os151-controlled/30-child8.json");
+    const PAN: &str =
+        include_str!("../../../protocol/tests/fixtures/tonverk-os151-controlled/18-note-pan.json");
+    const MICRO: &str = include_str!(
+        "../../../protocol/tests/fixtures/tonverk-os151-controlled/19-microtiming.json"
+    );
+
+    fn setup(snapshot: Snapshot, id: u32) -> (Session, LaneAddress) {
+        let preview = Preview::new("Offline", Arc::new(snapshot)).unwrap();
+        let mut s = Session::default();
+        let device = s.add_device(Device::new("TV", &TONVERK, 16));
+        let pattern = PatternRef::from_slot(5);
+        preview
+            .apply(&mut s, device, &[(id, pattern)].into())
+            .unwrap();
+        (
+            s,
+            LaneAddress {
+                device,
+                pattern,
+                parent: 7,
+                lane: LaneKind::Subtrack(7),
+            },
+        )
+    }
+
+    fn plan(s: &Session, a: LaneAddress) -> Result<ProjectPlan, String> {
+        ProjectPlan::new(s, a.device, &[a.pattern])
+    }
+
+    #[test]
+    fn add_delete_and_micro_move_match_hardware_subsets() {
+        let a = Snapshot::from_json(S7).unwrap();
+        let b = Snapshot::from_json(S8).unwrap();
+        let (mut s, row) = setup(a.clone(), 1);
+        s.subtrack_mut(row)
+            .unwrap()
+            .notes
+            .push(Note::new(7., 72, 4., 100, 0.));
+        let add = plan(&s, row).unwrap();
+        assert_eq!(add.changes().len(), 2);
+        add.verify(&b).unwrap();
+        assert!(add.verify(&a).is_err());
+        let (mut s, row) = setup(b.clone(), 1);
+        s.subtrack_mut(row).unwrap().notes.clear();
+        let delete = plan(&s, row).unwrap();
+        assert!(delete.changes().values().all(|c| c.after.is_none()));
+        delete.verify(&a).unwrap();
+        assert!(delete.verify(&b).is_err());
+
+        let (mut s, row) = setup(Snapshot::from_json(PAN).unwrap(), 2);
+        let notes = &mut s
+            .device_mut(row.device)
+            .unwrap()
+            .pattern_mut(5)
+            .unwrap()
+            .track_mut(7)
+            .unwrap()
+            .notes;
+        let n = notes.iter_mut().find(|n| n.step == 2.).unwrap();
+        n.micro = 5. / 120.;
+        plan(&s, row)
+            .unwrap()
+            .verify(&Snapshot::from_json(MICRO).unwrap())
+            .unwrap();
+        let notes = &mut s
+            .device_mut(row.device)
+            .unwrap()
+            .pattern_mut(5)
+            .unwrap()
+            .track_mut(7)
+            .unwrap()
+            .notes;
+        notes.iter_mut().find(|n| n.step == 2.).unwrap().step = 9.;
+        assert!(plan(&s, row).is_err());
+    }
+
+    #[test]
+    fn shared_tick_survives_batch_with_new_event_and_sparse_ids() {
+        let (mut s, row) = setup(Snapshot::from_json(S8).unwrap(), 1);
+        let sub = |i| LaneAddress {
+            lane: LaneKind::Subtrack(i),
+            ..row
+        };
+        // Delete 17, keep sibling 8, move 20 onto that tick. Add on step 256.
+        s.subtrack_mut(sub(3))
+            .unwrap()
+            .notes
+            .retain(|n| n.step != 128.);
+        s.subtrack_mut(sub(6)).unwrap().notes[0].step = 128.;
+        let notes = &mut s.subtrack_mut(row).unwrap().notes;
+        notes.insert(0, Note::new(255., 72, 3.5, 64, 0.));
+        notes[1].reissue_id();
+        let p = plan(&s, row).unwrap();
+        let root = "/project/data/sequences/00023/data";
+        let value = |suffix: &str| p.changes()[&format!("{root}/{suffix}")].after.as_deref();
+        assert_eq!(value("ticks/0000015360"), Some([2, 2, 8, 20].as_slice()));
+        assert_eq!(value("ticks/0000000720"), Some([2, 0].as_slice()));
+        assert_eq!(value("ticks/0000030600"), Some([2, 2, 19, 22].as_slice()));
+        assert_eq!(value("events/0000000017"), None);
+        assert!(!p
+            .changes()
+            .contains_key(&format!("{root}/events/0000000021")));
+        let mut data = p.source().records().clone();
+        for (key, c) in p.changes() {
+            match &c.after {
+                None => {
+                    data.remove(key);
+                }
+                Some(v) => {
+                    data.insert(key.clone(), v.clone());
+                }
+            }
+        }
+        let out = Snapshot::from_records(
+            data.into_iter()
+                .map(|(key, v)| RawRecord {
+                    key,
+                    value_hex: v.iter().map(|x| format!("{x:02x}")).collect(),
+                })
+                .collect(),
+        )
+        .unwrap();
+        p.verify(&out).unwrap();
+        let (roundtrip, row) = setup(out, 1);
+        let moved = &roundtrip
+            .lane(LaneAddress {
+                lane: LaneKind::Subtrack(6),
+                ..row
+            })
+            .unwrap()
+            .notes
+            .unwrap()[0];
+        assert_eq!(moved.step, 128.);
+        assert_eq!(moved.source.as_ref().unwrap().event.group, Some(128));
+        let added = roundtrip
+            .lane(row)
+            .unwrap()
+            .notes
+            .unwrap()
+            .iter()
+            .find(|n| n.step == 255.)
+            .unwrap();
+        assert_eq!((added.pitch, added.len, added.velocity), (72, 3.5, 64));
+    }
+
+    #[test]
+    fn reject_collisions_invalid_timing_and_dangling_references() {
+        for (step, pitch, micro) in [
+            (7., 72, 0.),
+            (3., 71, 0.),
+            (256., 72, 0.),
+            (0., 72, -0.25),
+            (1., 72, 0.001),
+        ] {
+            let (mut s, row) = setup(Snapshot::from_json(S8).unwrap(), 1);
+            s.subtrack_mut(row)
+                .unwrap()
+                .notes
+                .push(Note::new(step, pitch, 4., 100, micro));
+            assert!(plan(&s, row).is_err());
+        }
+        let mut data: Vec<RawRecord> = serde_json::from_str(S8).unwrap();
+        data.iter_mut()
+            .find(|r| r.key.ends_with("/ticks/0000000840"))
+            .unwrap()
+            .value_hex = "02017f".into();
+        let (mut s, row) = setup(Snapshot::from_records(data).unwrap(), 1);
+        s.subtrack_mut(row)
+            .unwrap()
+            .notes
+            .push(Note::new(3., 72, 4., 100, 0.));
+        assert!(plan(&s, row).unwrap_err().contains("absent event"));
     }
 }

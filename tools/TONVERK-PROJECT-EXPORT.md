@@ -8,16 +8,34 @@ private temporary directory and removes it after verification.
 
 `ProjectPlan` compares selected slots with the immutable ProjectV19 import.
 It uses the original pattern IDs even when import assigned different DRS
-slots. Select patterns from one source only. The writer supports these edits
-to existing, explicitly pitched notes without native modifiers.
+slots. Select patterns from one source only. On recognized Subtracks,
+Single Player and Multi Player tracks the offline writer supports the following.
 
+- Add a new note with explicit pitch, delete a note or move it within the
+  same native sequence. Drum pitches must match the destination subtrack.
 - Change velocity to a measured value of 1, 63–66, 72, 86–88, 100 or 127.
 - Change length to 1–30,720 whole ticks at 120 ticks per step.
-- Change pitch on recognized Single Player and Multi Player tracks.
-  Drum notes must stay on the same subtrack.
+- Change pitch or place a note off-grid by an exact number of ticks within
+  its step. The resulting schedule must stay inside the loop.
 
-Adding, deleting or moving notes, editing automation, and changing pattern
-or track settings reject the batch. Studio routing, mutes and solos stay local.
+The planner matches surviving notes by native sequence and event ID.
+It preserves unchanged overrides, including alternate velocity encodings.
+New notes use sequence defaults where they match. New IDs start above the
+largest event or event modifier ID in the original sequence. Moving a note
+keeps its ID and updates both the event and its tick references. The group
+follows a whole-step move. Microtiming keeps the original step group.
+
+For a move, an emptied tick retains the observed empty list `0200`. For a
+deletion, the writer removes the tick record if the last reference goes away.
+The latter policy reverses a captured addition. We have no independent
+hardware capture of a delete. Unchanged sibling references retain their order.
+
+The writer rejects duplicate native sources, collisions at the same pitch and
+tick, broken references, unsupported timing, implicit pitches in a sequence
+being restructured, and edits to modifiers, automation or track settings.
+Within-group timing edits can preserve an existing group lock, as in 18 → 19.
+Studio routing, mutes and solos stay local.
+
 The writer checks the entire source against the import, applies one RocksDB
 batch to a private copy, and checks every record after staging and again
 after copying to a new folder. It preserves unknown records and asset
@@ -27,7 +45,7 @@ Run from the repository root with the private OS 1.5.1 archives present and
 `DRS_TONVERK_PYTHON` set to the [pinned reader](TONVERK-PROJECT-READER.md).
 
 ```sh
-cargo test -p digi_core project_plan_covers
+cargo test -p digi_core tonverk_export
 cargo test -p digi_roll_studio --lib tonverk_disk::tests::p5_ -- --ignored --nocapture
 ```
 
@@ -36,11 +54,36 @@ cargo test -p digi_roll_studio --lib tonverk_disk::tests::p5_ -- --ignored --noc
 | Decode 33 | 34, 35 and 36 after one, two and three velocity edits | 4,273 |
 | 07-velocity | 08-duration after changing length to 10 steps | 3,003 |
 | 12-single-player | 13-pitch after changing pitch to MIDI 72 | 4,241 |
+| 18-note-pan | 19-microtiming after moving event 20 from tick 240 to 245 | 4,248 |
+| 29-child7 | 30-child8 after adding S8 step 8 | 4,272 |
+| 30-child8 | 29-child7 after removing S8 step 8 | 4,270 |
 
-All five comparisons passed. The writer kept the source subtrack selection
-for 35 and 36 and the original parameter page for 13. All other records
-matched the hardware saves. The multi-pattern test also checks two remapped
-slots together. Hardware loading and playback of these outputs remain untested.
+All eight comparisons passed. The writer kept the source subtrack selection
+for 35, 36, 29 and 30 and the original parameter page for 13. All other
+records matched the hardware saves.
+
+A ninth native copy combined deletion, movement and insertion in one batch
+on Decode 30. The writer removed events 17 and 21, moved event 20 to step
+129 alongside 8, and added 22 on step 256 alongside 19. Reimport confirmed
+the note positions, length and velocity. The original project stayed intact.
+Separate fixture tests cover two remapped patterns and malformed tick lists.
+Hardware loading and playback of these outputs remain untested.
+
+### Continuing offline
+
+Start with `crates/core/src/tonverk_export/project/sequence.rs` for note
+matching and tick changes. The compact encoders and reference validation
+live in `crates/protocol/src/tonverk_project.rs`. The test-only entry point
+is `crates/app/src/ui/tonverk_disk/project.rs` with the private RocksDB
+operation in `tools/tonverk_stage.py`. Native tests use the local
+`tonverk-controlled-captures-20261211` and `tonverk-controlled-captures-20261212`
+archives and the earlier P5 copies under `local/`.
+
+Next, exercise real editor operations through save, reopen and native reimport.
+Include copy/paste where two Studio notes cite one original event, currently
+rejected as ambiguous. Cover sparse IDs after a second export and test swaps
+and collisions on pitched tracks. Keep Setup OUT disabled and all database
+writes in disposable local storage.
 
 ## Original fixed trials
 

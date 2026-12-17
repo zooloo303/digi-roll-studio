@@ -221,16 +221,27 @@ fn p5_exports_a_new_project_matching_independent_hardware_saves() {
 
 #[test]
 #[ignore = "requires the private OS 1.5.1 captures and DRS_TONVERK_PYTHON"]
-fn p5_matches_pitch_and_length_saves() {
+fn p5_matches_controlled_edits_and_reverses_a_note_addition() {
     use digi_core::{
         device::TONVERK, tonverk_export::ProjectPlan, tonverk_import::Preview, Device, LaneAddress,
         LaneKind, PatternRef, Session,
     };
-    let archive = Path::new("../../local/tonverk-controlled-captures-20261211");
-    for (from, to, id) in [
-        ("07-velocity", "08-duration", 1),
-        ("12-single-player", "13-pitch", 2),
+    for (day, from, to, id, ui_key) in [
+        (11, "07-velocity", "08-duration", 1, ""),
+        (
+            11,
+            "12-single-player",
+            "13-pitch",
+            2,
+            "parameter_page/data/tag",
+        ),
+        (12, "18-note-pan", "19-microtiming", 2, ""),
+        (12, "29-child7", "30-child8", 1, "subtracks/00007"),
+        (12, "30-child8", "29-child7", 1, "subtracks/00007"),
     ] {
+        let archive = PathBuf::from(format!(
+            "../../local/tonverk-controlled-captures-202612{day}"
+        ));
         let temp = tempfile::tempdir().unwrap();
         let folder = temp.path().join("Original");
         fs::create_dir(&folder).unwrap();
@@ -251,24 +262,39 @@ fn p5_matches_pitch_and_length_saves() {
         preview
             .apply(&mut session, device, &[(id, pattern)].into())
             .unwrap();
-        if id == 1 {
-            let addr = LaneAddress {
-                device,
-                pattern,
-                parent: 7,
-                lane: LaneKind::Subtrack(0),
-            };
-            session.subtrack_mut(addr).unwrap().notes[0].len = 10.;
-        } else {
-            session
-                .device_mut(device)
+        let child = |index| LaneAddress {
+            device,
+            pattern,
+            parent: 7,
+            lane: LaneKind::Subtrack(index),
+        };
+        match from {
+            "07-velocity" => session.subtrack_mut(child(0)).unwrap().notes[0].len = 10.,
+            "29-child7" => session
+                .subtrack_mut(child(7))
                 .unwrap()
-                .pattern_mut(0)
-                .unwrap()
-                .track_mut(7)
-                .unwrap()
-                .notes[0]
-                .pitch = 72;
+                .notes
+                .push(digi_core::Note::new(7., 72, 4., 100, 0.)),
+            "30-child8" => {
+                let notes = &mut session.subtrack_mut(child(7)).unwrap().notes;
+                assert_eq!(notes.len(), 1);
+                notes.clear();
+            }
+            _ => {
+                let notes = &mut session
+                    .device_mut(device)
+                    .unwrap()
+                    .pattern_mut(0)
+                    .unwrap()
+                    .track_mut(7)
+                    .unwrap()
+                    .notes;
+                if from == "12-single-player" {
+                    notes[0].pitch = 72;
+                } else {
+                    notes.iter_mut().find(|n| n.step == 2.).unwrap().micro = 5. / 120.;
+                }
+            }
         }
         let plan = ProjectPlan::new(&session, device, &[pattern]).unwrap();
         let result = project::export_local(&temp, &plan, "Edited").unwrap();
@@ -278,8 +304,8 @@ fn p5_matches_pitch_and_length_saves() {
                 .unwrap();
         assert_eq!(output.records().len(), expected.records().len());
         for (key, bytes) in expected.records() {
-            // Save 13 also switched the front panel from Source to Trig.
-            let wanted = if key == "/project/data/ui_settings/data/parameter_page/data/tag" {
+            // Preserve the source page or subtrack during offline edits.
+            let wanted = if *key == format!("/project/data/ui_settings/data/{ui_key}") {
                 &original.records()[key]
             } else {
                 bytes
@@ -287,6 +313,50 @@ fn p5_matches_pitch_and_length_saves() {
             assert_eq!(output.records().get(key), Some(wanted), "{to}: {key}");
         }
         println!("{to}: {} records verified", output.records().len());
+        if from == "30-child8" {
+            // Use the same original. Remove a sibling at step 129, move
+            // another note there, and add a new note at the loop boundary.
+            session
+                .subtrack_mut(child(3))
+                .unwrap()
+                .notes
+                .retain(|n| n.step != 128.);
+            session.subtrack_mut(child(6)).unwrap().notes[0].step = 128.;
+            session
+                .subtrack_mut(child(7))
+                .unwrap()
+                .notes
+                .push(digi_core::Note::new(255., 72, 3.5, 64, 0.));
+            let plan = ProjectPlan::new(&session, device, &[pattern]).unwrap();
+            let dest = project::export_local(&temp, &plan, "Mixed").unwrap();
+            let result = tonverk_project::read_snapshot(&dest).unwrap();
+            let seq = result.checked_sequence(23).unwrap();
+            let at = |tick| {
+                seq.ticks
+                    .iter()
+                    .find(|t| t.position_ticks == tick)
+                    .unwrap()
+                    .event_ids
+                    .as_deref()
+                    .unwrap()
+            };
+            assert_eq!(at(15360), [8, 20]);
+            assert_eq!(at(30600), [19, 22]);
+            let readback = Preview::new("Mixed", Arc::new(result)).unwrap();
+            let lanes = readback.patterns()[&id]
+                .pattern
+                .track(7)
+                .unwrap()
+                .children()
+                .unwrap();
+            assert!(lanes[3].notes.is_empty());
+            assert_eq!(lanes[6].notes[0].step, 128.);
+            assert_eq!(lanes[7].notes.len(), 1);
+            let note = &lanes[7].notes[0];
+            assert_eq!((note.step, note.len, note.velocity), (255., 3.5, 64));
+            assert!(tonverk_project::read_snapshot(&folder).unwrap() == *original);
+            println!("Mixed batch reimported successfully");
+        }
     }
 }
 

@@ -1,10 +1,8 @@
-//! Derive a closed set of event replacements from the immutable import. No
+//! Derive a closed set of event and tick edits from the immutable import. No
 //! device path or record value is accepted from the editable pattern itself.
-use crate::{
-    device::TONVERK, tonverk_import::Preview, DeviceId, Note, Pattern, PatternRef, Session,
-    TonverkMachine,
-};
-use digi_protocol::tonverk_project::{edit_note, Snapshot};
+use crate::{device::TONVERK, tonverk_import::Preview, DeviceId, Pattern, PatternRef, Session};
+use digi_protocol::tonverk_project::Snapshot;
+mod sequence;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -13,8 +11,8 @@ use std::{
 #[derive(Debug, serde::Serialize)]
 pub struct Change {
     pub key: String,
-    pub before: Vec<u8>,
-    pub after: Vec<u8>,
+    pub before: Option<Vec<u8>>,
+    pub after: Option<Vec<u8>>,
 }
 
 #[derive(Debug)]
@@ -22,6 +20,7 @@ pub struct ProjectPlan {
     project: String,
     source: Arc<Snapshot>,
     changes: BTreeMap<String, Change>,
+    structural: BTreeSet<u32>,
     patterns: Vec<(PatternRef, u32, usize)>,
 }
 
@@ -66,6 +65,7 @@ impl ProjectPlan {
             project: origin.project.clone(),
             source,
             changes: BTreeMap::new(),
+            structural: BTreeSet::new(),
             patterns: vec![],
         };
         let mut selected = BTreeSet::new();
@@ -111,14 +111,9 @@ impl ProjectPlan {
             track.mute = base.mute;
             track.solo = base.solo;
             track.ghost_hidden = base.ghost_hidden;
-            let pitched = base.tonverk.as_ref().is_some_and(|tv| {
-                matches!(
-                    tv.machine,
-                    TonverkMachine::SinglePlayer | TonverkMachine::MultiPlayer { .. }
-                )
-            });
-            self.lane(&base.notes, &mut track.notes, pitched, false)
+            self.sequence(base, track)
                 .map_err(|e| format!("T{} · {e}", i + 1))?;
+            track.notes.clone_from(&base.notes);
             if let (Some(old), Some(new)) = (
                 base.children(),
                 track
@@ -126,12 +121,11 @@ impl ProjectPlan {
                     .as_deref_mut()
                     .and_then(|tv| tv.children_mut()),
             ) {
-                for (j, (a, b)) in old.iter().zip(new).enumerate() {
+                for (a, b) in old.iter().zip(new) {
                     let b = Arc::make_mut(b);
                     b.mute = a.mute;
                     b.solo = a.solo;
-                    self.lane(&a.notes, &mut b.notes, false, true)
-                        .map_err(|e| format!("T{} S{} · {e}", i + 1, j + 1))?;
+                    b.notes.clone_from(&a.notes);
                 }
             }
         }
@@ -141,89 +135,41 @@ impl ProjectPlan {
         Ok(())
     }
 
-    fn lane(
-        &mut self,
-        base: &[Note],
-        edited: &mut [Note],
-        pitched: bool,
-        child: bool,
-    ) -> Result<(), String> {
-        if base.len() != edited.len() {
-            return Err("Added or deleted notes are unsupported.".into());
+    fn change(&mut self, key: String, after: Option<Vec<u8>>) -> Result<(), String> {
+        let before = self.source.records().get(&key).cloned();
+        if before == after {
+            return Ok(());
         }
-        for (a, b) in base.iter().zip(edited) {
-            b.id = a.id;
-            if a == b {
-                continue;
-            }
-            let src = a.source.as_ref().ok_or("Missing note source.")?;
-            let event = &src.event;
-            if a.source != b.source
-                || src.explicit_pitch != Some(a.pitch)
-                || event.event_modifier_id.is_some()
-                || event.group_modifier.is_some()
-                || !(pitched || child)
-            {
-                return Err(
-                    "Unknown machine, modified source or native modifiers on this note.".into(),
-                );
-            }
-            if child && b.pitch != a.pitch {
-                return Err("Moving between subtracks is unsupported.".into());
-            }
-            let key = format!(
-                "/project/data/sequences/{:05}/data/events/{:010}",
-                event.sequence_id, event.event_id
-            );
-            let before = self
-                .source
-                .records()
-                .get(&key)
-                .ok_or("Missing source event.")?
-                .clone();
-            let velocity = if b.velocity == a.velocity {
-                src.velocity_raw
-            } else {
-                Some(measured_velocity(b.velocity, &key, &before)?)
-            };
-            let duration = if b.len == a.len {
-                src.duration_ticks
-            } else {
-                let ticks = (b.len * 120.).round();
-                if !(1.0..=30720.).contains(&ticks) || (ticks / 120. - b.len).abs() > 1e-10 {
-                    return Err("Length must be an exact number of Tonverk ticks.".into());
-                }
-                Some(ticks as u32)
-            };
-            let after = edit_note(&before, b.pitch, duration, velocity)?;
-            b.len = a.len;
-            b.pitch = a.pitch;
-            b.velocity = a.velocity;
-            if a != b {
-                return Err("Timing, conditions and trigger changes are unsupported.".into());
-            }
-            if before == after
-                || self
-                    .changes
-                    .insert(key.clone(), Change { key, before, after })
-                    .is_some()
-            {
-                return Err("Ambiguous note replacement.".into());
-            }
+        if self
+            .changes
+            .insert(key.clone(), Change { key, before, after })
+            .is_some()
+        {
+            return Err("Multiple edits target one native record.".into());
         }
         Ok(())
     }
 
     /// Compare the complete key set, including opaque records and skipped patterns.
     pub fn verify(&self, output: &Snapshot) -> Result<(), String> {
-        if self.source.records().len() != output.records().len() {
+        let mut count = self.source.records().len();
+        for (key, c) in &self.changes {
+            count += usize::from(c.before.is_none());
+            count -= usize::from(c.after.is_none());
+            if output.records().get(key) != c.after.as_ref() {
+                return Err(format!("Project verification failed at {key}"));
+            }
+        }
+        if count != output.records().len() {
             return Err("Project record count changed.".into());
         }
         for (k, v) in self.source.records() {
-            let expected = self.changes.get(k).map_or(v, |c| &c.after);
-            if output.records().get(k) != Some(expected) {
+            if !self.changes.contains_key(k) && output.records().get(k) != Some(v) {
                 return Err(format!("Project verification failed at {k}"));
             }
+        }
+        for &id in &self.structural {
+            output.checked_sequence(id)?;
         }
         Ok(())
     }

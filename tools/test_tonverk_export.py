@@ -199,6 +199,23 @@ class ExportTests(unittest.TestCase):
         db.write.assert_called_once_with(batch.return_value)
         db.flush.assert_called_once_with(wait=True)
 
+    def test_insert_and_delete_require_correct_preimages_and_readback(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        db, batch = Mock(), Mock()
+        targets = [SimpleNamespace(key="old", original=b"note", event=1),
+                   SimpleNamespace(key="new", original=None, event=2)]
+        edits = {"old": None, "new": b"new note"}
+        db.get.side_effect = [b"note", b"already here"]
+        with self.assertRaisesRegex(ValueError, "Stale event 2"):
+            export.apply_batch(db, targets, edits, batch)
+        db.write.assert_not_called()
+        db.get.side_effect = [b"note", None, None, b"new note"]
+        export.apply_batch(db, targets, edits, batch)
+        batch.return_value.delete.assert_called_once_with(b"old")
+        batch.return_value.put.assert_called_once_with(b"new", b"new note")
+        db.write.assert_called_once_with(batch.return_value)
+
     def test_v063_reference_checks_all_three_captures_before_reading(self):
         folder = self.root / "snapshots" / export.V063_NAME
         folder.mkdir(parents=True)

@@ -1,7 +1,7 @@
 # Tonverk checkpoint — 2026-12-17
 
-**P5 passed hardware Save As and separate reload for three simultaneous
-velocity edits across S3 and S5.**
+**P5 now adds, deletes and moves notes offline. Setup OUT remains disabled.**
+Hardware Save As and reload have passed for the earlier velocity trials only.
 The operator reported that [auditioning in Multi Player 0.6.1.22](#audition-in-build-22)
 worked well. [Build 24](#build-24) separates pattern and instrument transfers on `codex/tonverk-multi-player`.
 The installed app is unchanged.
@@ -12,8 +12,32 @@ The installed app is unchanged.
 | P2 — saved-project import | ProjectV19 import is read-only. All 44 private saves passed the archive test. Unknown records survive. Some machine selectors, modifiers and pitch semantics remain unresolved. |
 | P3 — editors and MIDI | [Live checks](#p3-live-validation--december-14) passed for playback, mutes, solo, LUMI recording and page tracking. User confirmed Undo/Redo in Steps 19 and track clearing in Steps 20. |
 | P4 — Kit Builder | [Diagnostic kits](#hardware-evidence-and-limits) loaded and round-tripped on OS 1.5.1. All eight slots, the measured layer boundaries and five variation modes were heard. |
-| P5 — native project export | Exact copy, zero-edit writer, two S3 edits and one S5 edit verified through Save As on OS 1.5.1. The three individual edits and one three-trig batch survived separate reloads. |
+| P5 — native project export | Exact copy, zero-edit writer, two S3 edits and one S5 edit verified through Save As on OS 1.5.1. The three individual edits and one three-trig batch survived separate reloads. Note insertion, deletion, movement, pitch and length have offline coverage. |
 | P6 — live integration | Live pattern fetch, write and automatic sound assignment remain unverified. |
+
+## Offline P5 handoff after build 24
+
+Continue on `codex/tonverk-multi-player`. Build 24 and its test-only
+expression writer are checkpointed at `2fd158b`. No new app build is
+needed for the subsequent offline writer work. Keep Setup OUT disabled
+and use disposable local project copies.
+
+The [writer tests and next steps](tools/TONVERK-PROJECT-EXPORT.md#studio-pattern-edits)
+cover eight comparisons with hardware saves and one mixed batch that
+reimported successfully. Decode 29 → 30 verifies adding a note. The reverse
+comparison checks deletion. Decode 18 → 19 verifies microtiming under a PAN
+lock. Whole-step moves, deletion and event ID allocation still need independent
+device evidence. No card writes or hardware tests were performed this session.
+
+Verification passed for 2,476 workspace tests, 18 Python tests, workspace
+Clippy with warnings denied, all nine disk tests including the offline writer,
+and the 44-save import archive.
+
+Next, test actual editor commands through session save/reopen and native
+reimport. Resolve duplicate provenance on copied notes and exercise pitched
+chords, swaps and a second export after deleting a nonfinal event. Preserve
+the original and all unrelated records. The [December 16 hardware trials](#p5-handoff--native-saved-project-export)
+remain a separate checkpoint.
 
 ## Build 24
 

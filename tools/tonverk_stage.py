@@ -16,7 +16,10 @@ def apply_batch(db, targets, replacements, batch_type):
         return
     batch = batch_type(raw_mode=True)
     for key, value in replacements.items():
-        batch.put(key.encode(), value)
+        if value is None:
+            batch.delete(key.encode())
+        else:
+            batch.put(key.encode(), value)
     db.write(batch)
     db.flush(wait=True)
     for key, value in replacements.items():
@@ -72,11 +75,17 @@ def studio_batch():
         raise ValueError("Empty plan")
     targets, replacements = [], {}
     for key, change in changes.items():
-        if key != change["key"] or not re.fullmatch(r"/project/data/sequences/[0-9]{5}/data/events/[0-9]{10}", key):
-            raise ValueError("Invalid event key")
-        before, after = bytes(change["before"]), bytes(change["after"])
-        if before == after or any(not v.startswith(b"\x02\x02") or len(v) > 32 for v in (before, after)):
-            raise ValueError("Invalid event replacement")
+        match = re.fullmatch(r"/project/data/sequences/[0-9]{5}/data/(events|ticks)/[0-9]{10}", key)
+        if key != change["key"] or not match:
+            raise ValueError("Invalid sequence key")
+        before, after = (None if change[field] is None else bytes(change[field])
+                         for field in ("before", "after"))
+        event = match[1] == "events"
+        prefix = b"\x02\x02" if event else b"\x02"
+        limit = 32 if event else 4 * 1024 * 1024
+        if before == after or any(not v.startswith(prefix) or len(v) > limit
+                                  for v in (before, after) if v is not None):
+            raise ValueError("Invalid sequence edit")
         targets.append(SimpleNamespace(key=key, original=before, event=int(key.split("/")[-1])))
         replacements[key] = after
     write_private(private, scratch / "logs", targets, replacements)

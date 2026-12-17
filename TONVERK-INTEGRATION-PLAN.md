@@ -14,7 +14,11 @@ import, 256-step editing, parent-scoped Drum Steps and addressed MIDI playback
 and recording. [P3 live validation](TONVERK-STATUS.md#p3-live-validation--december-14)
 records the hardware checks and acceptance of Steps 19 and 20.
 The [P5 handoff](TONVERK-STATUS.md#p5-handoff--native-saved-project-export)
-covers hardware reloads of three single-trig edits and a three-trig batch. Live pattern access remains unresolved.
+covers hardware reloads of three single-trig edits and a three-trig batch.
+The [offline P5 writer](tools/TONVERK-PROJECT-EXPORT.md#studio-pattern-edits)
+now handles note insertion, deletion, movement and expression changes in copied
+projects. Build 24 keeps project OUT disabled. Kit Builder owns instrument
+transfers. Live pattern access remains unresolved.
 
 The [Multi Player editor](TONVERK-MULTISAMPLE-PLAN.md#using-the-editor)
 is available in Kit Builder on `codex/tonverk-multi-player`. Buzzard loaded

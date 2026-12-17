@@ -1,4 +1,4 @@
-//! Read-only inspection of extracted Tonverk ProjectV19 key/value records.
+//! Inspection and offline encoding of extracted Tonverk ProjectV19 records.
 //!
 //! Evidence: the OS 1.5.1 capture described in TONVERK-PROJECT-IMPORT-NOTES.md.
 //! This is an observed subset, not a native database reader or editable DRS
@@ -305,6 +305,36 @@ impl Snapshot {
             return None;
         }
         Some(value)
+    }
+
+    /// Structural edits require a complete, unambiguous event/tick graph.
+    /// Ordinary inspection remains lossless even when a graph fails this check.
+    pub fn checked_sequence(&self, id: u32) -> Result<SequenceInfo, String> {
+        let mut diagnostics = Vec::new();
+        let seq = self.sequence(id, &mut diagnostics);
+        if let Some(d) = diagnostics.first() {
+            return Err(format!("{} at {}", d.message, d.key));
+        }
+        let root = format!("{BASE}/sequences/{id:05}/data/");
+        for (name, count) in [
+            ("events", seq.events.len()),
+            ("ticks", seq.ticks.len()),
+            ("event_modifiers", seq.event_modifier_ids.len()),
+            ("group_modifiers", seq.group_modifier_ids.len()),
+            ("pitch_modifiers", 0),
+            ("tick_modifiers", 0),
+        ] {
+            let prefix = format!("{root}{name}/");
+            let actual = self
+                .records
+                .range(prefix.clone()..)
+                .take_while(|(k, _)| k.starts_with(&prefix))
+                .count();
+            if actual != count {
+                return Err(format!("Unresolved sequence records in {name}"));
+            }
+        }
+        Ok(seq)
     }
 
     fn sequence(&self, id: u32, diagnostics: &mut Vec<Diagnostic>) -> SequenceInfo {
@@ -828,45 +858,58 @@ fn compact_track(data: &[u8]) -> Option<(u16, f32)> {
     Some((u16::from(data[65]), speed))
 }
 
-/// Replace expression on one fully decoded compact note. Preserve the original
-/// group and schedule bytes. Tick lists and event identities never change.
-pub fn edit_note(
-    original: &[u8],
+fn put_uint(out: &mut Vec<u8>, mut n: u32) {
+    while n >= 128 {
+        out.push((n as u8 & 127) | 128);
+        n >>= 7;
+    }
+    out.push(n as u8);
+}
+
+/// Preserve the order of siblings sharing a tick. An empty list is valid.
+pub fn encode_tick(ids: &[u32]) -> Result<Vec<u8>, &'static str> {
+    let mut out = vec![2];
+    put_uint(
+        &mut out,
+        ids.len()
+            .try_into()
+            .map_err(|_| "Too many tick references")?,
+    );
+    for &id in ids {
+        put_uint(&mut out, id);
+    }
+    if compact_tick(&out)? != ids {
+        return Err("Compact tick failed readback");
+    }
+    Ok(out)
+}
+
+/// Canonical ProjectV19 note with explicit pitch. Group and schedule are
+/// independent, e.g. a microtimed note keeps its original step group.
+pub fn encode_note(
     pitch: u8,
     duration: Option<u32>,
     velocity: Option<u8>,
+    group: Option<u32>,
+    schedule: u32,
 ) -> Result<Vec<u8>, &'static str> {
-    let event = compact_event(original)?;
-    if !matches!(
-        event.shape,
-        EventShape::NoteCandidate {
-            explicit_pitch: Some(_),
-            ..
-        }
-    ) || pitch > 127
-        || duration.is_some_and(|d| !(1..=30720).contains(&d))
-    {
+    if pitch > 127 || duration.is_some_and(|d| !(1..=30720).contains(&d)) {
         return Err("Unsupported note encoding or duration");
     }
-    let mut cursor = Cursor::new(original)?;
-    cursor.byte()?;
-    cursor.optional(Cursor::uint)?;
-    cursor.optional(Cursor::byte)?;
-    cursor.optional(Cursor::byte)?;
     let mut encoded = vec![2, 2, u8::from(duration.is_some())];
-    if let Some(mut n) = duration {
-        while n >= 128 {
-            encoded.push((n as u8 & 127) | 128);
-            n >>= 7;
-        }
-        encoded.push(n as u8);
+    if let Some(n) = duration {
+        put_uint(&mut encoded, n);
     }
     encoded.extend([1, pitch, u8::from(velocity.is_some())]);
     encoded.extend(velocity);
-    encoded.extend_from_slice(&original[cursor.pos..]);
+    encoded.push(u8::from(group.is_some()));
+    if let Some(g) = group {
+        put_uint(&mut encoded, g);
+    }
+    put_uint(&mut encoded, schedule);
     let after = compact_event(&encoded)?;
-    if after.group_candidate != event.group_candidate
-        || after.schedule_ticks != event.schedule_ticks
+    if after.group_candidate != group
+        || after.schedule_ticks != schedule
         || !matches!(after.shape, EventShape::NoteCandidate { duration_ticks, explicit_pitch, velocity_raw }
             if duration_ticks == duration && explicit_pitch == Some(pitch) && velocity_raw == velocity)
     {
