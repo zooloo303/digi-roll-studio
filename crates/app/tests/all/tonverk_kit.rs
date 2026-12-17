@@ -274,3 +274,166 @@ fn tonverk_workspace_renders_without_devices_and_keeps_drafts_stable() {
         }
     }
 }
+
+mod multisample {
+    use super::*;
+    use digi_roll_studio::ui::tonverk_multi::Source;
+
+    const SINGLE: &str =
+        "<region> sample=..\\My Keys.wav lokey=0 hikey=127 pitch_keycenter=60 end=32";
+
+    fn fixture(temp: &Temp, text: &str) -> PathBuf {
+        let presets = temp.0.join("presets");
+        fs::create_dir(&presets).unwrap();
+        let path = presets.join("Keys.sfz");
+        fs::write(&path, text).unwrap();
+        path
+    }
+
+    #[test]
+    fn portable_export_passes_through_48k_and_refuses_overwrite_or_changed_sfz() {
+        let temp = Temp::new();
+        let path = fixture(&temp, SINGLE);
+        let original = wave(1, 16);
+        fs::write(temp.0.join("My Keys.wav"), &original).unwrap();
+        let source = Source::open(&temp.0, &path).unwrap();
+        let out = temp.0.join("output");
+        assert_eq!(source.export("Keys", &out).unwrap()["converted"], 0);
+        assert!(source.export("Keys", &out).is_err());
+        let native = Instrument::parse(
+            &fs::read_to_string(out.join("Keys.elmulti")).unwrap(),
+            InstrumentKind::Multi,
+        )
+        .unwrap();
+        let slot = &native.key_zones[0].velocity_layers[0].sample_slots[0];
+        assert_eq!(fs::read(out.join(&slot.sample)).unwrap(), original);
+        fs::write(path, "changed").unwrap();
+        let second = temp.0.join("second");
+        assert!(source
+            .export("Keys", &second)
+            .unwrap_err()
+            .contains("SFZ changed"));
+        assert!(!second.exists());
+    }
+
+    #[test]
+    fn failed_second_asset_removes_partial_output_and_leaves_source_intact() {
+        let temp = Temp::new();
+        let path = fixture(
+            &temp,
+            &format!(
+                "{}\n<region> sample=..\\Other.wav lokey=61 hikey=127 pitch_keycenter=61 end=33",
+                SINGLE.replace("hikey=127", "hikey=60")
+            ),
+        );
+        let first = temp.0.join("My Keys.wav");
+        fs::write(&first, wave(2, 24)).unwrap();
+        let source = Source::open(&temp.0, &path).unwrap();
+        let out = temp.0.join("output");
+        assert!(source.export("Keys", &out).is_err());
+        assert!(!out.exists());
+        fs::write(temp.0.join("Other.wav"), wave(1, 16)).unwrap();
+        assert!(source.export("Keys", &out).unwrap_err().contains("end 33"));
+        assert!(!out.exists());
+        assert_eq!(fs::read(first).unwrap(), wave(2, 24));
+    }
+
+    #[test]
+    fn reject_escaping_relative_and_symlink_paths() {
+        let temp = Temp::new();
+        let path = fixture(&temp, SINGLE);
+        let out = temp.0.join("output");
+        fs::write(temp.0.join("My Keys.wav"), wave(1, 16)).unwrap();
+        let root = path.parent().unwrap();
+        let source = Source::open(root, &path).unwrap();
+        assert!(source
+            .export("Keys", &out)
+            .unwrap_err()
+            .contains("inside the library"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(temp.0.join("My Keys.wav"), root.join("link.wav")).unwrap();
+            fs::write(&path, SINGLE.replace("..\\My Keys.wav", "link.wav")).unwrap();
+            let source = Source::open(root, &path).unwrap();
+            assert!(source
+                .export("Keys", &out)
+                .unwrap_err()
+                .contains("inside the library"));
+        }
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn mono_pcm16_resampling_pads_odd_data_and_rejects_clipping() {
+        let temp = Temp::new();
+        let path = fixture(&temp, SINGLE);
+        let mut wav = wave(1, 16);
+        wav[24..28].copy_from_slice(&44100u32.to_le_bytes());
+        wav[28..32].copy_from_slice(&88200u32.to_le_bytes());
+        wav[44..].fill(0);
+        wav[44..46].copy_from_slice(&(-2048i16).to_le_bytes());
+        let input = temp.0.join("My Keys.wav");
+        fs::write(&input, &wav).unwrap();
+        let out = temp.0.join("output");
+        let source = Source::open(&temp.0, &path).unwrap();
+        source.export("Keys", &out).unwrap();
+        let target = out.join("Key-060.wav");
+        let info = inspect_wave(&target).unwrap();
+        assert_eq!((info.frames, info.channels, info.bits), (35, 1, 24));
+        let bytes = fs::read(target).unwrap();
+        assert_eq!(bytes.len(), 44 + 35 * 3 + 1);
+        assert_eq!(&bytes[44..47], &[0, 0, 248]);
+        for sample in wav[44..].chunks_exact_mut(2) {
+            sample.copy_from_slice(&i16::MAX.to_le_bytes());
+        }
+        fs::write(&input, &wav).unwrap();
+        let second = temp.0.join("second");
+        assert!(source.export("Keys", &second).unwrap_err().contains("clip"));
+        assert!(!second.exists());
+    }
+
+    #[test]
+    fn stereo_resample_matches_analytic_sines_without_phase_shift_or_gain_change() {
+        let temp = Temp::new();
+        let path = fixture(&temp, &SINGLE.replace("end=32", "end=1470"));
+        let mut wav = wave(2, 24);
+        wav.truncate(44);
+        for (offset, v) in [
+            (4, 36u32 + 1470 * 6),
+            (24, 44100),
+            (28, 44100 * 6),
+            (40, 1470 * 6),
+        ] {
+            wav[offset..offset + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let signal = |i: usize, rate: f64, frequency: f64| {
+            (2.0 * std::f64::consts::PI * frequency * i as f64 / rate).sin() * 2_000_000.0
+        };
+        for i in 0..1470 {
+            for hz in [440.0, 12000.0] {
+                wav.extend_from_slice(&(signal(i, 44100.0, hz).round() as i32).to_le_bytes()[..3]);
+            }
+        }
+        let input = temp.0.join("My Keys.wav");
+        fs::write(&input, &wav).unwrap();
+        assert!(inspect_wave(&input).is_err());
+        let out = temp.0.join("output");
+        let source = Source::open(&temp.0, &path).unwrap();
+        assert_eq!(source.export("Keys", &out).unwrap()["converted"], 1);
+        let target = out.join("Key-060.wav");
+        let info = inspect_wave(&target).unwrap();
+        assert_eq!(
+            (info.frames, info.sample_rate, info.channels, info.bits),
+            (1600, 48000, 2, 24)
+        );
+        let bytes = fs::read(target).unwrap();
+        for i in 80..1520 {
+            for (channel, hz) in [440.0, 12000.0].into_iter().enumerate() {
+                let j = 44 + 6 * i + channel * 3;
+                let sample = i32::from_le_bytes([0, bytes[j], bytes[j + 1], bytes[j + 2]]) >> 8;
+                assert!((sample as f64 - signal(i, 48000.0, hz)).abs() < 20.0);
+            }
+        }
+        assert_eq!(fs::read(input).unwrap(), wav);
+    }
+}

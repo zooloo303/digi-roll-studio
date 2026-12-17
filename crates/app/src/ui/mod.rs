@@ -176,6 +176,7 @@ pub mod song;
 pub mod sync;
 pub mod tonverk_files;
 pub mod tonverk_kit;
+pub mod tonverk_multi;
 pub mod tonverk_project;
 pub mod tools;
 pub mod tracks;

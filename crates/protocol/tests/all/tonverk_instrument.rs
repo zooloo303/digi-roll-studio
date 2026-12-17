@@ -180,3 +180,15 @@ fn velocity_display_uses_centres_not_lower_boundaries_and_exposes_ties() {
     assert_eq!(nearest_layers(&layers, 65), [1]);
     assert_eq!(nearest_layers(&layers, 127), [1]);
 }
+
+#[test]
+fn pitched_mapping_preserves_loop_fields_and_stays_out_of_drum_editor() {
+    let text = include_str!("../fixtures/tonverk-synthetic-pitched.elmulti");
+    let parsed = Instrument::parse(text, InstrumentKind::Multi).unwrap();
+    assert!(Instrument::parse(text, InstrumentKind::Drum).is_err());
+    let encoded = parsed.encode(InstrumentKind::Multi).unwrap();
+    assert_eq!(
+        toml::from_str::<toml::Value>(text).unwrap(),
+        toml::from_str::<toml::Value>(&encoded).unwrap()
+    );
+}

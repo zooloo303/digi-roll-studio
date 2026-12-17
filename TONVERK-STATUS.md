@@ -14,6 +14,14 @@ is Tonverk Steps **0.6.1.20**. No release or change to the installed app.
 | P5 — native project export | Exact copy, zero-edit writer, two S3 edits and one S5 edit verified through Save As on OS 1.5.1. The three individual edits and one three-trig batch survived separate reloads. |
 | P6 — live integration | Live pattern fetch, write and automatic sound assignment remain unverified. |
 
+## Multi Player — December 16
+
+The [M0 offline pilot](TONVERK-MULTISAMPLE-PLAN.md#run-the-offline-pilot)
+converted all 88 Buzzard samples to a reproducible instrument bundle. All
+128 modeled key selections matched. The 2,455 standard tests and separate
+44-save archive check passed, as did workspace Clippy. Hardware playback
+and Kit Builder integration remain open. P5 is checkpointed at `953b375`.
+
 ## P5 handoff — native saved-project export
 
 ### Three simultaneous velocity edits — December 16

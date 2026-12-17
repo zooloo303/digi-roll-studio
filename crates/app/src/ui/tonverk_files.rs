@@ -103,6 +103,16 @@ pub struct WaveInfo {
 pub fn inspect_wave(path: &Path) -> Result<WaveInfo, String> {
     let mut f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let len = f.metadata().map_err(|e| e.to_string())?.len();
+    read_wave(&mut f, len, false).map(|(info, _)| info)
+}
+
+/// The SFZ pilot also accepts 44.1 kHz input for explicit conversion. Return
+/// the data offset so ancillary chunks can never be mistaken for samples.
+pub(super) fn read_wave(
+    f: &mut (impl Read + Seek),
+    len: u64,
+    sfz: bool,
+) -> Result<(WaveInfo, u64), String> {
     let mut header = [0; 12];
     f.read_exact(&mut header).map_err(|e| e.to_string())?;
     let u32le = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
@@ -137,8 +147,11 @@ pub fn inspect_wave(path: &Path) -> Result<WaveInfo, String> {
             if u16le(&fmt[..2]) != 1
                 || ![1, 2].contains(&channels)
                 || ![16, 24].contains(&bits)
-                || rate != 48_000
+                || !(rate == 48_000 || (sfz && rate == 44_100))
             {
+                if sfz {
+                    return Err("Use 44.1 or 48 kHz PCM WAV, 16/24-bit mono or stereo".into());
+                }
                 return Err("Use 48 kHz PCM WAV, 16/24-bit mono or stereo; audio conversion is not yet available".into());
             }
             let align = channels * (bits / 8);
@@ -146,23 +159,28 @@ pub fn inspect_wave(path: &Path) -> Result<WaveInfo, String> {
                 return Err("Invalid WAV frame alignment".into());
             }
             format = Some((channels, rate, bits, align));
-        } else if &chunk[..4] == b"data" && data.replace(size).is_some() {
+        } else if sfz && &chunk[..4] == b"smpl" {
+            return Err("Embedded WAV sample metadata requires loop and pitch review".into());
+        } else if &chunk[..4] == b"data" && data.replace((pos + 8, size)).is_some() {
             return Err("Multiple WAV data chunks are not supported".into());
         }
         pos = next;
         f.seek(SeekFrom::Start(pos)).map_err(|e| e.to_string())?;
     }
     let (channels, sample_rate, bits, align) = format.ok_or("WAV has no format chunk")?;
-    let bytes = data.ok_or("WAV has no audio data")?;
+    let (offset, bytes) = data.ok_or("WAV has no audio data")?;
     if bytes == 0 || bytes % u64::from(align) != 0 {
         return Err("WAV contains no complete audio frames".into());
     }
-    Ok(WaveInfo {
-        channels,
-        sample_rate,
-        bits,
-        frames: bytes / u64::from(align),
-    })
+    Ok((
+        WaveInfo {
+            channels,
+            sample_rate,
+            bits,
+            frames: bytes / u64::from(align),
+        },
+        offset,
+    ))
 }
 
 pub fn diagnostics(draft: &KitDraft) -> Vec<String> {

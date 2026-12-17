@@ -1,0 +1,25 @@
+# ELEKTRON MULTI-SAMPLE MAPPING FORMAT
+version = 0
+name = 'Two keys'
+
+[[key-zones]]
+pitch = 47
+key-center = 47.0
+[[key-zones.velocity-layers]]
+velocity = 0.49411765
+strategy = 'Forward'
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Key-047.wav'
+loop-mode = 'Forward'
+loop-start = 100
+loop-end = 300
+keep-looping-on-release = true
+
+[[key-zones]]
+pitch = 48
+key-center = 48.0
+[[key-zones.velocity-layers]]
+velocity = 0.49411765
+strategy = 'Forward'
+[[key-zones.velocity-layers.sample-slots]]
+sample = 'Key-048.wav'

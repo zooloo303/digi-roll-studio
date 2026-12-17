@@ -32,3 +32,4 @@ mod trig_write;
 mod working;
 mod tonverk_instrument;
 mod tonverk_project;
+mod tonverk_sfz;

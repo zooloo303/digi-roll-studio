@@ -1,7 +1,65 @@
 # Tonverk multisamples within Kit Builder
 
-Status: proposed implementation plan, 2026-12-11. No converter implementation,
-application changes or hardware writes are part of this planning task.
+**December 16, 2026 · M0 verified offline.** The Rust pilot converted Buzzard
+from SFZ to a portable Multi Player instrument. The Kit Builder editor and
+hardware playback checks remain open. The rest of this plan describes the
+intended workflow.
+
+## Run the offline pilot
+
+From the workspace root, choose the library boundary explicitly. The output
+folder must be new and its parent must exist. The example below uses a fresh
+destination under the Git-ignored local directory.
+
+```sh
+root="/Volumes/FCP+Drive/Audio/Junos From Mars"
+sfz="$root/Presets/SFZ/Junos From Mars/01. Keys/Buzzard - Junos From Mars.sfz"
+cargo run --example tonverk_multi -- inspect "$root" "$sfz"
+cargo run --example tonverk_multi -- export "$root" "$sfz" Buzzard local/Buzzard-test
+```
+
+The inspect command takes one or more SFZ files and prints one JSON record
+per preset. Check each record for errors or mapping blockers. Only export
+resolves the audio. It checks source hashes again, reads each output back
+and writes the mapping last. Failed exports attempt to remove only the files
+created by the job. An interrupted process can leave an incomplete folder.
+
+The pilot covers unquoted UTF-8 paths, Windows separators, a leading control
+block with relative default_path, global/master/group inheritance, explicit
+lokey, hikey and pitch_keycenter (numeric or C4 = 60), and optional end equal
+to the WAV frame count. Each MIDI key must have exactly one region that is
+also the unique nearest root. Includes, macros, note offsets, loops, embedded
+smpl metadata, velocity splits, overlaps, ties and unrecognized operations
+block conversion. Each WAV is limited to 16 MiB. Mono and stereo PCM16/24 at
+48 kHz pass through unchanged. 44.1 kHz input uses 128-tap Blackman-windowed
+sinc interpolation to PCM24 at 48 kHz with no automatic gain change. Clipping
+blocks export. The drum editor still requires 48 kHz.
+
+### December 16 results and next test
+
+- The Junos From Mars scan covered 35 presets. 19 passed mapping analysis,
+  12 require loop support and four others require review, including the
+  malformed assignment in Various Long FX. Only Buzzard was converted.
+- All 88 stereo WAVs matched their full-file end values. MIDI roots 24–111
+  and the modeled selection for every key from 0 to 127 matched the SFZ.
+  The 3,906,214 input frames became 4,251,659 stereo frames. A second run
+  reproduced all 90 files byte for byte, including the manifest.
+- Independent TOML, WAV and hash checks passed. Every coincident frame
+  (147 input frames per 160 output frames) matched exactly on both channels.
+  A separate FFmpeg resample gave at least 73 dB signal-to-difference ratio
+  per channel excluding 128 edge frames at each end. The output peak was
+  −5.92 dBFS. No hardware playback is implied by these checks.
+- Local evidence lives under `local/tonverk-multi-m0/`. The folder
+  `Buzzard/` contains the mapping, WAVs and report. `Buzzard-preview.wav`
+  is a short local performance rendered from the converted samples.
+  `Junos-inventory.md` summarizes the scan. Keep these files private.
+- For the first device test, confirm a disposable track and an unused folder
+  in User/Multi-sampled Instruments. Transfer the mapping and 88 WAVs
+  together, verify the copy, eject and load in Multi Player. Check the low,
+  middle and high registers, adjacent keys, chords, stereo and note release.
+  The source −6 dB volume, amp decay, release, velocity response, bend range
+  and pitch LFO rate are listed in the manifest and omitted from the mapping.
+  Compare at matched levels and capture a native re-export for comparison.
 
 ## Goal and scope
 
@@ -301,7 +359,6 @@ SFZ sound can be reproduced by a Tonverk mapping file.
 
 This proposal extends the historical [Kit Builder plan](KIT-BUILDER-PLAN.md)
 and the instrument work in the [Tonverk integration plan](TONVERK-INTEGRATION-PLAN.md).
-The user remains ready to start saved-project imports; this document provides a
-separate implementable multisample work package without changing that milestone
-or claiming either has begun. See [current checkpoint](TONVERK-STATUS.md) for
-the accepted drum work and app state to preserve.
+Saved-project import and export remain independent. See the
+[current checkpoint](TONVERK-STATUS.md) for the accepted drum work and
+app state to preserve.
