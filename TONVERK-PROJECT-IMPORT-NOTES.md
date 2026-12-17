@@ -547,8 +547,12 @@ snapshots passed format 3 save and reopen with the original event bytes
 and full logical records intact. The measurements fit rounding
 `VEL × 255 / 127` on this trig. Other measured events store alternative
 bytes for the same displayed value, so preserve the originals. The
-writer accepts only 87 to 64 and [87 to 63](tools/TONVERK-PROJECT-EXPORT.md#vel-63-offline-comparison)
-on the original Decode 33 trig. Only the first has passed hardware reload.
+writer accepts 87 to 64 and [87 to 63](tools/TONVERK-PROJECT-EXPORT.md#vel-63-offline-comparison)
+on the original Decode 33 trig. Both passed hardware reload by December 16.
+The [S5 step 11 trial](tools/TONVERK-PROJECT-EXPORT.md#s5-step-11-offline-comparison)
+uses the independent 35 → 36 pair. On December 16 the hardware resave
+matched all 4,273 records of 36. S5 steps 3 and 11 kept bytes 129 and
+128 respectively. Both showed 64 after a separate hardware reload.
 
 ### Single Player group length on A01 T4
 

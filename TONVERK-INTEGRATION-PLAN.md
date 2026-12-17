@@ -1,6 +1,6 @@
 # Tonverk integration for DRS
 
-Original implementation plan — 2026-12-09, updated 2026-12-14. The research
+Original implementation plan — 2026-12-09, updated 2026-12-16. The research
 below began from DRS commit `53fcf65` and Elektron's OS 1.5 documentation.
 Current implementation and hardware evidence supersede the original planning
 status: see [TONVERK-STATUS.md](TONVERK-STATUS.md).
@@ -14,8 +14,7 @@ import, 256-step editing, parent-scoped Drum Steps and addressed MIDI playback
 and recording. [P3 live validation](TONVERK-STATUS.md#p3-live-validation--december-14)
 records the hardware checks and acceptance of Steps 19 and 20.
 The [P5 handoff](TONVERK-STATUS.md#p5-handoff--native-saved-project-export)
-starts from `21d7bb9` with a new local copy of Decode 33 and a single
-velocity edit checked against Decode 34. Live pattern access remains unresolved.
+covers hardware reloads of three single-trig edits and a three-trig batch. Live pattern access remains unresolved.
 
 ## Agreed implementation baseline — 2026-12-11
 
@@ -233,11 +232,15 @@ The adjacent plugin-device project concerns hosted instruments and is not a prer
 | P5 — safe project export | Edit a copied project and export a new project destination | No-change and single-edit exports reload on hardware; unrelated content, assets and OS 1.5 data survive. |
 | P6 — live integration | Live fetch, assignment and eventually pattern writes, only where proven | Repeatable freshness, correct destination, backup, minimal change, independent readback and restore. |
 
-P2 preserves the complete logical snapshot. The [first P5 hardware trial](tools/TONVERK-PROJECT-EXPORT.md#hardware-results)
-verified one velocity transition on a full OS 1.5.1 ProjectV19 save.
-The control and edited hardware resaves differed by one byte across
-4,273 records, including unknown values. Broader editing, asset playback
-and other layouts still require independent verification.
+P2 preserves the complete logical snapshot. The [P5 hardware trials](tools/TONVERK-PROJECT-EXPORT.md#hardware-results)
+verified three single-trig edits and one three-trig batch in OS 1.5.1 ProjectV19 saves.
+Each S3 resave differed from the zero-edit control by one byte. The S5
+resave matched all 4,273 records of Decode 36, retaining two distinct
+encodings of VEL 64 after Save As. The batch changed exactly three velocity
+bytes from Writer Zero R1. Its hardware resave matched Decode 36 across
+all 4,273 records. After switching back to the control, the operator reloaded
+Multi 64 R1 and confirmed VEL 64 on all three trigs. Broader editing, asset
+playback and other layouts still require independent verification.
 P6 remains independent of file export.
 
 Size calendar estimates after P0. The largest uncertainty is recovering complete, editable pattern semantics and live transport; UI reuse is comparatively predictable. Ship support by capability instead of claiming one blanket “Tonverk supported” status.
@@ -275,6 +278,12 @@ Start with P0 and a deliberately small vertical slice:
 Success means a real Tonverk pattern is understood well enough to display correctly, with an explicit list of remaining fields and access limitations. That evidence determines the next implementation slice and avoids committing the UI to an unverified protocol or data model.
 
 ## 11. GitHub tools: findings and revised implementation priorities
+
+2026-12-11 follow-up: [multisample implementation plan and refreshed SFZ converter review](TONVERK-MULTISAMPLE-PLAN.md)
+pins elmconv, ConvertWithMoss and a browser converter. ConvertWithMoss now has
+Tonverk mapping and full-preset code; neither converter's velocity assumptions
+replace the measured DRS hardware evidence. The proposed Kit Builder extension
+remains independent of saved-project import. The review below records the earlier investigation.
 
 Reviewed 2026-12-09. This was static source/documentation inspection, not execution or Tonverk hardware validation. Search covered Tonverk and elmulti repositories plus tools linked by the community. The most useful references are below; repository claims are not treated as proof of hardware compatibility.
 

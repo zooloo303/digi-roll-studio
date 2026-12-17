@@ -58,7 +58,7 @@ class ExportTests(unittest.TestCase):
         os.link(self.source / "CURRENT", stage / "CURRENT")
         for target in (self.source, run / "project", stage):
             with self.assertRaises(ValueError):
-                export.writer(target, self.files, None)
+                export.writer(target, self.files, {})
         self.assertEqual(export.inventory(self.source), self.files)
 
     def test_file_list_size_hash_and_receipt_integrity(self):
@@ -104,33 +104,100 @@ class ExportTests(unittest.TestCase):
         change = dict(sequence=0, event=33, tick=1440, raw_before=175, raw_after=129,
                       **{"from": 87, "to": 64})
         plan = {"source_velocity": 87, "change": change}
-        self.assertEqual(export.replacement_for("velocity", plan, records).hex(),
+        self.assertEqual(export.replacements_for("velocity", plan, records)[export.KEY].hex(),
                          "02020001400181010ca00b")
         for mode in ("exact", "roundtrip", "velocity63", "other"):
             with self.assertRaises(ValueError):
-                export.replacement_for(mode, plan, records)
+                export.replacements_for(mode, plan, records)
         for key in change:
             other = dict(plan, change={**change, key: change[key] + 1})
             with self.assertRaises(ValueError):
-                export.replacement_for("velocity", other, records)
+                export.replacements_for("velocity", other, records)
         for original in (export.ORIGINAL[:-1], export.ORIGINAL + b"x", b""):
             with self.assertRaises(ValueError):
-                export.replacement_for("velocity", plan, {export.KEY: original})
+                export.replacements_for("velocity", plan, {export.KEY: original})
 
     def test_velocity63_requires_its_own_measured_encoding(self):
         baseline = {export.KEY: export.ORIGINAL}
         change = {"sequence": 0, "event": 33, "tick": 1440, "raw_before": 175,
                   "from": 87, "to": 63, "raw_after": 126}
         plan = {"source_velocity": 87, "change": change}
-        result = export.replacement_for("velocity63", plan, baseline)
+        result = export.replacements_for("velocity63", plan, baseline)[export.KEY]
         self.assertEqual(result.hex(), "0202000140017e010ca00b")
         self.assertEqual(baseline[export.KEY], export.ORIGINAL)
         with self.assertRaises(ValueError):
-            export.replacement_for("velocity", plan, baseline)
+            export.replacements_for("velocity", plan, baseline)
         for key in change:
             other = dict(plan, change={**change, key: change[key] + 1})
             with self.assertRaises(ValueError):
-                export.replacement_for("velocity63", other, baseline)
+                export.replacements_for("velocity63", other, baseline)
+
+    def test_s5_targets_only_event_45_and_rejects_the_s3_encoding(self):
+        key = "/project/data/sequences/00000/data/events/0000000045"
+        old = bytes.fromhex("020200014301b1010ab009")
+        baseline = {key: old, export.KEY: export.ORIGINAL}
+        change = {"sequence": 0, "event": 45, "tick": 1200, "raw_before": 177,
+                  "from": 88, "to": 64, "raw_after": 128}
+        plan = {"source_velocity": 88, "change": change}
+        result = export.replacements_for("s5-64", plan, baseline)[key]
+        self.assertEqual(result.hex(), "02020001430180010ab009")
+        self.assertEqual(baseline[key], old)
+        for field in change:
+            other = dict(plan, change={**change, field: change[field] + 1})
+            with self.assertRaises(ValueError):
+                export.replacements_for("s5-64", other, baseline)
+        for wrong in ({export.KEY: old}, {key: export.ORIGINAL}, {key: result}):
+            with self.assertRaises(ValueError):
+                export.replacements_for("s5-64", plan, wrong)
+        with self.assertRaisesRegex(ValueError, "Replacement"):
+            export.writer(self.source, self.files, {key: bytes.fromhex("02020001430181010ab009")}, "s5-64")
+        with self.assertRaisesRegex(ValueError, "Replacement"):
+            export.writer(self.source, self.files, {key: result}, "velocity")
+
+    def test_multi_requires_all_three_distinct_measured_edits(self):
+        targets = export.trial_for("multi-64").targets
+        baseline = {t.key: t.original for t in targets}
+        changes = [t.change for t in targets]
+        report = {"source_velocities": [87, 87, 88], "changes": changes}
+        result = export.replacements_for("multi-64", report, baseline)
+        prefix = "/project/data/sequences/00000/data/events/00000000"
+        self.assertEqual({k: v.hex() for k, v in result.items()}, {
+            prefix + "33": "02020001400181010ca00b",
+            prefix + "43": "020200014301810102f001",
+            prefix + "45": "02020001430180010ab009",
+        })
+        for wrong in (changes[:-1], changes + changes[:1], changes[::-1],
+                      changes[:2] + [changes[0]], changes[:2] + [dict(changes[2], raw_after=129)]):
+            with self.assertRaises(ValueError):
+                export.replacements_for("multi-64", dict(report, changes=wrong), baseline)
+        for key in result:
+            with self.assertRaises(ValueError):
+                export.replacements_for("multi-64", report, {**baseline, key: result[key]})
+            with self.assertRaisesRegex(ValueError, "Replacement"):
+                export.writer(self.source, self.files, {key: result[key]}, "multi-64")
+        for wrong in ([64, 64, 88], [64, 64], [64, 64, 64, 64]):
+            with self.assertRaises(ValueError):
+                export.check_plan("multi-64", {"changes": [], "source_velocities": wrong}, reopened=True)
+
+    def test_batch_checks_last_preimage_before_any_write_and_reads_all_back(self):
+        from unittest.mock import Mock
+        targets = export.trial_for("multi-64").targets
+        replacements = {t.key: t.replacement for t in targets}
+        before = {t.key.encode(): t.original for t in targets}
+        db, batch = Mock(), Mock()
+        stale = {**before, targets[-1].key.encode(): b"stale"}
+        db.get.side_effect = stale.get
+        with self.assertRaisesRegex(ValueError, "Stale event 45"):
+            export.apply_batch(db, targets, replacements, batch)
+        batch.assert_not_called()
+        db.write.assert_not_called()
+        db.get.side_effect = before.get
+        with self.assertRaisesRegex(ValueError, "failed readback"):
+            export.apply_batch(db, targets, replacements, batch)
+        batch.assert_called_once_with(raw_mode=True)
+        self.assertEqual(batch.return_value.put.call_count, 3)
+        db.write.assert_called_once_with(batch.return_value)
+        db.flush.assert_called_once_with(wait=True)
 
     def test_v063_reference_checks_all_three_captures_before_reading(self):
         folder = self.root / "snapshots" / export.V063_NAME

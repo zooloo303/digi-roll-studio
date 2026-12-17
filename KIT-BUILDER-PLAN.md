@@ -3,6 +3,10 @@
 Status: implemented 2026-11-12; offline visual review completed; hardware acceptance pending.
 Design review: 2026-11-11.
 
+Follow-up proposal (2026-12-11): [Tonverk multisamples within Kit Builder](TONVERK-MULTISAMPLE-PLAN.md)
+adds SFZ/WAV-folder import and `.elmulti` export as another instrument kind.
+Its scope and evidence gates are separate from this historical preset-browser release.
+
 Build a track-led kit workspace: choose a track from a grid, find a preset with
 text, bank and tag filters, then load it onto that track. Keep the complete kit
 visible while browsing. This develops the browse/load feature recorded in

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Offline OS 1.5.1 / ProjectV19 experiment. Only the complete Decode 33 capture.
+"""Offline OS 1.5.1 / ProjectV19 experiment. Only pinned local saves.
 
 Each invocation reserves a fresh private directory under local/. No arbitrary
 input paths, record patches, replacements, hardware access or asset lookup.
 """
 import argparse
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
@@ -37,10 +38,81 @@ REFERENCE_HASHES = (
     "4c2653c90047b406c8bf75cc55351733eb27d1dc08472301dbb012f1748cdb45",
     "e12411c82c2f76b0c5cc0a89ccf1acb9a28d81c716e14bcd33914adced8ed0c8",
 )
-KEY = "/project/data/sequences/00000/data/events/0000000033"
 ORIGINAL = bytes.fromhex("020200014001af010ca00b")
-EDITS = {"velocity": (64, 129), "velocity63": (63, 126)}
-MODES = ("exact", "roundtrip", *EDITS)
+S5_SOURCE = ARCHIVE / "35-c5-s3"
+S5_REFERENCE = ARCHIVE / "36-c5-s11"
+S5_SOURCE_HASHES = (
+    "4333a5307f87dbaa09e1bb11e7466f9501fbf33cae24151fd422e08c29015c36",
+    "b003a5e0c09e3c7a63558c33767b93a21a1ecea245fad73ff4533505e9ac6b5a",
+)
+S5_REFERENCE_HASHES = (
+    "7e217c14eb6f06ffe846f4f6fbfbbe8109bcef7ec9f0d48415b291156a5c78cf",
+    "1d992b8b72a90d4c557007eeb7d44848611d2f0b50153bab867aeb9e62f6bcae",
+)
+
+
+ZERO_R1 = V063.parent / "save-zero-09"
+ZERO_HASHES = (
+    "5e1406f93cd77b9b7c7d4f7e1a4e6d587b17ce466fb19f79ced9f75ff1d1a911",
+    "a25906fe7394ddcb479114bc34ca1e16bcd5c06c763eb5fabe420580244d1e4f",
+)
+
+
+@dataclass(frozen=True)
+class Target:
+    event: int
+    tick: int
+    original: bytes
+    velocity: int
+    to: int
+    raw: int
+
+    @property
+    def key(self):
+        return f"/project/data/sequences/00000/data/events/{self.event:010d}"
+
+    @property
+    def replacement(self):
+        return self.original[:6] + bytes([self.raw]) + self.original[7:]
+
+    @property
+    def change(self):
+        return {
+            "sequence": 0, "event": self.event, "tick": self.tick,
+            "from": self.velocity, "to": self.to,
+            "raw_before": self.original[6], "raw_after": self.raw,
+        }
+
+
+@dataclass(frozen=True)
+class Trial:
+    source: Path
+    hashes: tuple
+    inspect: str
+    targets: tuple
+
+
+S3 = Target(33, 1440, ORIGINAL, 87, 64, 129)
+KEY = S3.key
+S5_STEP3 = Target(43, 240, bytes.fromhex("020200014301ae0102f001"), 87, 64, 129)
+S5 = Target(45, 1200, bytes.fromhex("020200014301b1010ab009"), 88, 64, 128)
+BASE = Trial(SOURCE, SOURCE_HASHES, "inspect", (S3,))
+TRIALS = {
+    "exact": BASE,
+    "roundtrip": BASE,
+    "velocity": BASE,
+    "velocity63": Trial(SOURCE, SOURCE_HASHES, "inspect", (Target(33, 1440, ORIGINAL, 87, 63, 126),)),
+    "s5-64": Trial(S5_SOURCE, S5_SOURCE_HASHES, "inspect-s5", (S5,)),
+    "multi-64": Trial(ZERO_R1, ZERO_HASHES, "inspect-multi", (S3, S5_STEP3, S5)),
+}
+MODES = tuple(TRIALS)
+COPY_MODES = ("exact", "roundtrip")
+
+
+def trial_for(mode):
+    if mode not in TRIALS:
+        raise ValueError("Unsupported edit")
+    return TRIALS[mode]
 
 
 def checked_bytes(path, digest):
@@ -96,6 +168,20 @@ def evidence(folder, hashes):
     extracted = local_directory(folder / "extracted")
     snapshot = checked_bytes(extracted / "records.json", hashes[1])
     return project, receipt["files"], records(snapshot)
+
+
+def source_evidence(trial):
+    if trial.source != ZERO_R1:
+        return evidence(trial.source, trial.hashes)
+    # The hardware Save As has three captures and one isolated reader receipt.
+    folder = local_directory(ZERO_R1 / "snapshot")
+    receipt = json.loads(checked_bytes(folder / "receipt.json", trial.hashes[0]))
+    if receipt["records_sha256"] != trial.hashes[1] or not receipt["verify_checksums"]:
+        raise ValueError("Unverified Writer Zero R1 snapshot")
+    baseline = records(checked_bytes(folder / "records.json", trial.hashes[1]))
+    for number in (1, 2, 3):
+        check_files(ZERO_R1 / f"capture-{number}", receipt["source_files"])
+    return ZERO_R1 / "capture-3", receipt["source_files"], baseline
 
 
 def v063_reference():
@@ -157,23 +243,27 @@ def studio(encoded, action):
     return report
 
 
-def replacement_for(mode, report, baseline):
-    if report["source_velocity"] != 87 or baseline.get(KEY) != ORIGINAL:
+def check_plan(mode, report, *, reopened=False):
+    targets = trial_for(mode).targets
+    edits = mode not in COPY_MODES
+    velocities = [t.to if reopened and edits else t.velocity for t in targets]
+    changes = [t.change for t in targets] if edits and not reopened else []
+    if len(targets) == 1:
+        actual = ([report["source_velocity"]], [] if report["change"] is None else [report["change"]])
+    else:
+        actual = (report["source_velocities"], report["changes"])
+    if actual != (velocities, changes):
+        raise ValueError("Unexpected source velocities or edit plan")
+
+
+def replacements_for(mode, report, baseline):
+    targets = trial_for(mode).targets
+    check_plan(mode, report)
+    if len({t.key for t in targets}) != len(targets):
+        raise ValueError("Duplicate edit target")
+    if any(baseline.get(t.key) != t.original for t in targets):
         raise ValueError("Unsupported source event")
-    change = report["change"]
-    if mode in ("exact", "roundtrip") and change is None:
-        return None
-    if mode not in EDITS:
-        raise ValueError("Unsupported edit")
-    velocity, raw = EDITS[mode]
-    if change != {
-        "sequence": 0, "event": 33, "tick": 1440, "from": 87, "to": velocity,
-        "raw_before": 175, "raw_after": raw,
-    }:
-        raise ValueError("Unsupported edit or ambiguous target")
-    value = bytearray(baseline[KEY])
-    value[6] = change["raw_after"]
-    return bytes(value)
+    return {} if mode in COPY_MODES else {t.key: t.replacement for t in targets}
 
 
 def dependencies(report, baseline):
@@ -197,7 +287,30 @@ def check_run(run):
     local_directory(run)
 
 
-def writer(private, files, replacement):
+def apply_batch(db, targets, replacements, batch_type):
+    # Check every preimage before submitting a single RocksDB WriteBatch.
+    for t in targets:
+        if db.get(t.key.encode()) != t.original:
+            raise ValueError(f"Stale event {t.event} or unsupported encoding")
+    if not replacements:
+        return
+    batch = batch_type(raw_mode=True)
+    for key, value in replacements.items():
+        batch.put(key.encode(), value)
+    db.write(batch)
+    db.flush(wait=True)
+    for key, value in replacements.items():
+        if db.get(key.encode()) != value:
+            raise ValueError(f"Velocity write failed readback: {key}")
+
+
+def writer(private, files, replacements, mode="roundtrip"):
+    targets = trial_for(mode).targets
+    if mode == "exact":
+        raise ValueError("Exact copies must bypass the writer")
+    expected = {} if mode == "roundtrip" else {t.key: t.replacement for t in targets}
+    if replacements != expected or (expected and len(expected) != len(targets)):
+        raise ValueError("Replacement set does not match measured events")
     run = private.parent.parent
     check_run(run)
     if not private.parent.name.startswith("stage-") or private.name != "project":
@@ -208,7 +321,7 @@ def writer(private, files, replacement):
     logs = run / "writer-logs"
     # read_snapshot already checked the pinned RocksDict version. Use raw keys
     # and values, and match the source SST format and compression explicitly.
-    from rocksdict import BlockBasedOptions, DBCompressionType, Options, Rdict
+    from rocksdict import BlockBasedOptions, DBCompressionType, Options, Rdict, WriteBatch
 
     options = Options(raw_mode=True)
     options.create_if_missing(False)
@@ -225,14 +338,7 @@ def writer(private, files, replacement):
     (private / "LOG").rename(saved)
     db = Rdict(str(private), options=options)
     try:
-        key = KEY.encode()
-        if db.get(key) != ORIGINAL:
-            raise ValueError("Stale event 33 or unsupported encoding")
-        if replacement is not None:
-            db.put(key, replacement)
-            db.flush(wait=True)
-            if db.get(key) != replacement:
-                raise ValueError("Velocity write failed readback")
+        apply_batch(db, targets, replacements, WriteBatch)
     finally:
         db.close()
     # No Python configuration or workstation diagnostic logs in the export.
@@ -250,12 +356,11 @@ def writer(private, files, replacement):
 
 
 def export(run, mode):
-    if mode not in MODES:
-        raise ValueError("Unsupported edit")
+    trial = trial_for(mode)
     check_run(run)
     if any(run.iterdir()):
         raise ValueError("Output must be a fresh run")
-    source, files, baseline = evidence(SOURCE, SOURCE_HASHES)
+    source, files, baseline = source_evidence(trial)
     try:
         project = run / "project"
         with tempfile.TemporaryDirectory(dir=run, prefix="stage-") as scratch:
@@ -266,22 +371,17 @@ def export(run, mode):
             if reader["source_files"] != files:
                 raise ValueError("Copied files changed before verification")
             write_json(run / "baseline.json", reader)
-            plan = studio(encoded, mode if mode in EDITS else "inspect")
-            replacement = replacement_for(mode, plan, baseline)
+            plan = studio(encoded, trial.inspect if mode in COPY_MODES else mode)
+            replacements = replacements_for(mode, plan, baseline)
             write_json(run / "dependencies.json", dependencies(plan, baseline))
             output_files = files
             if mode != "exact":
-                output_files = writer(stage, files, replacement)
+                output_files = writer(stage, files, replacements, mode)
                 copy_verified(stage, project, output_files)
                 reader, encoded = read_snapshot(project)
-                intended = baseline.copy()
-                if replacement is not None:
-                    intended[KEY] = replacement
-                compare(intended, records(encoded))
-                reopened = studio(encoded, "inspect")
-                velocity = plan["change"]["to"] if replacement is not None else 87
-                if reopened["source_velocity"] != velocity or reopened["change"] is not None:
-                    raise ValueError("Reimport did not reproduce intended velocity")
+                compare(baseline | replacements, records(encoded))
+                reopened = studio(encoded, trial.inspect)
+                check_plan(mode, reopened, reopened=True)
             check_files(project, output_files)
             physical = {
                 "added": sorted(output_files.keys() - files.keys()),
@@ -289,9 +389,10 @@ def export(run, mode):
                 "changed": sorted(k for k in files.keys() & output_files.keys()
                                   if files[k] != output_files[k]),
             }
-            return reader, encoded, plan["change"], physical
+            changes = [t.change for t in trial.targets] if replacements else []
+            return reader, encoded, changes, physical
     finally:
-        evidence(SOURCE, SOURCE_HASHES)
+        source_evidence(trial)
 
 
 def main():
@@ -302,10 +403,14 @@ def main():
     run = reserve(args.run_name)
     # Keep even disposable reader databases on the same local storage.
     tempfile.tempdir = str(run)
-    reader, encoded, change, physical = export(run, args.mode)
+    reader, encoded, changes, physical = export(run, args.mode)
     # Only now read the independent oracle. The writer has closed and the
     # exported database has already passed complete readback and reimport.
-    if args.mode == "velocity63":
+    trial = trial_for(args.mode)
+    if args.mode in ("s5-64", "multi-64"):
+        expected = evidence(S5_REFERENCE, S5_REFERENCE_HASHES)[2]
+        matched, receipt_hash = 36, S5_REFERENCE_HASHES[0]
+    elif args.mode == "velocity63":
         expected = v063_reference()
         matched, receipt_hash = V063_NAME, V063_RECEIPT
     elif args.mode == "velocity":
@@ -320,17 +425,21 @@ def main():
         stream.write(encoded)
     write_json(run / "verified.json", {
         "mode": args.mode, "source_rechecked": True, "hardware_tested": False,
-        "change": change, "source_records_sha256": SOURCE_HASHES[1],
-        "physical_diff": physical, "changed_keys": [KEY] if change else [],
-        "source_receipt_sha256": SOURCE_HASHES[0],
+        "changes": changes, "source_records_sha256": trial.hashes[1],
+        "physical_diff": physical, "changed_keys": [t.key for t in trial.targets] if changes else [],
+        "source_receipt_sha256": trial.hashes[0],
         "writer_opened": args.mode != "exact",
-        "verified_velocity": change["to"] if change else 87,
+        "verified_velocities": [t.to if changes else t.velocity for t in trial.targets],
+        # Retain the original single-event receipt fields for those trials.
+        **({"change": changes[0] if changes else None,
+            "verified_velocity": changes[0]["to"] if changes else trial.targets[0].velocity}
+           if len(trial.targets) == 1 else {}),
         "matched_capture": matched, "matched_receipt_sha256": receipt_hash,
         "reopened": reader,
     })
     print(f"{args.mode}: verified {len(expected)} logical records in {run / 'project'}")
     print("External assets are absent from this folder. See dependencies.json.")
-    print("No hardware acceptance. Only the measured Decode 33 trial is supported.")
+    print("No hardware acceptance. Only the pinned offline trials are supported.")
 
 
 if __name__ == "__main__":

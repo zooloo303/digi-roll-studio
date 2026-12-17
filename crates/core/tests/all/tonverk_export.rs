@@ -146,3 +146,123 @@ fn refuses_equivalent_display_velocity_in_an_unmeasured_encoding_and_unknown_sch
         .is_err());
     }
 }
+
+#[test]
+fn s5_step11_preserves_the_other_encoding_of_velocity_64() {
+    // Reproduce just the measured S5 pair on the public T1 fixture.
+    let load = |raw: &str| -> Result<VelocityTrial, String> {
+        let mut rows: Vec<RawRecord> = serde_json::from_str(T1).unwrap();
+        for (suffix, value) in [("/events/0000000043", "81"), ("/events/0000000045", raw)] {
+            let record = rows.iter_mut().find(|r| r.key.ends_with(suffix)).unwrap();
+            record.value_hex.replace_range(12..14, value);
+        }
+        VelocityTrial::import_s5_step11(Arc::new(Snapshot::from_records(rows)?))
+    };
+    let source = load("b1").unwrap();
+    assert_eq!(source.target().velocity, 88);
+    assert!(source.plan(&source.edited(63)).is_err());
+    let project = Project::new(source.edited(64));
+    let mut back = Project::from_json(&project.to_json_pretty().unwrap())
+        .unwrap()
+        .session;
+    assert_eq!(
+        source.plan(&back).unwrap(),
+        Some(VelocityEdit {
+            sequence: 0,
+            event: 45,
+            tick: 1200,
+            from: 88,
+            to: 64,
+            raw_before: 177,
+            raw_after: 128,
+        })
+    );
+    let address = LaneAddress {
+        device: back.devices[0].id,
+        pattern: PatternRef::new(0, 0),
+        parent: 0,
+        lane: LaneKind::Subtrack(4),
+    };
+    let other = back
+        .subtrack_mut(address)
+        .unwrap()
+        .notes
+        .iter_mut()
+        .find(|n| n.step == 2.0)
+        .unwrap();
+    assert_eq!(other.velocity, 64);
+    let provenance = Arc::make_mut(other.source.as_mut().unwrap());
+    assert_eq!(provenance.event.event_id, 43);
+    assert_eq!(provenance.velocity_raw, Some(129));
+    provenance.velocity_raw = Some(128);
+    assert!(source.plan(&back).is_err());
+
+    let reopened = load("80").unwrap();
+    assert_eq!(reopened.target().velocity, 64);
+    assert_eq!(reopened.plan(reopened.original()).unwrap(), None);
+    assert!(reopened.plan(&reopened.edited(88)).is_err());
+    assert!(load("81").is_err());
+}
+
+#[test]
+fn multi_edit_round_trips_one_session_with_three_distinct_sources() {
+    let trial = VelocityTrial::import_multi(Arc::new(Snapshot::from_json(T1).unwrap())).unwrap();
+    assert_eq!(trial.targets().map(|n| n.velocity), [87, 87, 88]);
+    let project = Project::new(trial.edited_batch([64; 3]));
+    let reopened = Project::from_json(&project.to_json_pretty().unwrap()).unwrap();
+    let plan = trial.plan_batch(&reopened.session).unwrap();
+    let fields: Vec<_> = plan
+        .iter()
+        .map(|e| (e.event, e.tick, e.raw_before, e.raw_after))
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            (33, 1440, 175, 129),
+            (43, 240, 174, 129),
+            (45, 1200, 177, 128)
+        ]
+    );
+    assert_eq!(
+        reopened.session.tonverk_sources,
+        trial.original().tonverk_sources
+    );
+    assert!(trial.plan_batch(trial.original()).unwrap().is_empty());
+    let pair = trial.plan_batch(&trial.edited_batch([63, 87, 64])).unwrap();
+    assert_eq!(
+        pair.iter()
+            .map(|e| (e.event, e.raw_after))
+            .collect::<Vec<_>>(),
+        [(33, 126), (45, 128)]
+    );
+}
+
+#[test]
+fn multi_edit_fails_as_a_whole_on_unsupported_or_unrelated_changes() {
+    let trial = VelocityTrial::import_multi(Arc::new(Snapshot::from_json(T1).unwrap())).unwrap();
+    for velocities in [[65, 64, 64], [64, 63, 64], [64, 64, 63]] {
+        assert!(trial.plan_batch(&trial.edited_batch(velocities)).is_err());
+    }
+    let mut edited = trial.edited_batch([64; 3]);
+    edited.tempo_bpm += 1.0;
+    assert!(trial.plan_batch(&edited).is_err());
+    let mut edited = trial.edited_batch([64; 3]);
+    s3(&mut edited)
+        .iter_mut()
+        .find(|n| n.step == 12.0)
+        .unwrap()
+        .source = None;
+    assert!(trial.plan_batch(&edited).is_err());
+    for raw in ["af", "80"] {
+        // Event 43 must reject event 33's original 87 and event 45's encoded 64.
+        let mut rows: Vec<RawRecord> = serde_json::from_str(T1).unwrap();
+        rows.iter_mut()
+            .find(|r| r.key.ends_with("/events/0000000043"))
+            .unwrap()
+            .value_hex
+            .replace_range(12..14, raw);
+        assert!(
+            VelocityTrial::import_multi(Arc::new(Snapshot::from_records(rows).unwrap())).is_err()
+        );
+    }
+}

@@ -1,28 +1,31 @@
 # Tonverk P5 offline project export
 
-This experiment accepts one complete, local OS 1.5.1 ProjectV19 save, **Decode 33**.
+This experiment accepts three pinned local OS 1.5.1 ProjectV19 saves,
+**Decode 33**, **Decode 35** and **Writer Zero R1**. Each mode selects its own source.
 It runs independently of the installed app and running sessions. It offers no
 card destination, overwrite, MIDI, transport or general session export.
 
-## December 14 results
+## December 16 offline results
 
-The four fresh runs under `local/tonverk-p5-20261214-final-<mode>/` passed.
+All six runs under `local/tonverk-p5-20261216-batch-<mode>/` passed.
 Each `project/` holds just the exported native files. Use these final runs
 for review. Earlier probes include a diagnostic run with a host log path.
 
-| Mode | Files | Reopened logical records | Reimported A01 T1 S3 step 13 |
+| Mode | Files | Reopened logical records | Reimported A01 T1 target |
 |---|---:|---|---:|
 | `exact` | 8 | All 4,273 match 33. Every file name, size and SHA-256 matches the capture. | VEL 87 |
 | `roundtrip` | 9 | All 4,273 match 33 after read-write open and close with zero puts. | VEL 87 |
 | `velocity` | 10 | All 4,273 match the independently saved 34 after one put. | VEL 64 |
-| `velocity63` | 10 | All 4,273 match DRS P5 V063 after one put. Offline verification only. | VEL 63 |
+| `velocity63` | 10 | All 4,273 match DRS P5 V063 after one put. | VEL 63 |
+| `s5-64` | 10 | All 4,273 match Decode 36 after one put on Decode 35. | S5 step 11 VEL 64 |
+| `multi-64` | 10 | All 4,273 match Decode 36 after one batch on Writer Zero R1. | All three VEL 64 |
 
 The writer runs rotated the WAL and MANIFEST, changed CURRENT and added
 an OPTIONS file. Each edit also added a small SST. The original SST was
 unchanged. The writer reports RocksDB 9.8.4 and the native save reports
 10.4.2. Both use Snappy and table format 5.
 
-Only byte 6 (zero-based) of
+The two Decode 33 edits target S3 step 13. Only byte 6 (zero-based) of
 `/project/data/sequences/00000/data/events/0000000033` changed from
 `af` to `81` for VEL 64 or `7e` for VEL 63. Events 25 and 50 share
 tick 1440 and survived unchanged.
@@ -51,27 +54,87 @@ and the compacted hardware reference contained eleven. All 217 other
 events and 4,055 non-event records matched the source. The VEL 63
 export was transferred to a fresh folder named **DRS P5 Velocity 63**.
 The card readback matched all ten exported files and all 4,273 logical
-records. The operator paused before the first hardware load.
+records. The hardware trial followed on December 16.
+
+## S5 step 11 offline comparison
+
+The new mode imports Decode 35 and changes A01 T1 S5 step 11 from VEL 88
+to 64. The exporter uses the measured byte `80` (hex) on event 45 at tick
+1200. S5 step 3 also displays 64 but retains `81` on event 43. Normalizing
+both to the same value would corrupt the comparison. The planner rejects
+other edits, including a change to that neighbor's original byte.
+
+After reopening the exported project, DRS matched the independent Decode
+36 save across 4,273 records. Relative to Decode 35, only event 45 byte 6
+changed, from `b1` to `80`. The other 217 events and all 4,055 non-event
+records were unchanged. See the [hardware results](#hardware-results) for
+the subsequent load and Save As.
+
+## Three simultaneous edits
+
+Writer Zero R1 has the same selected subtrack as Decode 36. Their complete
+snapshots differ in exactly three bytes, all at offset 6 in sequence 0.
+The exporter uses the hardware resave as its source. It checks Decode 36
+only after the batch closes and DRS reimports the result.
+
+| A01 T1 | Event | Tick | VEL | Raw byte (decimal) |
+|---|---:|---:|---|---|
+| S3 step 13 | 33 | 1440 | 87 → 64 | 175 → 129 |
+| S5 step 3 | 43 | 240 | 87 → 64 | 174 → 129 |
+| S5 step 11 | 45 | 1200 | 88 → 64 | 177 → 128 |
+
+One format 3 session holds all three edits. The native bridge requires
+the complete measured plan in the order above. A missing, repeated,
+stale or unexpected event prevents submission of the batch. All 215
+other events and 4,055 non-event records matched the original. The
+different encodings of 87 and 64 remain specific to these trigs.
 
 ## Hardware results
 
 On December 14, 2026 the operator tested the first three exports on Tonverk
-OS 1.5.1. Each transfer used a fresh project folder. Each Save As used
-another new name. After ejection and return to normal mode, the operator
-explicitly loaded the two writer resaves in succession.
+OS 1.5.1. The December 16 trials targeted VEL 63 on Decode 33 and VEL 64
+on Decode 35.
+Each transfer used a fresh project folder. Each Save As used another new name.
 
 | Trial | Initial load on A01 | Hardware Save As and recapture | Separate reload |
 |---|---|---|---|
 | Exact copy C | No warnings | All 4,273 records identical to Decode 33 | Unchecked |
 | Zero-edit writer | T1 S3 step 13 showed VEL 87 | Only the selected T1 subtrack changed | VEL 87 |
-| Single velocity edit | Same trig showed VEL 64 | Only the selected T1 subtrack differed from Decode 34 | VEL 64 |
+| VEL 87 → 64 | Same trig showed VEL 64 | Only the selected T1 subtrack differed from Decode 34 | VEL 64 |
+| VEL 87 → 63 | Same trig showed VEL 63 | Only the selected T1 subtrack differed from DRS P5 V063 | VEL 63 |
+| VEL 88 → 64 | T1 S5 steps 11 and 3 both showed VEL 64 | All 4,273 records identical to Decode 36 | Both VEL 64 |
+| Three-edit batch | S3 step 13 and S5 steps 3 and 11 showed VEL 64 | All 4,273 records identical to Decode 36 | All three VEL 64 |
 
-In both writer trials the operator inspected S3, S2 and S5 in that order.
+In the three Decode 33 writer trials the operator inspected S3, S2 and S5 in that order.
 S2 and S5 both displayed the default 100. The only change relative to
 each transferred snapshot was `/project/data/ui_settings/data/subtracks/00000`
-from `02` to `04`, consistent with finishing on S5. Comparing the two
+from `02` to `04`, consistent with finishing on S5. Comparing the three
 hardware resaves directly eliminates this shared UI change. Only byte 6
-of event 33 differs. All 217 other events and all unrelated records match.
+of event 33 differs (`af`, `81`, `7e`). All 217 other events and all unrelated
+records match. After ejection on December 16, the operator explicitly loaded
+Velocity 64 R1 and then Velocity 63 R1, reading 64 and 63 in succession.
+DRS reopened the VEL 63 resave in format 3. Three USB reads
+agreed on all 205 files in 24 named projects, including 197 unchanged files.
+
+**S5 V64.** The operator loaded DRS P5 S5 V64 on A01 and saved it as
+DRS P5 S5 V64 R1 without warnings. All three R1 captures retained decimal
+128 on step 11 and 129 on step 3. The eight native files differed physically
+from the ten-file export, but all 218 events and 4,055 other records matched
+the export, including the S5 selection. DRS reopened the save in format 3.
+Three reads agreed on all 223 files, including all 215 prior files.
+After safe ejection, the operator switched to Velocity 64 R1 and read VEL
+87 on S5 step 3 and 88 on step 11. Loading S5 V64 R1 again returned both
+to 64 without warnings.
+
+**Multi 64.** The operator confirmed 87, 87 and 88 on Writer Zero R1,
+loaded DRS P5 Multi 64 and saved DRS P5 Multi 64 R1 without warnings.
+The three R1 captures matched the batch export, Decode 36 and S5 V64 R1
+across all 4,273 records. Relative to Writer Zero R1 only the three
+velocity bytes listed above changed. All 233 previous project files
+were unchanged. DRS reopened the resave in format 3 at 64, 64 and 64.
+After safe ejection, the operator switched to Writer Zero R1 and read
+87, 87 and 88, then loaded Multi 64 R1 and read 64 on all three trigs.
+Both hardware reloads completed without warnings.
 
 The first exact-copy Save As had inconsistent USB reads. A locked SD
 reader produced a checksum-valid capture with all events intact. The
@@ -80,8 +143,9 @@ disabled on the Tonverk volume. Its cause remains unresolved. Keep the
 two original captures separate. Compare every file and reopen a
 disposable local copy with checksums enabled before accepting a result.
 
-This evidence covers a single source project, one OS version and one
-measured edit. The CLI receipts describe offline runs only. Separate
+The hardware evidence covers three source saves from the same project series,
+one OS version, three single-trig edits and one fixed three-trig batch.
+The CLI receipts describe offline runs only. Separate
 hardware evidence is in the private `local/tonverk-p5-card-20261214/SESSION.md`.
 
 ## Reproduce privately
@@ -98,28 +162,34 @@ PYTHON=local/tonverk-project-import-20261211/reader-venv/bin/python
 "$PYTHON" -IB tools/tonverk_export.py roundtrip trial-zero
 "$PYTHON" -IB tools/tonverk_export.py velocity trial-edit
 "$PYTHON" -IB tools/tonverk_export.py velocity63 trial-edit-63
+"$PYTHON" -IB tools/tonverk_export.py s5-64 trial-s5-64
+"$PYTHON" -IB tools/tonverk_export.py multi-64 trial-multi-64
 ```
 
 1. [The bridge](tonverk_export.py) pins the receipt and snapshot hashes in
-   `local/tonverk-p2-validation-20261212/33-c3-s1/`. It hashes every native
+   `local/tonverk-p2-validation-20261212/33-c3-s1/` or its sibling
+   `35-c5-s3/` for the S5 trial. The batch uses three verified captures
+   in `local/tonverk-p5-card-20261214/usb-baseline/save-zero-09/`.
+   The bridge hashes every native
    file before and after export and verifies the complete copy. The reader
-   opens only a disposable copy. No database library opens either archive.
+   opens only a disposable copy. No database library opens an archive.
 2. [The DRS helper](../crates/core/examples/tonverk_p5.rs) imports the
-   reader output into a fresh session, applies the selected edit, saves and
+   reader output into a fresh session, applies the selected edits, saves and
    reopens format 3 in memory. [The planner](../crates/core/src/tonverk_export.rs)
    checks lane, step, pitch, event, group, tick, modifiers and raw velocity.
-   Restoring one velocity must reproduce the entire original session. Unknown
+   Restoring only those velocities must reproduce the entire original session. Unknown
    records stay embedded. No other session fields are written to RocksDB.
-3. Writer modes use a private staging copy. The writer checks the full
-   original event immediately before the optional put, flushes the edit and
-   closes. Only native files are copied out. The isolated reader reopens a
+3. Writer modes use a private staging copy. The writer checks all original
+   target values before submitting a single RocksDB `WriteBatch` for the
+   edits. It flushes, reads back each changed event and closes. The zero-edit
+   mode skips batch submission. The isolated reader reopens a
    disposable copy of the result. Every key and value is compared and DRS
    reimports the output. Only then does the verifier read the reference
-   receipt and snapshot from `34-c3-s13/` for 64 or the private Test 12
-   `velocity-map-12/` captures for 63.
+   receipt and snapshot from `34-c3-s13/` for S3 VEL 64, the private Test 12
+   `velocity-map-12/` captures for S3 VEL 63 or `36-c5-s11/` for S5 and multi-64.
 4. Require a successful exit and `verified.json`. Failed runs can leave
    partial output. Never reuse a run directory. The receipt includes file
-   hashes, physical differences, changed keys and the verified velocity.
+   hashes, physical differences, changed keys and verified velocities.
    `baseline.json`, `records.json`, `dependencies.json` and writer logs are
    private evidence outside the project. Keep the entire run out of Git.
 
