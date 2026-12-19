@@ -14,6 +14,9 @@ pkgdesc="Native Rust desktop sequencer for the Elektron Digitakt II, Digitone II
 arch=('x86_64')
 url="https://github.com/zooloo303/digi-roll-studio"
 license=('GPL-3.0-or-later')
+# makepkg's GCC LTO objects for the bundled C++ reader cannot be linked
+# by Rust's lld. Keep ordinary native objects inside the Rust archive.
+options=('!lto')
 # ALSA and the C++ runtime are linked. The GUI stack is dlopen'd at runtime by
 # eframe/wgpu, so makepkg's dependency scanner — which reads ELF NEEDED entries
 # — cannot see it. Left undeclared, `pacman -U` succeeds on a machine missing one
