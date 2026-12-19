@@ -2,7 +2,7 @@
 //! named user folders. Never open a database on the volume or overwrite files.
 mod panel;
 #[cfg(test)]
-mod project;
+pub(in crate::ui) mod project;
 pub(super) use panel::DiskPanel;
 
 use super::{tonverk_files, tonverk_multi, tonverk_project};

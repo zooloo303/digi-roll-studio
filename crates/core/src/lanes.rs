@@ -489,10 +489,7 @@ impl Session {
         for offset in 0..count {
             let src = &source[first_src + offset];
             let dst = Arc::make_mut(&mut children[first_dst + offset]);
-            dst.notes.clone_from(&src.notes);
-            for n in &mut dst.notes {
-                n.reissue_id();
-            }
+            dst.notes = src.notes.iter().map(Note::duplicate).collect();
             dst.plocks.clone_from(&src.plocks);
             dst.lock_trigs.clone_from(&src.lock_trigs);
         }

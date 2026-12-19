@@ -57,6 +57,15 @@ def write_private(private, logs, targets, replacements):
     saved.rename(private / "LOG")
 
 
+def held_trig_change(key, before, after):
+    # R1 -> V63, then LEN 8 with the original VEL 63 float intact.
+    if not re.fullmatch(r"/project/data/sequences/[0-9]{5}/data/group_modifiers/[0-9]{5}", key):
+        return False
+    velocity = bytes.fromhex("0200000000000000000000000000010000fffcfc3e00")
+    length = bytes.fromhex("0200000000010000000000400000000000000000010000fffcfc3e00")
+    return int(key[-5:]) < 256 and (before, after) in ((None, velocity), (velocity, length))
+
+
 def studio_batch():
     # The app creates a fresh private temp directory, never a user-selected
     # working directory. No paths, code or database options come from JSON.
@@ -76,16 +85,19 @@ def studio_batch():
     targets, replacements = [], {}
     for key, change in changes.items():
         match = re.fullmatch(r"/project/data/sequences/[0-9]{5}/data/(events|ticks)/[0-9]{10}", key)
-        if key != change["key"] or not match:
+        if key != change["key"]:
             raise ValueError("Invalid sequence key")
         before, after = (None if change[field] is None else bytes(change[field])
                          for field in ("before", "after"))
-        event = match[1] == "events"
-        prefix = b"\x02\x02" if event else b"\x02"
-        limit = 32 if event else 4 * 1024 * 1024
-        if before == after or any(not v.startswith(prefix) or len(v) > limit
-                                  for v in (before, after) if v is not None):
-            raise ValueError("Invalid sequence edit")
+        if match:
+            event = match[1] == "events"
+            prefix = b"\x02\x02" if event else b"\x02"
+            limit = 32 if event else 4 * 1024 * 1024
+            if before == after or any(not v.startswith(prefix) or len(v) > limit
+                                      for v in (before, after) if v is not None):
+                raise ValueError("Invalid sequence edit")
+        elif len(changes) != 1 or not held_trig_change(key, before, after):
+            raise ValueError("Invalid sequence key or unsupported group edit")
         targets.append(SimpleNamespace(key=key, original=before, event=int(key.split("/")[-1])))
         replacements[key] = after
     write_private(private, scratch / "logs", targets, replacements)

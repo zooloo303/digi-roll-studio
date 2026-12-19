@@ -472,6 +472,21 @@ fn convert_pattern(
             &mut coverage,
             &mut diagnostics,
         );
+        // A Subtracks event can survive a switch to Single Player intact
+        // while the held TRIG page shows defaults (Pitch 72, A03 T8).
+        // Keep the event data available independently of the panel reading.
+        if matches!(
+            tv.machine,
+            TonverkMachine::SinglePlayer | TonverkMachine::MultiPlayer { .. }
+        ) && track.notes.iter().any(|n| {
+            n.source
+                .as_ref()
+                .is_some_and(|src| src.velocity_raw.is_some() || src.duration_ticks.is_some())
+        }) {
+            diagnostics.push(format!(
+                "{label} has per-note velocity or length data. The held TRIG page may show different values. Playback on Tonverk is unverified."
+            ));
+        }
         track.tonverk = Some(Box::new(tv));
     }
     pattern.tonverk_origin = Some(origin);
@@ -484,23 +499,59 @@ fn convert_pattern(
     }
 }
 
-// Discrete readbacks in captures 07–10, 21–27 and 31–41. Different bytes
-// can display the same VEL. Keep each source byte and never interpolate
-// or prioritize simultaneous event and group overrides.
+// The Pitch V63 and L8 captures cover one on-grid note with no event modifier.
+pub(crate) fn isolated_trig(seq: &SequenceInfo, src: &NoteSource) -> bool {
+    let e = &src.event;
+    e.event_modifier_id.is_none()
+        && e.group
+            .is_some_and(|g| g.checked_mul(TICKS) == Some(e.schedule_ticks))
+        && seq.events.iter().all(|other| {
+            other.id == e.event_id
+                || other.candidate.as_ref().is_some_and(|c| {
+                    c.group_candidate.is_some()
+                        && c.group_candidate != e.group
+                        && c.schedule_ticks != e.schedule_ticks
+                })
+        })
+}
+
+// Discrete readbacks only. Preserve both layers and avoid inferring a
+// general precedence rule from a measured held TRIG display.
 fn expression(
     seq: &SequenceInfo,
     src: &NoteSource,
+    single_player: bool,
     coverage: &mut Coverage,
     warnings: &mut Vec<String>,
 ) -> (u8, f64) {
     let event = format!("Sequence {} event {}", seq.id, src.event.event_id);
     let group = src.event.group_modifier.as_ref();
-    let velocity = match (
-        src.velocity_raw,
-        group.and_then(|g| g.velocity_raw).map(f32::to_bits),
-    ) {
+    let group_velocity = group.and_then(|g| g.velocity_raw).map(f32::to_bits);
+    let group_duration = group.and_then(|g| g.duration_raw);
+    // The two saves retain the same event. L8 also changed the raw velocity
+    // within VEL 63. A length-only Studio edit keeps the original float.
+    if single_player
+        && src.velocity_raw == Some(129)
+        && src.duration_ticks == Some(1200)
+        && matches!(
+            (group_velocity, group_duration),
+            (Some(0x3efcfcff), None) | (Some(0x3efcfcff | 0x3efeff01), Some(2.0))
+        )
+        && isolated_trig(seq, src)
+    {
+        let (label, length) = if group_duration.is_some() {
+            ("held TRIG VEL 63 and LEN 8", 8.)
+        } else {
+            ("held TRIG VEL 63 and stored note length 10", 10.)
+        };
+        warnings.push(format!(
+            "{event} uses {label} in Studio. The note retains velocity byte 129 and 1,200 ticks. Tonverk playback is unverified."
+        ));
+        return (63, length);
+    }
+    let velocity = match (src.velocity_raw, group_velocity) {
         (Some(2), None) => 1,
-        (Some(126 | 127), None) | (None, Some(0x3efeff01)) => 63,
+        (Some(126 | 127), None) | (None, Some(0x3efeff01 | 0x3efcfcff)) => 63,
         (Some(128 | 129), None) | (None, Some(0x3f008082)) => 64,
         (Some(131), None) => 65,
         (Some(133), None) => 66,
@@ -527,7 +578,7 @@ fn expression(
     };
     let length = match (
         src.duration_ticks,
-        group.and_then(|g| g.duration_raw),
+        group_duration,
         seq.default_note_duration_ticks,
     ) {
         (None, Some(2.5), _) => 10.0,
@@ -707,6 +758,7 @@ fn place(
             seq.id, event.id
         ));
     }
+    let single_player = matches!(tv.machine, TonverkMachine::SinglePlayer);
     let notes = if let Some(children) = tv.children_mut() {
         let lane = TRIGGER_PITCHES
             .iter()
@@ -725,7 +777,7 @@ fn place(
         velocity_raw,
         duration_ticks,
     };
-    let (vel, len) = expression(seq, &src, coverage, warnings);
+    let (vel, len) = expression(seq, &src, single_player, coverage, warnings);
     // Use a nearby grid point plus signed microtiming. Never round into a
     // different loop or beyond the editor. Group identity is independent.
     let next = ticks / TICKS + 1;

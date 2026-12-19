@@ -258,7 +258,7 @@ fn p5_matches_controlled_edits_and_reverses_a_note_addition() {
         let preview = Preview::new("Original", original.clone()).unwrap();
         let mut session = Session::default();
         let device = session.add_device(Device::new("TV", &TONVERK, 16));
-        let pattern = PatternRef::from_slot(0);
+        let pattern = PatternRef::from_slot(5);
         preview
             .apply(&mut session, device, &[(id, pattern)].into())
             .unwrap();
@@ -276,6 +276,39 @@ fn p5_matches_controlled_edits_and_reverses_a_note_addition() {
                 .notes
                 .push(digi_core::Note::new(7., 72, 4., 100, 0.)),
             "30-child8" => {
+                // Drum Steps → Copy into. The source retains its own pitch
+                // in Studio. The destination sounds at S7 on the same tick.
+                let mut copied = session.clone();
+                copied.copy_subtracks(child(7), child(6)).unwrap();
+                let plan = project::plan_after_reopen(&temp, &copied, "Rows").unwrap();
+                assert_eq!(plan.changes().len(), 4);
+                let dest = project::export_local(&temp, &plan, "Rows").unwrap();
+                let output = tonverk_project::read_snapshot(&dest).unwrap();
+                let root = "/project/data/sequences/00023/data";
+                assert_eq!(
+                    output.records()[&format!("{root}/ticks/0000000840")],
+                    [2, 2, 21, 22]
+                );
+                assert!(!output
+                    .records()
+                    .contains_key(&format!("{root}/events/0000000020")));
+                assert!(!output
+                    .records()
+                    .contains_key(&format!("{root}/ticks/0000000720")));
+                let preview = Preview::new("Rows", Arc::new(output)).unwrap();
+                let rows = preview.patterns()[&id]
+                    .pattern
+                    .track(7)
+                    .unwrap()
+                    .children()
+                    .unwrap();
+                for (row, pitch, event) in [(6, 71, 22), (7, 72, 21)] {
+                    assert_eq!(rows[row].notes.len(), 1);
+                    let note = &rows[row].notes[0];
+                    assert_eq!((note.pitch, note.step), (pitch, 7.));
+                    assert_eq!(note.source.as_ref().unwrap().event.event_id, event);
+                }
+
                 let notes = &mut session.subtrack_mut(child(7)).unwrap().notes;
                 assert_eq!(notes.len(), 1);
                 notes.clear();
@@ -284,7 +317,7 @@ fn p5_matches_controlled_edits_and_reverses_a_note_addition() {
                 let notes = &mut session
                     .device_mut(device)
                     .unwrap()
-                    .pattern_mut(0)
+                    .pattern_mut(pattern.slot())
                     .unwrap()
                     .track_mut(7)
                     .unwrap()

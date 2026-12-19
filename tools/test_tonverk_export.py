@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import tonverk_export as export
+import tonverk_stage as stage
 
 
 class ExportTests(unittest.TestCase):
@@ -22,6 +23,38 @@ class ExportTests(unittest.TestCase):
         locations = patch.multiple(export, ROOT=self.root, LOCAL=self.root)
         locations.start()
         self.addCleanup(locations.stop)
+
+    def test_held_trig_staging_accepts_only_the_measured_transition_in_isolation(self):
+        key = "/project/data/sequences/00039/data/group_modifiers/00000"
+        velocity = list(bytes.fromhex("0200000000000000000000000000010000fffcfc3e00"))
+        length = list(bytes.fromhex("0200000000010000000000400000000000000000010000fffcfc3e00"))
+        event = "/project/data/sequences/00039/data/events/0000000000"
+        with tempfile.TemporaryDirectory(prefix="drs-p5-") as folder:
+            scratch = Path(folder).resolve()
+            (scratch / "project").mkdir()
+            with patch.object(Path, "cwd", return_value=scratch), patch.object(stage, "write_private") as write:
+                def run(k, before, after, mixed=False):
+                    changes = {k: dict(key=k, before=before, after=after)}
+                    if mixed:
+                        changes[event] = dict(key=event, before=None, after=[2, 2])
+                    (scratch / "plan.json").write_text(json.dumps(changes))
+                    stage.studio_batch()
+                for args in [
+                    (key, velocity, None), (key, [2], velocity),
+                    (key, None, velocity + [0]), (key, None, velocity, True),
+                    (key, None, length), (key, velocity, length, True),
+                    (key, velocity, length[:-5] + [1, 255, 254, 62, 0]),
+                    (key[:-5] + "00256", None, velocity),
+                    (key.replace("group_", "event_"), None, velocity),
+                ]:
+                    with self.assertRaises(ValueError):
+                        run(*args)
+                write.assert_not_called()
+                run(key, None, velocity)
+                write.assert_called_once()
+                self.assertEqual(write.call_args.args[3], {key: bytes(velocity)})
+                run(key, velocity, length)
+                self.assertEqual(write.call_args.args[3], {key: bytes(length)})
 
     def test_new_local_directory_only(self):
         for name in ("", ".", "..", "../archive", "/Volumes/test", "dir/name", "a\\b"):

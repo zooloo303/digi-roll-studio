@@ -152,6 +152,7 @@ impl ClipNote {
     /// Into a real note, with a fresh id.
     pub fn into_note(self) -> Note {
         let mut n = Note::new(self.step, self.pitch, self.len, self.velocity, self.micro);
+        n.tonverk_copy = self.source.is_some();
         n.source = self.source;
         n.prob = self.prob;
         n.fill = self.fill;
@@ -621,8 +622,7 @@ pub fn duplicate_last_bar_up_to(track: &mut Track, max_steps: u16) -> Option<(u1
     let copy_notes = |notes: &mut Vec<Note>| {
         for i in 0..notes.len() {
             if fits(notes[i].step) {
-                let mut note = notes[i].clone();
-                note.reissue_id();
+                let mut note = notes[i].duplicate();
                 note.step += shift;
                 note.len = note
                     .len

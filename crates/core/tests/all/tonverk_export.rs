@@ -396,6 +396,251 @@ mod structural {
         ProjectPlan::new(s, a.device, &[a.pattern])
     }
 
+    fn apply(p: &ProjectPlan) -> Snapshot {
+        let mut data = p.source().records().clone();
+        for (key, c) in p.changes() {
+            match &c.after {
+                None => {
+                    data.remove(key);
+                }
+                Some(v) => {
+                    data.insert(key.clone(), v.clone());
+                }
+            }
+        }
+        let out = Snapshot::from_records(
+            data.into_iter()
+                .map(|(key, v)| RawRecord {
+                    key,
+                    value_hex: v.iter().map(|x| format!("{x:02x}")).collect(),
+                })
+                .collect(),
+        )
+        .unwrap();
+        p.verify(&out).unwrap();
+        out
+    }
+
+    const SINGLE: &str = include_str!(
+        "../../../protocol/tests/fixtures/tonverk-os151-controlled/12-single-player.json"
+    );
+
+    fn pitched(s: &mut Session, a: LaneAddress) -> &mut Vec<Note> {
+        s.lane_mut(LaneAddress {
+            lane: LaneKind::Main,
+            ..a
+        })
+        .unwrap()
+        .notes
+        .unwrap()
+    }
+
+    fn reopen(s: Session) -> Session {
+        Project::from_json(&Project::new(s).to_json().unwrap())
+            .unwrap()
+            .session
+    }
+
+    #[test]
+    fn held_velocity_is_explicit_and_keeps_the_underlying_event() {
+        let (mut s, a) = setup(Snapshot::from_json(SINGLE).unwrap(), 2);
+        pitched(&mut s, a)[0].velocity = 63;
+        let session = reopen(s);
+        let note = plan(&session, a).unwrap();
+        let event = "/project/data/sequences/00039/data/events/0000000000";
+        assert!(note.changes().contains_key(event));
+        let held = ProjectPlan::single_player_trig(&session, a.device, a.pattern).unwrap();
+        let group = "/project/data/sequences/00039/data/group_modifiers/00000";
+        assert_eq!(held.changes().len(), 1);
+        assert!(held.changes()[group].before.is_none());
+        let result = apply(&held);
+        assert_eq!(result.records()[event], held.source().records()[event]);
+        let (mut back, b) = setup(result, 2);
+        let first = &pitched(&mut back, b)[0];
+        assert_eq!((first.velocity, first.len), (63, 10.));
+        let src = first.source.as_ref().unwrap();
+        assert_eq!(src.velocity_raw, Some(129));
+        assert_eq!(
+            src.event
+                .group_modifier
+                .as_ref()
+                .unwrap()
+                .velocity_raw
+                .unwrap()
+                .to_bits(),
+            0x3efcfcff
+        );
+        pitched(&mut back, b)[0].velocity = 64;
+        assert!(ProjectPlan::single_player_trig(&back, b.device, b.pattern).is_err());
+        assert!(plan(&back, b).is_err());
+        pitched(&mut back, b)[0].velocity = 63;
+        pitched(&mut back, b)[0].len = 9.;
+        assert!(ProjectPlan::single_player_trig(&back, b.device, b.pattern).is_err());
+        pitched(&mut back, b)[0].len = 8.;
+        assert!(plan(&back, b).is_err());
+        let held = ProjectPlan::single_player_trig(&reopen(back), b.device, b.pattern).unwrap();
+        let result = apply(&held);
+        assert_eq!(result.records()[event], held.source().records()[event]);
+        let (mut shorter, c) = setup(result, 2);
+        let n = &pitched(&mut shorter, c)[0];
+        assert_eq!((n.velocity, n.len), (63, 8.));
+        let src = n.source.as_ref().unwrap();
+        assert_eq!(src.duration_ticks, Some(1200));
+        let modifier = src.event.group_modifier.as_ref().unwrap();
+        assert_eq!(modifier.velocity_raw.unwrap().to_bits(), 0x3efcfcff);
+        assert_eq!(modifier.duration_raw, Some(2.));
+    }
+
+    #[test]
+    fn held_velocity_rejects_shared_groups_locks_and_combined_edits() {
+        let (mut s, a) = setup(Snapshot::from_json(SINGLE).unwrap(), 2);
+        for case in [
+            "pitch",
+            "length",
+            "unmeasured",
+            "condition",
+            "multiple",
+            "copy",
+        ] {
+            let mut bad = s.clone();
+            let notes = pitched(&mut bad, a);
+            notes[0].velocity = 63;
+            match case {
+                "pitch" => notes[0].pitch += 1,
+                "length" => notes[0].len = 8.,
+                "unmeasured" => notes[0].velocity = 65,
+                "condition" => notes[0].fill = Some(true),
+                "multiple" => notes[1].velocity = 63,
+                "copy" => notes.push(notes[1].duplicate()),
+                _ => unreachable!(),
+            }
+            assert!(
+                ProjectPlan::single_player_trig(&bad, a.device, a.pattern).is_err(),
+                "{case}"
+            );
+        }
+        let notes = pitched(&mut s, a);
+        let mut copy = notes[0].duplicate();
+        copy.pitch += 4;
+        notes.push(copy);
+        let (mut chord, b) = setup(apply(&plan(&s, a).unwrap()), 2);
+        pitched(&mut chord, b)[0].velocity = 63;
+        assert!(ProjectPlan::single_player_trig(&chord, b.device, b.pattern)
+            .unwrap_err()
+            .contains("isolated"));
+        let mut records: Vec<RawRecord> = serde_json::from_str(SINGLE).unwrap();
+        records.push(RawRecord {
+            key: "/project/data/sequences/00039/data/group_modifiers/00000".into(),
+            value_hex: "02000000000000000000000000000000".into(),
+        });
+        let (mut locked, b) = setup(Snapshot::from_records(records).unwrap(), 2);
+        pitched(&mut locked, b)[0].velocity = 63;
+        assert!(ProjectPlan::single_player_trig(&locked, b.device, b.pattern).is_err());
+    }
+
+    #[test]
+    fn clipboard_survives_removal_of_original_and_preserves_alternate_velocity() {
+        use digi_core::edit_ops::{place_clipboard, Caret, ClipNote, PasteBounds};
+        let mut records: Vec<RawRecord> = serde_json::from_str(SINGLE).unwrap();
+        let root = "/project/data/sequences/00039/data";
+        // An alternate measured encoding of VEL 64. Do not normalize a
+        // copied override to 129, even after deleting its source.
+        let key = format!("{root}/events/0000000000");
+        let r = records.iter_mut().find(|r| r.key == key).unwrap();
+        r.value_hex = "020201b009013c0180010000".into();
+        let (mut s, a) = setup(Snapshot::from_records(records).unwrap(), 2);
+        let notes = pitched(&mut s, a);
+        let clip = [ClipNote::from(&notes.remove(0))];
+        let dest = Some(Caret {
+            step: 12.,
+            pitch: 67,
+        });
+        let placed = place_clipboard(&clip, dest, &PasteBounds::new(256.));
+        notes.extend(placed.notes.into_iter().map(ClipNote::into_note));
+        let s = reopen(s);
+        let p = plan(&s, a).unwrap();
+        assert!(p.changes()[&key].after.is_none());
+        let (mut back, a) = setup(apply(&p), 2);
+        let copy = pitched(&mut back, a)
+            .iter()
+            .find(|n| n.step == 12.)
+            .unwrap();
+        let src = copy.source.as_ref().unwrap();
+        assert_eq!((src.event.event_id, src.velocity_raw), (20, Some(128)));
+        assert_eq!((copy.pitch, copy.velocity, copy.len), (67, 64, 10.));
+        assert!(!copy.tonverk_copy);
+    }
+
+    #[test]
+    fn legacy_copies_require_an_unambiguous_survivor_regardless_of_order() {
+        let (mut s, a) = setup(Snapshot::from_json(SINGLE).unwrap(), 2);
+        let notes = pitched(&mut s, a);
+        for pitch in [67, 64] {
+            let mut copy = notes[0].clone();
+            copy.reissue_id();
+            copy.pitch = pitch;
+            notes.push(copy);
+        }
+        notes[0].velocity = 88;
+        let mut s = reopen(s);
+        let expected = apply(&plan(&s, a).unwrap());
+        pitched(&mut s, a).reverse();
+        assert_eq!(apply(&plan(&s, a).unwrap()), expected);
+        let root = "/project/data/sequences/00039/data";
+        assert_eq!(
+            expected.records()[&format!("{root}/ticks/0000000000")],
+            [2, 3, 0, 20, 21]
+        );
+        let (mut back, b) = setup(expected, 2);
+        let voices: Vec<_> = pitched(&mut back, b)
+            .iter()
+            .filter(|n| n.step == 0.)
+            .map(|n| {
+                (
+                    n.source.as_ref().unwrap().event.event_id,
+                    n.pitch,
+                    n.velocity,
+                )
+            })
+            .collect();
+        assert_eq!(voices, [(0, 60, 88), (20, 64, 64), (21, 67, 64)]);
+        pitched(&mut s, a).last_mut().unwrap().step = 10.;
+        assert!(plan(&s, a).unwrap_err().contains("Cannot identify"));
+    }
+
+    #[test]
+    fn copies_cannot_bypass_source_and_lock_checks() {
+        let (s, a) = setup(Snapshot::from_json(PAN).unwrap(), 2);
+        for case in [
+            "locked source",
+            "locked destination",
+            "foreign",
+            "tampered",
+            "missing",
+            "condition",
+        ] {
+            let mut changed = s.clone();
+            let notes = pitched(&mut changed, a);
+            let from = if case == "locked source" { 2. } else { 0. };
+            let mut copy = notes.iter().find(|n| n.step == from).unwrap().duplicate();
+            copy.step = 12.;
+            match case {
+                "locked destination" => copy.step = 2.,
+                "foreign" => {
+                    Arc::make_mut(copy.source.as_mut().unwrap())
+                        .event
+                        .snapshot_id = Some("elsewhere".into())
+                }
+                "tampered" => Arc::make_mut(copy.source.as_mut().unwrap()).velocity_raw = Some(127),
+                "missing" => copy.source = None,
+                "condition" => copy.prob = Some(20),
+                _ => (),
+            }
+            notes.push(copy);
+            assert!(plan(&changed, a).is_err(), "{case}");
+        }
+    }
+
     #[test]
     fn add_delete_and_micro_move_match_hardware_subsets() {
         let a = Snapshot::from_json(S7).unwrap();
@@ -469,27 +714,7 @@ mod structural {
         assert!(!p
             .changes()
             .contains_key(&format!("{root}/events/0000000021")));
-        let mut data = p.source().records().clone();
-        for (key, c) in p.changes() {
-            match &c.after {
-                None => {
-                    data.remove(key);
-                }
-                Some(v) => {
-                    data.insert(key.clone(), v.clone());
-                }
-            }
-        }
-        let out = Snapshot::from_records(
-            data.into_iter()
-                .map(|(key, v)| RawRecord {
-                    key,
-                    value_hex: v.iter().map(|x| format!("{x:02x}")).collect(),
-                })
-                .collect(),
-        )
-        .unwrap();
-        p.verify(&out).unwrap();
+        let out = apply(&p);
         let (roundtrip, row) = setup(out, 1);
         let moved = &roundtrip
             .lane(LaneAddress {

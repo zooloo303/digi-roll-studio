@@ -1,4 +1,4 @@
-//! Derive a closed set of event and tick edits from the immutable import. No
+//! Derive a closed set of sequence edits from the immutable import. No
 //! device path or record value is accepted from the editable pattern itself.
 use crate::{device::TONVERK, tonverk_import::Preview, DeviceId, Pattern, PatternRef, Session};
 use digi_protocol::tonverk_project::Snapshot;
@@ -24,6 +24,12 @@ pub struct ProjectPlan {
     patterns: Vec<(PatternRef, u32, usize)>,
 }
 
+#[derive(Clone, Copy)]
+enum Target {
+    Notes,
+    SinglePlayerTrig,
+}
+
 impl ProjectPlan {
     pub fn project(&self) -> &str {
         &self.project
@@ -40,6 +46,29 @@ impl ProjectPlan {
 
     /// One source per export. A DRS slot can differ from its native pattern ID.
     pub fn new(session: &Session, device: DeviceId, slots: &[PatternRef]) -> Result<Self, String> {
+        Self::build(session, device, slots, Target::Notes)
+    }
+
+    /// Opt in to one measured held-TRIG edit. Never infer this intent from
+    /// an ordinary note edit, even when the current group has only one note.
+    pub fn single_player_trig(
+        session: &Session,
+        device: DeviceId,
+        slot: PatternRef,
+    ) -> Result<Self, String> {
+        let plan = Self::build(session, device, &[slot], Target::SinglePlayerTrig)?;
+        if plan.changes.len() != 1 {
+            return Err("Select one isolated Single Player trig.".into());
+        }
+        Ok(plan)
+    }
+
+    fn build(
+        session: &Session,
+        device: DeviceId,
+        slots: &[PatternRef],
+        target: Target,
+    ) -> Result<Self, String> {
         let device = session
             .device(device)
             .filter(|d| d.model == &TONVERK)
@@ -88,7 +117,7 @@ impl ProjectPlan {
                 return Err("Choose patterns from one saved project.".into());
             }
             let before = plan.changes.len();
-            plan.diff(&row.pattern, edited)
+            plan.diff(&row.pattern, edited, target)
                 .map_err(|e| format!("{} · {e}", slot.label()))?;
             let count = plan.changes.len() - before;
             if count > 0 {
@@ -101,7 +130,7 @@ impl ProjectPlan {
         Ok(plan)
     }
 
-    fn diff(&mut self, original: &Pattern, edited: &Pattern) -> Result<(), String> {
+    fn diff(&mut self, original: &Pattern, edited: &Pattern, target: Target) -> Result<(), String> {
         let mut normalized = edited.clone();
         for (i, base) in original.tracks().iter().enumerate() {
             let track = normalized.track_mut(i).ok_or("Missing track.")?;
@@ -111,7 +140,7 @@ impl ProjectPlan {
             track.mute = base.mute;
             track.solo = base.solo;
             track.ghost_hidden = base.ghost_hidden;
-            self.sequence(base, track)
+            self.sequence(base, track, target)
                 .map_err(|e| format!("T{} · {e}", i + 1))?;
             track.notes.clone_from(&base.notes);
             if let (Some(old), Some(new)) = (

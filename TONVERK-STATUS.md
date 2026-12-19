@@ -38,8 +38,9 @@ The local test build lives in `dist/tonverk-instruments-26/`. The separate
 launcher selects the existing Python reader for copied project folders.
 Extracted JSON and session sources need no Python.
 
-**P5 now adds, deletes and moves notes offline. Setup OUT remains disabled.**
-Hardware Save As and reload have passed for the earlier velocity trials only.
+**P5 editor round trips pass offline. Setup OUT remains disabled.**
+Pitch 72 passed Save As and separate reload. The subsequent Single Player
+VEL 63 edit survived reload and DRS reproduced its group record offline.
 The operator reported that [auditioning in Multi Player 0.6.1.22](#audition-in-build-22)
 worked well. [Build 24](#build-24) separates pattern and instrument transfers on `codex/tonverk-multi-player`.
 The installed app is unchanged.
@@ -50,32 +51,103 @@ The installed app is unchanged.
 | P2 — saved-project import | ProjectV19 import is read-only. All 44 private saves passed the archive test. Unknown records survive. Some machine selectors, modifiers and pitch semantics remain unresolved. |
 | P3 — editors and MIDI | [Live checks](#p3-live-validation--december-14) passed for playback, mutes, solo, LUMI recording and page tracking. User confirmed Undo/Redo in Steps 19 and track clearing in Steps 20. |
 | P4 — Kit Builder | [Diagnostic kits](#hardware-evidence-and-limits) loaded and round-tripped on OS 1.5.1. All eight slots, the measured layer boundaries and five variation modes were heard. |
-| P5 — native project export | Exact copy, zero-edit writer, two S3 edits and one S5 edit verified through Save As on OS 1.5.1. The three individual edits and one three-trig batch survived separate reloads. Note insertion, deletion, movement, pitch and length have offline coverage. |
+| P5 — native project export | Exact copy, zero-edit writer, two S3 edits and one S5 edit verified through Save As on OS 1.5.1. The three individual edits and one three-trig batch survived separate reloads. Pitch 72 preserved all 213 events through Save As and the pitch survived a separate reload. Copies, pitched chords, swaps and repeated exports after deletions have offline coverage. |
 | P6 — live integration | Live pattern fetch, write and automatic sound assignment remain unverified. |
+
+## P5 pitch trial — December 17
+
+The operator reported Multi 64 R1 active and approved one transfer to a new
+**DRS P5 Pitch 72** project. The piano roll changed A03 T8 step 1 on Decode
+12 from MIDI 60 to 72. Only sequence 39 event 0 byte 6 changed. DRS reopened
+the export at C6, VEL 64, LEN 10, with D5 on step 2. The original parameter
+page is the only difference from Decode 13.
+
+Three reads verified all ten exported files and 241 unchanged files in 28
+previous projects. All 4,241 logical records matched the export. The 26
+sample paths and three visible instrument paths matched the SD reader backup
+on the card. The Mac safely ejected Tonverk. The pre-load baseline is
+`local/tonverk-p5-card-20261214/usb-baseline/pitch-72-17/pass-3.json`.
+The private local run is `local/tonverk-p5-pitch-72-pkSdHd/`.
+
+**Held step 1 confirmed in the same loaded project.** The operator read
+VEL 64 / LEN 10 on A02 T8 S1 (Subtracks) and VEL 100 / LEN 1/4 on
+A03 T8 (Single Player). Both notes store event velocity 129 and duration
+1,200 ticks. A03 retained those fields after the machine change. The USB
+readback matches every musical record of the hardware-authored Decode 13.
+Both A02 and A03 step 1 lack a group modifier. Single Player changes to
+held VEL and LEN in other tests used group records. See the
+[comparison](TONVERK-PROJECT-IMPORT-NOTES.md#pitch-72-panel-check--december-17).
+The import preview now flags pitched tracks with per-note expression.
+
+**Hardware Save As retained the event fields.** The operator saved
+**DRS P5 Pitch 72 R1**. Three reads agreed on all 259 files in 30
+named projects. The eight R1 files were the only additions. All 251
+previous files matched by name, size, SHA-256 and modification time.
+The Mac safely ejected Tonverk. The new baseline is
+`local/tonverk-p5-card-20261214/usb-baseline/save-pitch-72-17/pass-3.json`.
+
+DRS reopened R1 in format 3. All 213 events survived byte for byte.
+A03 T8 step 1 still holds MIDI 72, raw velocity 129 and duration 1,200
+ticks without a group 0 modifier. The only differences from the transfer
+are Source → Trig on the selected page and an added group 1 record on
+**step 2**. It matches a default-value example from Decode 38. Its cause
+is unknown.
+
+**Separate reload confirmed.** On DRS P5 Pitch 72 R1, the operator
+read C6 on A03 T8 step 1 and D5 on step 2. Both held trigs showed
+VEL 100 / LEN 1/4. Step 1 has explicit event expression and step 2
+has none. The panel does not distinguish them in this trial. Load
+warnings were not reported either way. Playback remains unverified.
+No further transfer is authorized.
+
+**Held VEL 63 confirmed.** Starting from R1, the operator set A03 T8 step 1
+VEL to 63 and saved **DRS P5 Pitch V63**. Three reads agreed on 267 files
+across 31 named projects. The eight new files were the only additions.
+Every prior file matched by name, size, SHA-256 and modification time.
+The Mac safely ejected Tonverk. The new baseline is
+`local/tonverk-p5-card-20261214/usb-baseline/pitch-v63-18/pass-3.json`.
+
+Tonverk added only sequence 39 group modifier 0. All 4,242 previous records
+matched. After switching to R1 and reloading V63 the operator confirmed
+C6 / 63 / 1/4 and D5 / 100 / 1/4. Studio now uses the confirmed VEL 63 for
+this isolated Single Player case. It retains the event's 1,200 ticks as
+10 steps in the roll. The held length is still the sequence default.
+The opt-in held-trig writer reproduced all 4,243 records offline.
+
+**LEN 8 capture.** The operator saw LEN 8 (1/2) and saved **DRS P5 Pitch L8**.
+All three reads agreed on 275 files in 32 named projects. All 267 previous
+files matched, including modification times. The Mac safely ejected Tonverk.
+The baseline is `local/tonverk-p5-card-20261214/usb-baseline/pitch-l8-19/pass-3.json`.
+All 213 events and 134 ticks matched V63. Group 0 gained duration 2.0 and
+switched to the other measured VEL 63 float. Nine kit parameters also
+changed for unknown reasons. The offline writer preserves the V63 kit
+and velocity bytes. Its length-only result reimports at C6 / 63 / 8.
+This output has not been transferred or played on the device.
 
 ## Offline P5 handoff after build 24
 
-Continue on `codex/tonverk-multi-player`. Build 24 and its test-only
-expression writer are checkpointed at `2fd158b`. No new app build is
-needed for the subsequent offline writer work. Keep Setup OUT disabled
-and use disposable local project copies.
+The offline writer work continues from `59b709c` on
+`codex/tonverk-multi-player`. Build 24 remains at `2fd158b`. No app
+installation, card write, MIDI or hardware validation in this round.
 
-The [writer tests and next steps](tools/TONVERK-PROJECT-EXPORT.md#studio-pattern-edits)
-cover eight comparisons with hardware saves and one mixed batch that
-reimported successfully. Decode 29 → 30 verifies adding a note. The reverse
-comparison checks deletion. Decode 18 → 19 verifies microtiming under a PAN
-lock. Whole-step moves, deletion and event ID allocation still need independent
-device evidence. No card writes or hardware tests were performed this session.
+The [editor round trips](tools/TONVERK-PROJECT-EXPORT.md#editor-round-trips)
+passed for Single Player, Multi Player and Subtracks. Session save/reopen
+now distinguishes a copied note from its original even after a swap or
+deletion. Older sessions with ambiguous duplicates fail safely. Two native
+exports after deleting a middle chord voice matched all 4,240 records.
+Reimport, swaps, another copy and a pasted chord preserved the remaining
+IDs and allocated new ones above the highest survivor. Same-pitch collisions
+and the unmeasured VEL 93 from the default chord taper still block export.
 
-Verification passed for 2,476 workspace tests, 18 Python tests, workspace
-Clippy with warnings denied, all nine disk tests including the offline writer,
-and the 44-save import archive.
+Verification passed for 2,482 offline workspace tests (port enumeration
+skipped), 19 Python tests and all-target workspace Clippy with warnings
+denied. The private tests passed for the 44-save import archive, three
+pitch-series captures and seven opt-in P5 tests including the pitch-only
+and held-trig trials, the earlier comparisons and the mixed batch.
 
-Next, test actual editor commands through session save/reopen and native
-reimport. Resolve duplicate provenance on copied notes and exercise pitched
-chords, swaps and a second export after deleting a nonfinal event. Preserve
-the original and all unrelated records. The [December 16 hardware trials](#p5-handoff--native-saved-project-export)
-remain a separate checkpoint.
+The [hardware sequence](tools/TONVERK-PROJECT-EXPORT.md#recommended-hardware-sequence)
+starts with the pitch trial above. Independently measure deletion, ID
+allocation and whole-step moves before trying combined edits.
 
 ## Build 24
 

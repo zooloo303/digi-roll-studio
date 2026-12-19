@@ -4,7 +4,8 @@
 
 Build 24 keeps **Setup → OUT → Export project…** disabled. The native
 project writer runs only in offline tests. It creates a new project in a
-private temporary directory and removes it after verification.
+private temporary directory and normally removes it after verification.
+The isolated pitch trial can retain a verified local copy as described below.
 
 `ProjectPlan` compares selected slots with the immutable ProjectV19 import.
 It uses the original pattern IDs even when import assigned different DRS
@@ -12,7 +13,9 @@ slots. Select patterns from one source only. On recognized Subtracks,
 Single Player and Multi Player tracks the offline writer supports the following.
 
 - Add a new note with explicit pitch, delete a note or move it within the
-  same native sequence. Drum pitches must match the destination subtrack.
+  same native sequence. Copy a chord or a drum row within that sequence.
+  Drum Steps keeps the stored source pitch on a row copy. The planner uses
+  the destination trigger pitch on its private clone, as playback does.
 - Change velocity to a measured value of 1, 63–66, 72, 86–88, 100 or 127.
 - Change length to 1–30,720 whole ticks at 120 ticks per step.
 - Change pitch or place a note off-grid by an exact number of ticks within
@@ -30,11 +33,34 @@ deletion, the writer removes the tick record if the last reference goes away.
 The latter policy reverses a captured addition. We have no independent
 hardware capture of a delete. Unchanged sibling references retain their order.
 
-The writer rejects duplicate native sources, collisions at the same pitch and
+Alt-drag, clipboard placement, Duplicate bar and Copy into retain the original
+`NoteSource`. An optional `tonverkCopy` flag on the Studio note distinguishes a
+copy from its original across save and reopen. The flag is absent on ordinary
+notes. It never enters the native database. Copies receive fresh IDs in time
+and pitch order, even if the original moved or was deleted. Unchanged copies
+retain raw velocity and duration overrides. Import and editor ID repair do
+not mark copies. Track length changes remain unsupported.
+
+For older sessions with multiple unmarked claims on one event, the note at
+the imported pitch, step and microtiming keeps the ID. Without a unique
+match the plan fails. A lone unmarked claimant is treated as a survivor.
+Copies must match their complete source and cannot clone locks or modifiers.
+Different pitches can share a tick. Swaps are checked at their final positions.
+
+The writer rejects foreign or altered sources, collisions at the same pitch and
 tick, broken references, unsupported timing, implicit pitches in a sequence
 being restructured, and edits to modifiers, automation or track settings.
 Within-group timing edits can preserve an existing group lock, as in 18 → 19.
 Studio routing, mutes and solos stay local.
+
+**Single Player held TRIG trial.** Ordinary note edits target events.
+`ProjectPlan::single_player_trig` separately tests two held edits on an
+isolated on-grid note with event velocity byte 129 and duration 1,200 ticks.
+First set VEL 63 on an unmodified group. After reimport, set LEN 8 on
+that exact velocity group. Neither step rewrites the event. Shared groups,
+extra edits, unknown events, locks and other transitions are rejected.
+Staging accepts only these two group transitions, one per batch.
+Setup OUT remains disabled.
 
 The writer checks the entire source against the import, applies one RocksDB
 batch to a private copy, and checks every record after staging and again
@@ -45,8 +71,8 @@ Run from the repository root with the private OS 1.5.1 archives present and
 `DRS_TONVERK_PYTHON` set to the [pinned reader](TONVERK-PROJECT-READER.md).
 
 ```sh
-cargo test -p digi_core tonverk_export
-cargo test -p digi_roll_studio --lib tonverk_disk::tests::p5_ -- --ignored --nocapture
+cargo test --offline -p digi_core --test all tonverk_export
+cargo test --offline -p digi_roll_studio --lib p5_ -- --include-ignored --nocapture
 ```
 
 | Source | Edited copy compared with | Records checked per copy |
@@ -69,6 +95,110 @@ the note positions, length and velocity. The original project stayed intact.
 Separate fixture tests cover two remapped patterns and malformed tick lists.
 Hardware loading and playback of these outputs remain untested.
 
+### Editor round trips
+
+The [headless roll tests](../crates/app/src/ui/pianoroll/tests/p5.rs)
+drive real egui gestures. Clipboard placement uses the core command directly.
+The [drum test](../crates/app/src/ui/tonverk_disk/tests.rs) calls the same
+child copy operation as Drum Steps. These tests import into Studio A06,
+save and reopen with the Session panel in temporary storage, export a
+fresh database and reimport. Session recovery is disabled and no MIDI
+ports are supplied. The roll tests also compare source files byte for byte,
+check the exact changed keys and compare every reimported note on T8.
+Reopening an unchanged output produces no further edits.
+
+| Source | Operation and result | Changed keys | Output records |
+|---|---|---:|---:|
+| Decode 12, A03 T8 | Delete event 1. Alt-drag event 0 twice, resize and change velocity. Tick 0 holds IDs 0, 20, 21 at pitches 60, 64, 67. | 5 | 4,241 |
+| Chord | Delete middle voice 20. IDs 0 and 21 remain. Two fresh exports matched across every record. | 2 each | 4,240 each |
+| Sparse chord | Swap pitches at tick 0, exchange events 2 and 3 across steps 33 and 34, then Alt-drag the moved voice. New ID 22 skips the holes. | 8 | 4,242 |
+| Swaps | Paste both voices at step 25 and delete original 21. IDs 23 and 24 retain distinct lengths and velocities. | 5 | 4,244 |
+| Decode 27, A03 T8 | Draw a Multi Player major triad at step 13. VEL 93 blocks the plan. Shift-drag to 72 yields pitches 60, 64, 67 with velocities 86, 72, 100. | 4 | 4,287 |
+| Decode 30, A02 T8 | Copy S8 into S7. Event 20 disappears. S8 keeps 21, S7 receives 22 and tick 840 lists both in that order. | 4 | 4,272 |
+
+Both a move and an Alt-drag onto an occupied pitch and tick failed during
+planning after session reopen. Fixture tests also reject ambiguous legacy
+copies and altered, foreign or locked sources. The editor's default chord
+taper can produce unmeasured velocities. No velocity interpolation is enabled.
+
+### Recommended hardware sequence
+
+The [pitch trial](../TONVERK-STATUS.md#p5-pitch-trial--december-17)
+passed USB readback and loaded with the intended pitches. The operator
+read **64 / 10** on A02 T8 S1 and **100 / 1/4** on A03 T8 while holding
+step 1. Both event records contain velocity 129 and duration 1,200 ticks.
+Save As to **DRS P5 Pitch 72 R1** preserved all 213 events, including
+both sets of raw values. A03 T8 gained a group record on step 2, with
+the same payload seen on a default Single Player trig in Decode 38.
+The selected parameter page changed to Trig. No other records changed.
+On separate reload, the operator confirmed C6 and D5 on A03 T8 steps 1
+and 2. Both held trigs showed VEL 100 / LEN 1/4. These results do not
+establish playback. See the [panel comparison](../TONVERK-PROJECT-IMPORT-NOTES.md#pitch-72-panel-check--december-17).
+
+On **DRS P5 Pitch V63**, step 1 showed C6 / 63 / 1/4 on reload and step 2
+remained D5 / 100 / 1/4. The opt-in piano-roll test reproduced all 4,243
+records from a disposable copy of R1. Reimport and a subsequent pitch
+change on event 2 preserved both step groups.
+
+**DRS P5 Pitch L8** added group duration 2.0 for LEN 8. The hardware
+save also changed the VEL 63 float and nine kit fields. The length-only
+test starts with V63 and resizes C6 in the roll. It verifies the captured
+duration, the original velocity bytes and all 4,242 other records.
+Both L8 versions reimport at C6 / 63 / 8. The hardware save and Studio
+export differ in the group velocity bytes and nine kit records.
+
+**Pause transfers here.** Check the held steps after reloading L8. To
+isolate the extra changes, use a fresh Save As from V63 without edits
+as a control, then repeat only LEN 8 from a fresh reload of V63 under
+another unused name. Compare group 0 and kit 2 preset 1504 separately.
+Keep the captures as evidence even if the changes do not recur. Once
+the discrepancy is understood, a separately approved load of the
+Studio length-only copy can check C6 / 63 / 8 against D5 / 100 / 1/4,
+followed by Save As, readback and a separate reload.
+
+To verify the three private captures per save and the format 3 round trip,
+use the pinned reader and run `cargo test --offline -p digi_roll_studio --test all tonverk_pitch_ -- --ignored`.
+
+To reproduce the pitch-only editor test and retain its local output, set
+the pinned reader as above and run the following command.
+
+```sh
+DRS_KEEP_P5_PITCH=1 cargo test --offline -p digi_roll_studio --lib p5_roll_pitch_only -- --ignored --nocapture
+```
+
+The test creates a unique `local/tonverk-p5-pitch-72-*/` directory. Only
+`project/` contains native files. The adjacent JSON files are Studio sessions.
+The test accepts no device destination. Keep Setup OUT disabled. Before a separately approved
+trial, check the active project, unsaved work, OS and card backup. Use an
+unused project name for each transfer and another for each Save As.
+Verify the source, exported files, logical changes and asset availability
+before transferring. Never open the card database directly.
+
+1. **Pitch only.** Use Decode 12 A03 T8 step 1, MIDI 60 → 72 (C5 → C6
+   on the panel). Sequence 39 event 0 should be the sole changed record.
+   Compare with 13, accounting for its parameter page. Record held VEL
+   and LEN independently on A02 T8 S1 and A03 T8. Raw event values do
+   not establish what Single Player displays or plays. Check step 2
+   unchanged. Test Decode 07 → 08 length separately.
+2. **One insertion.** Use Decode 29 A02 T8 S8 step 8. Expect event 21,
+   pitch 72 and tick 840. Check S7 step 7 remains. Compare against 30
+   with the original subtrack selection retained.
+3. **Measure structural rules on disposable hardware saves.** Starting
+   from separate copies of 30, capture a nonfinal deletion (S7 step 7),
+   a subsequent addition and a whole-step move individually. Compare
+   event numbering, empty versus absent ticks and group changes with
+   the planner before transferring these edits. Measure VEL 93 separately.
+4. **Chords and swaps.** First add one voice to an existing tick, then
+   remove a middle voice and add a new one after reload. Check sibling
+   order, identity, pitch, length, velocity and audible playback. Test
+   pitch swaps and step swaps separately before combining operations.
+
+At every stage inspect neighbors, other patterns, kits, routing and sample
+references. Stop on a warning or unexplained difference. After Save As,
+recapture with matching file reads, compare every record on a disposable
+copy, then switch to a control and separately reload the resave. Record
+playback and panel observations separately from database equality.
+
 ### Continuing offline
 
 Start with `crates/core/src/tonverk_export/project/sequence.rs` for note
@@ -78,12 +208,6 @@ is `crates/app/src/ui/tonverk_disk/project.rs` with the private RocksDB
 operation in `tools/tonverk_stage.py`. Native tests use the local
 `tonverk-controlled-captures-20261211` and `tonverk-controlled-captures-20261212`
 archives and the earlier P5 copies under `local/`.
-
-Next, exercise real editor operations through save, reopen and native reimport.
-Include copy/paste where two Studio notes cite one original event, currently
-rejected as ambiguous. Cover sparse IDs after a second export and test swaps
-and collisions on pitched tracks. Keep Setup OUT disabled and all database
-writes in disposable local storage.
 
 ## Original fixed trials
 

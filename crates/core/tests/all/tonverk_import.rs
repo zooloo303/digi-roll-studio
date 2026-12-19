@@ -106,6 +106,29 @@ fn late_steps_independent_overrides_and_mapping_zero_belong_to_the_right_parent(
 }
 
 #[test]
+fn pitch_trial_keeps_raw_expression_and_flags_the_held_trig_discrepancy() {
+    let p = preview(include_str!(
+        "../../../protocol/tests/fixtures/tonverk-os151-controlled/13-pitch.json"
+    ));
+    let drums = &p.patterns()[&1];
+    let single = &p.patterns()[&2];
+    let drum = &drums.pattern.track(7).unwrap().children().unwrap()[0].notes[0];
+    let pitched = &single.pattern.track(7).unwrap().notes[0];
+    assert_eq!((drum.pitch, pitched.pitch), (60, 72));
+    for n in [drum, pitched] {
+        let src = n.source.as_ref().unwrap();
+        assert_eq!(
+            (src.velocity_raw, src.duration_ticks),
+            (Some(129), Some(1200))
+        );
+        assert!(src.event.group_modifier.is_none());
+    }
+    let notice = |s: &String| s.starts_with("T8 ") && s.contains("held TRIG");
+    assert!(single.diagnostics.iter().any(notice));
+    assert!(!drums.diagnostics.iter().any(notice));
+}
+
+#[test]
 fn pitched_machines_keep_group_parameters_and_stored_micro_separate() {
     for (file, machine, speed, velocity, len) in [
         (

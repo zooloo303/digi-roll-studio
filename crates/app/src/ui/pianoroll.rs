@@ -1856,14 +1856,7 @@ impl PianoRoll {
                             .notes
                             .iter()
                             .filter(|n| self.selected.contains(&n.id))
-                            .map(|n| {
-                                let mut copy = n.clone();
-                                // Two notes carrying one id makes the selection
-                                // ambiguous, so `Note::reissue_id` exists for
-                                // exactly this and for paste.
-                                copy.reissue_id();
-                                copy
-                            })
+                            .map(Note::duplicate)
                             .collect();
                         if !clones.is_empty() {
                             self.selected = clones.iter().map(|n| n.id).collect();
@@ -2583,6 +2576,7 @@ impl PianoRoll {
 
 #[cfg(test)]
 mod tests {
+    mod p5;
     use super::*;
     use digi_core::edit_ops::{MICRO_MAX, MICRO_MIN};
     use digi_core::TrackKind;

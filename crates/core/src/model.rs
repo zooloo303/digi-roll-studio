@@ -35,6 +35,9 @@ fn next_note_id() -> u32 {
 pub struct Note {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<Arc<crate::lanes::NoteSource>>,
+    /// Retains the source for expression, but does not own its native event ID.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tonverk_copy: bool,
     pub id: u32,
     pub step: f64,
     pub pitch: u8,
@@ -56,6 +59,7 @@ impl Note {
     pub fn new(step: f64, pitch: u8, len: f64, velocity: u8, micro: f64) -> Self {
         Self {
             source: None,
+            tonverk_copy: false,
             id: next_note_id(),
             step,
             pitch,
@@ -72,8 +76,15 @@ impl Note {
         NEXT_NOTE_ID.fetch_max(highest.saturating_add(1), std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// A fresh identity for a note that was copied. Paste, alt-drag and undo all
-    /// need this: two notes carrying one id makes the selection ambiguous.
+    /// A musical copy can move independently of its original, including
+    /// after reopening a session. Import and ID repair only reissue_id.
+    pub fn duplicate(&self) -> Self {
+        let mut copy = self.clone();
+        copy.reissue_id();
+        copy.tonverk_copy = self.source.is_some();
+        copy
+    }
+
     pub fn reissue_id(&mut self) {
         self.id = next_note_id();
     }

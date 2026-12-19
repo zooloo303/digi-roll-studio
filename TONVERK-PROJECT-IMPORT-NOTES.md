@@ -202,6 +202,80 @@ on Single Player, not modifier/default precedence for notes lacking that field.
 A 284-record native fixture and one regression test cover the change; no decoder
 logic change was required. The full capture retains all 213 events.
 
+### Pitch 72 panel check — December 17
+
+The operator loaded DRS P5 Pitch 72 successfully and confirmed the notes.
+The operator then compared the two held trigs on the TRIG page within
+the same loaded project. The event columns below are from the verified
+USB readback before loading. The panel columns are hardware observations.
+
+| Step 1 on T8 | Pitch | Event velocity byte | Duration in ticks | Group 0 modifier | Held VEL | Held LEN |
+|---|---:|---:|---:|---|---:|---:|
+| A02 S1 Subtracks, sequence 23 | 60 | 129 | 1,200 | absent | 64 | 10 |
+| A03 Single Player, sequence 39 | 72 | 129 | 1,200 | absent | 100 | 1/4 |
+
+Both sequences store default velocity 201 and duration 480. The original
+measurements of 129 and 1,200 were on Subtracks in 07–08. Copying A02
+to A03 and changing machine in 11–12 retained the event data. The
+verified USB readback differs from 12 only at event 0 pitch byte 6.
+It differs from 13 only at the selected parameter page. The 22–25 and
+38–41 Single Player captures show held edits changing group records.
+A03's panel readings match its sequence defaults. This is consistent
+with a group-level display on Single Player. Pitch and machine differ
+between the patterns. Neither the displayed values nor the pre-load
+records establish which values sound.
+
+**Pitch 72 R1 Save As.** Three matching captures preserved both events
+above, their sequence defaults and the absence of group 0. The operator
+observed the panel difference on the initial load. The device retained
+the raw values across Save As. All 213 event records and every tick
+matched the transfer. Of 4,241 original records, 4,240 matched and one
+UI field changed from Source to Trig. The 4,242nd record is
+`/project/data/sequences/00039/data/group_modifiers/00001`, associated
+with A03 T8 step 2 (D5). Its bytes `02000000000000000000000000000000`
+match group 0 on A01 T4 in Decode 38. There is no decoded velocity or
+duration override. The record is the only difference from Decode 13.
+Preserve it. The capture does not explain why it appeared.
+
+**Separate reload.** The operator confirmed A03 T8 step 1 C6 and step 2
+D5, both at VEL 100 / LEN 1/4 while held. Only step 1 has explicit
+velocity and duration on the event. The step 2 group record did not
+produce a different reading. Which values sound remains untested.
+
+**Pitch V63.** The operator set only A03 T8 step 1 VEL to 63, saved as
+DRS P5 Pitch V63, then switched to R1 and reloaded V63 after USB capture.
+The held readings were C6 / 63 / 1/4 and D5 / 100 / 1/4. Three matching
+reads found a single new key relative to R1,
+`/project/data/sequences/00039/data/group_modifiers/00000`. Its payload
+`0200000000000000000000000000010000fffcfc3e00` has a velocity scalar
+and no duration. Every pre-existing record matched, including both events,
+the step 2 group and all 134 tick records.
+
+The new velocity has bits `0x3efcfcff` (about 126/255). The earlier
+confirmed VEL 63 in 24–27 used `0x3efeff01` (about 127/255). Keep the
+exact floats. Interpolation and general playback precedence remain unknown.
+For the measured Single Player combination of event byte 129 and the new
+group value on an isolated on-grid trig, Studio uses 63 and reports the
+underlying event byte in the preview. The source retains both. Studio still
+shows the stored note length of 10 steps even though the held LEN was 1/4.
+
+**Pitch L8.** The operator reported LEN 8 (1/2) on A03 T8 step 1. Three
+reads of DRS P5 Pitch L8 agreed. Relative to V63, 4,233 of 4,243 records
+matched. Sequence 39 group 0 became
+`020000000001000000000040000000000000000001000001fffe3e00`.
+Duration 2.0 is consistent with two quarter notes. The velocity changed
+to the other observed VEL 63 float. Event 0 retained velocity byte 129,
+1,200 ticks and MIDI 72. No other sequence record changed.
+
+The nine other changes were in kit 2 preset 1504. Parameters 3, 17, 39,
+55, 69, 78, 86 and 96 moved from zero to `87c3613d` (about 7/127).
+Parameter 50 moved from zero to `0000603d` (7/128). All nine were zero
+in Decode 11–31 and 17 earlier USB snapshots checked. Their cause is
+unresolved. Exclude these changes when reproducing a length edit. The
+offline writer also keeps the original velocity bytes. Studio recognizes
+the two observed VEL 63 representations with LEN 8 over this isolated
+event. General group precedence and hardware playback remain open.
+
 ## Capture and preservation
 
 The user confirmed Tonverk stopped/not recording, saved the loaded work as a

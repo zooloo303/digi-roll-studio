@@ -1,10 +1,37 @@
 //! Offline P5 acceptance harness. This module is excluded from the application.
 //! Both the copied save and the new project live under a private test directory.
 use super::{copy_verified, error, project_files, tonverk_project, validate_folder};
-use digi_core::tonverk_export::ProjectPlan;
+use crate::ui::session::{NativeChooser, SessionPanel};
+use digi_core::{tonverk_export::ProjectPlan, PatternRef, Session};
 use std::{fs, path::PathBuf, process::Command};
+use tempfile::TempDir;
 
-pub(super) fn export_local(
+// Test sessions use A06 to exercise remapped native patterns. The explicit
+// chooser leaves recovery disabled. Never touch the running Studio session.
+pub(in crate::ui) fn plan_after_reopen(
+    temp: &TempDir,
+    session: &Session,
+    name: &str,
+) -> Result<ProjectPlan, String> {
+    let opened = reopened(temp, session, name);
+    ProjectPlan::new(&opened, opened.devices[0].id, &[PatternRef::from_slot(5)])
+}
+
+pub(in crate::ui) fn reopened(temp: &TempDir, session: &Session, name: &str) -> Session {
+    let path = temp.path().join(format!("{name}.json"));
+    let mut panel = SessionPanel::with_chooser(Box::new(NativeChooser));
+    assert!(panel.save_to(&path, session), "{:?}", panel.status());
+    let mut opened = Session::default();
+    assert!(
+        panel.open_from(&path, &mut opened, &[], &[]),
+        "{:?}",
+        panel.status()
+    );
+    assert_eq!(&opened, session);
+    opened
+}
+
+pub(in crate::ui) fn export_local(
     workspace: &tempfile::TempDir,
     plan: &ProjectPlan,
     folder: &str,

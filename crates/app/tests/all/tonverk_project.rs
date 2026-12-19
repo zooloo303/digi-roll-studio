@@ -236,3 +236,125 @@ fn reopened_tonverk_children_schedule_the_two_step_129_hits_independently() {
         .collect();
     assert_eq!(hits, [(2, 60, 1), (2, 65, 127)]);
 }
+
+fn checked_pitch_capture(folder: &Path) -> Snapshot {
+    let snapshot = read_snapshot(&folder.join("snapshot/records.json")).unwrap();
+    for i in 1..=3 {
+        assert_eq!(
+            read_snapshot(&folder.join(format!("capture-{i}"))).unwrap(),
+            snapshot
+        );
+    }
+    snapshot
+}
+
+#[test]
+#[ignore = "requires private Pitch 72 R1 captures and DRS_TONVERK_PYTHON"]
+fn tonverk_pitch_resave_keeps_step_one_expression_and_adds_a_step_two_group() {
+    let root = Path::new("../../local/tonverk-p5-card-20261214/usb-baseline");
+    let snapshot = checked_pitch_capture(&root.join("save-pitch-72-17"));
+    let transfer = read_snapshot(&root.join("pitch-72-17/snapshot/records.json")).unwrap();
+    let mut expected = transfer.records().clone();
+    assert_eq!(expected.len(), 4241);
+    let page = "/project/data/ui_settings/data/parameter_page/data/tag";
+    assert_eq!(
+        expected.insert(page.into(), b"Trig".to_vec()).unwrap(),
+        b"Source"
+    );
+    let group = "/project/data/sequences/00039/data/group_modifiers/00001";
+    let mut payload = vec![0; 16];
+    payload[0] = 2;
+    assert!(expected.insert(group.into(), payload).is_none());
+    assert!(snapshot.records() == &expected);
+
+    let session = round_trip(snapshot);
+    let track = session.devices[2].pattern(2).unwrap().track(7).unwrap();
+    let first = track.notes[0].source.as_ref().unwrap();
+    assert_eq!((first.event.event_id, first.explicit_pitch), (0, Some(72)));
+    assert_eq!(
+        (first.velocity_raw, first.duration_ticks),
+        (Some(129), Some(1200))
+    );
+    assert!(first.event.group_modifier.is_none());
+    let second = track.notes[1].source.as_ref().unwrap();
+    assert_eq!(
+        (second.event.event_id, second.explicit_pitch),
+        (1, Some(62))
+    );
+    let modifier = second.event.group_modifier.as_ref().unwrap();
+    assert_eq!(modifier.id, 1);
+    assert_eq!((modifier.velocity_raw, modifier.duration_raw), (None, None));
+}
+
+#[test]
+#[ignore = "requires private Pitch V63 captures and DRS_TONVERK_PYTHON"]
+fn tonverk_pitch_v63_adds_only_a_group_velocity_over_the_original_event() {
+    let root = Path::new("../../local/tonverk-p5-card-20261214/usb-baseline");
+    let snapshot = checked_pitch_capture(&root.join("pitch-v63-18"));
+    let r1 = read_snapshot(&root.join("save-pitch-72-17/snapshot/records.json")).unwrap();
+    let mut expected = r1.records().clone();
+    assert_eq!(expected.len(), 4242);
+    let key = "/project/data/sequences/00039/data/group_modifiers/00000";
+    let mut payload = vec![0; 14];
+    payload[0] = 2;
+    payload.extend([1, 0, 0, 0xff, 0xfc, 0xfc, 0x3e, 0]);
+    assert!(expected.insert(key.into(), payload).is_none());
+    assert!(snapshot.records() == &expected);
+
+    let session = round_trip(snapshot);
+    let track = session.devices[2].pattern(2).unwrap().track(7).unwrap();
+    assert_eq!((track.notes[0].velocity, track.notes[0].len), (63, 10.));
+    assert_eq!((track.notes[1].velocity, track.notes[1].len), (100, 4.));
+    let first = track.notes[0].source.as_ref().unwrap();
+    assert_eq!((first.event.event_id, first.explicit_pitch), (0, Some(72)));
+    assert_eq!(
+        (first.velocity_raw, first.duration_ticks),
+        (Some(129), Some(1200))
+    );
+    let modifier = first.event.group_modifier.as_ref().unwrap();
+    assert_eq!((modifier.id, modifier.duration_raw), (0, None));
+    assert_eq!(modifier.velocity_raw.unwrap().to_bits(), 0x3efcfcff);
+    let second = track.notes[1].source.as_ref().unwrap();
+    assert_eq!(second.explicit_pitch, Some(62));
+    let control = second.event.group_modifier.as_ref().unwrap();
+    assert_eq!(
+        (control.id, control.velocity_raw, control.duration_raw),
+        (1, None, None)
+    );
+}
+
+#[test]
+#[ignore = "requires private Pitch L8 captures and DRS_TONVERK_PYTHON"]
+fn tonverk_pitch_l8_keeps_the_event_and_has_nine_separate_kit_changes() {
+    let root = Path::new("../../local/tonverk-p5-card-20261214/usb-baseline");
+    let snapshot = checked_pitch_capture(&root.join("pitch-l8-19"));
+    let v63 = read_snapshot(&root.join("pitch-v63-18/snapshot/records.json")).unwrap();
+    let mut expected = v63.records().clone();
+    let group = "/project/data/sequences/00039/data/group_modifiers/00000";
+    let payload = expected.get_mut(group).unwrap();
+    payload.splice(5..6, [1, 0, 0, 0, 0, 0, 0x40]);
+    payload[23..27].copy_from_slice(&0x3efeff01_u32.to_le_bytes());
+    for id in [3, 17, 39, 50, 55, 69, 78, 86, 96] {
+        let k = format!("/project/data/kits/00002/data/presets/01504/data/parameters/{id:05}");
+        let value = if id == 50 { 0x3d600000_u32 } else { 0x3d61c387 };
+        assert_eq!(
+            expected.insert(k, value.to_le_bytes().to_vec()).unwrap(),
+            [0; 4]
+        );
+    }
+    assert!(snapshot.records() == &expected);
+    let session = round_trip(snapshot);
+    let track = session.devices[2].pattern(2).unwrap().track(7).unwrap();
+    let first = &track.notes[0];
+    assert_eq!((first.pitch, first.velocity, first.len), (72, 63, 8.));
+    let src = first.source.as_ref().unwrap();
+    assert_eq!(
+        (src.velocity_raw, src.duration_ticks),
+        (Some(129), Some(1200))
+    );
+    let modifier = src.event.group_modifier.as_ref().unwrap();
+    assert_eq!(modifier.duration_raw, Some(2.));
+    assert_eq!(modifier.velocity_raw.unwrap().to_bits(), 0x3efeff01);
+    let second = &track.notes[1];
+    assert_eq!((second.pitch, second.velocity, second.len), (62, 100, 4.));
+}
