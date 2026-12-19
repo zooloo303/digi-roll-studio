@@ -52,6 +52,8 @@ enum Done {
 
 #[derive(Default)]
 pub struct MultiPanel {
+    browsing: bool,
+    browser: super::browse::Browser,
     selected: Option<u8>,
     key: Option<u8>,
     layer: usize,
@@ -76,7 +78,7 @@ impl Drop for MultiPanel {
 
 impl MultiPanel {
     pub(in crate::ui) fn busy(&self) -> bool {
-        self.work.is_some() || self.candidate.is_some()
+        self.browsing || self.work.is_some() || self.candidate.is_some()
     }
 
     pub(in crate::ui) fn open_project_draft(&mut self, draft: &MultiDraft) {
@@ -87,6 +89,7 @@ impl MultiPanel {
     }
 
     pub fn stop(&mut self) {
+        self.browser.stop();
         if let Some(mut child) = self.player.take() {
             let _ = child.kill();
             let _ = child.wait();
@@ -254,11 +257,34 @@ impl MultiPanel {
             }
             return None;
         }
+        if self.browsing {
+            if ui.button("Back to instrument editor").clicked() {
+                self.stop();
+                self.browsing = false;
+            } else {
+                if let Some(request) = self.browser.ui(ui) {
+                    self.stop();
+                    self.browsing = false;
+                    self.message = None;
+                    self.work = Some(background(move || {
+                        let draft =
+                            Source::open(&request.root, &request.path)?.draft(&request.name)?;
+                        let issues = diagnostics(&draft);
+                        Ok(Done::Imported(draft, issues))
+                    }));
+                }
+                return None;
+            }
+        }
         let mut draft = current.map(|d| (**d).clone());
         let mut create = false;
         let busy = self.work.is_some();
         ui.add_enabled_ui(!busy,|ui|{
             ui.horizontal_wrapped(|ui|{
+                if ui.button("Melodic library…").on_hover_text("Browse and audition a local instrument catalog").clicked(){
+                    self.stop();
+                    self.browsing = true;
+                }
                 if ui.button("New").clicked(){
                     if current.is_some(){self.stage(MultiDraft::default(),vec![]);}else{create=true;}
                 }

@@ -1,8 +1,11 @@
 //! Multi Player file operations. Only the caller chooses a library root and
 //! destination. The native mapping is published last, after audio readback.
 mod audio;
+mod browse;
 mod display;
 mod editor;
+mod library;
+mod monitor;
 use super::tonverk_files::{
     inspect_wave, read_document, read_wave, resolve_sample, validate_region, WaveInfo,
 };

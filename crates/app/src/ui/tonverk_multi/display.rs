@@ -115,10 +115,13 @@ impl Wave {
     pub fn load(path: &Path) -> Result<Self, String> {
         let bytes = read_asset(path)?;
         let (info, offset) = read_wave(&mut Cursor::new(&bytes), bytes.len() as u64, true)?;
+        Ok(Self::from_pcm(info, &bytes[offset as usize..]))
+    }
+    pub(super) fn from_pcm(info: WaveInfo, data: &[u8]) -> Self {
         let width = usize::from(info.bits / 8);
         let stride = width * usize::from(info.channels);
         let frames = info.frames as usize;
-        let pcm = &bytes[offset as usize..][..frames * stride];
+        let pcm = &data[..frames * stride];
         let bins = pcm
             .chunks(frames.div_ceil(800) * stride)
             .map(|chunk| {
@@ -133,7 +136,7 @@ impl Wave {
                 (low, high)
             })
             .collect();
-        Ok(Self { info, bins })
+        Self { info, bins }
     }
     pub fn show(&self, ui: &mut Ui, slot: &SampleSlot) {
         let (rect, _) =

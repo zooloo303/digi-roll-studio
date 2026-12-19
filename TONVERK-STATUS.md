@@ -8,7 +8,8 @@ patterns in bank A. Named patterns and later banks have synthetic UI coverage.
 
 **Build 29 shows audio tracks by kit.** In **TV → Project instruments**,
 select a saved project and compare tracks T1–T8 across the populated kits.
-Select a cell to review the instrument and its source before import.
+Select a cell to review the instrument and its source before import. The
+Melodic library pickers now explain both paths before the first selection.
 The local test app is in `dist/tonverk-tracks-29/`.
 
 **Build 28 groups Kit Builder by box.** Select **DN2** or **A4** for the

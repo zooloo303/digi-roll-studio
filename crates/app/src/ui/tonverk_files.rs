@@ -113,12 +113,30 @@ pub(super) fn read_wave(
     len: u64,
     sfz: bool,
 ) -> Result<(WaveInfo, u64), String> {
+    read_pcm(f, len, sfz, false)
+}
+
+// A source preview may have independent loop metadata. Keep the export
+// checks strict, and use only the catalog's explicit positions for playback.
+pub(super) fn preview_pcm(f: &mut (impl Read + Seek), len: u64) -> Result<(WaveInfo, u64), String> {
+    read_pcm(f, len, true, true)
+}
+
+fn read_pcm(
+    f: &mut (impl Read + Seek),
+    len: u64,
+    sfz: bool,
+    preview: bool,
+) -> Result<(WaveInfo, u64), String> {
     let mut header = [0; 12];
     f.read_exact(&mut header).map_err(|e| e.to_string())?;
     let u32le = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
     let u16le = |b: &[u8]| u16::from_le_bytes(b.try_into().unwrap());
     let end = u64::from(u32le(&header[4..8])) + 8;
-    if &header[..4] != b"RIFF" || &header[8..] != b"WAVE" || end != len {
+    if &header[..4] != b"RIFF"
+        || &header[8..] != b"WAVE"
+        || (end != len && !(preview && end + 1 == len))
+    {
         return Err("Expected a complete RIFF WAV file".into());
     }
     let mut pos = 12;
@@ -132,7 +150,8 @@ pub(super) fn read_wave(
         f.read_exact(&mut chunk).map_err(|e| e.to_string())?;
         let size = u64::from(u32le(&chunk[4..]));
         let next = pos + 8 + size + size % 2;
-        if next > end {
+        // Some source WAVs omit the last pad byte on odd-length PCM.
+        if next > end && !(preview && size % 2 == 1 && next == end + 1) {
             return Err("Truncated WAV chunk".into());
         }
         if &chunk[..4] == b"fmt " {
@@ -159,17 +178,30 @@ pub(super) fn read_wave(
                 return Err("Invalid WAV frame alignment".into());
             }
             format = Some((channels, rate, bits, align));
-        } else if sfz && &chunk[..4] == b"smpl" {
+        } else if sfz && !preview && &chunk[..4] == b"smpl" {
             return Err("Embedded WAV sample metadata requires loop and pitch review".into());
         } else if &chunk[..4] == b"data" && data.replace((pos + 8, size)).is_some() {
             return Err("Multiple WAV data chunks are not supported".into());
+        }
+        if preview && format.is_some() && data.is_some() {
+            break; // Ignore ancillary metadata after the source audio.
         }
         pos = next;
         f.seek(SeekFrom::Start(pos)).map_err(|e| e.to_string())?;
     }
     let (channels, sample_rate, bits, align) = format.ok_or("WAV has no format chunk")?;
     let (offset, bytes) = data.ok_or("WAV has no audio data")?;
-    if bytes == 0 || bytes % u64::from(align) != 0 {
+    // Some encoders count a zero pad in the data chunk. Never play it.
+    let remainder = bytes % u64::from(align);
+    if preview && remainder == 1 && bytes % 2 == 0 {
+        f.seek(SeekFrom::Start(offset + bytes - 1))
+            .map_err(|e| e.to_string())?;
+        let mut pad = [0];
+        f.read_exact(&mut pad).map_err(|e| e.to_string())?;
+        if pad != [0] {
+            return Err("Incomplete WAV frame".into());
+        }
+    } else if bytes == 0 || remainder != 0 {
         return Err("WAV contains no complete audio frames".into());
     }
     Ok((

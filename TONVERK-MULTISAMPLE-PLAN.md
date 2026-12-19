@@ -7,6 +7,8 @@ The Multi Player editor debuted in local test build 0.6.1.21. The operator
 tried [auditioning in build 22](TONVERK-STATUS.md#audition-in-build-22)
 and reported that it worked well.
 
+See the [melodic library guide](TONVERK-MELODIC-LIBRARY.md) for native catalog browsing, audition and listening choices.
+
 ## Using the editor
 
 Open **Kit Builder → TV → Multi Player**. Use **New** for a blank instrument
