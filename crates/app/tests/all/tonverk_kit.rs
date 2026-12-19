@@ -451,16 +451,20 @@ mod multi_editor {
     fn portable_native_draft_and_recovery_keep_loops_centres_and_both_instruments() {
         let temp = Temp::new();
         let path = temp.0.join("test.elmulti");
-        fs::write(
-            &path,
-            MULTI.replace("100\n", "10\n").replace("300\n", "30\n"),
-        )
-        .unwrap();
+        // Fit the native loop inside the 32-frame test WAV on LF and CRLF checkouts.
+        let mapping = MULTI
+            .replace("loop-start = 100", "loop-start = 10")
+            .replace("loop-end = 300", "loop-end = 30");
+        fs::write(&path, &mapping).unwrap();
         for key in [47, 48] {
             fs::write(temp.0.join(format!("Key-{key:03}.wav")), wave(2, 24)).unwrap();
         }
         let draft = import_instrument(&path).unwrap();
-        assert!(diagnostics(&draft).is_empty());
+        let issues = diagnostics(&draft);
+        assert!(issues.is_empty(), "{issues:?}");
+        let crlf = mapping.lines().collect::<Vec<_>>().join("\r\n");
+        fs::write(&path, crlf).unwrap();
+        assert_eq!(import_instrument(&path).unwrap(), draft);
         let dir = temp.0.join("portable");
         export_instrument(&draft, &dir).unwrap();
         assert!(export_instrument(&draft, &dir).is_err());
