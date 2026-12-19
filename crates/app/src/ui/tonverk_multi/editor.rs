@@ -79,6 +79,13 @@ impl MultiPanel {
         self.work.is_some() || self.candidate.is_some()
     }
 
+    pub(in crate::ui) fn open_project_draft(&mut self, draft: &MultiDraft) {
+        self.search.clear();
+        self.message = None;
+        self.wave_path = None;
+        self.select(*draft.nearest(60).first().unwrap_or(&60));
+    }
+
     pub fn stop(&mut self) {
         if let Some(mut child) = self.player.take() {
             let _ = child.kill();
@@ -921,7 +928,10 @@ fn region_editor(ui: &mut Ui, slot: &mut SampleSlot, frames: i64) {
                 slot.extra.remove("trim-end");
             }
         });
-        let mut enabled = slot.extra.contains_key("loop-mode");
+        let mut enabled = slot
+            .extra
+            .get("loop-mode")
+            .is_some_and(|mode| mode.as_str() != Some("Off"));
         if ui.checkbox(&mut enabled, "Loop").changed() {
             if enabled {
                 slot.extra.insert("loop-mode".into(), "Forward".into());

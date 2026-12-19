@@ -131,6 +131,16 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# Local test bundles may use the same pinned project reader as Setup IN
+# when opened from Finder. Never set this absolute path in release builds.
+if [[ -n "${DRS_LOCAL_TONVERK_READER:-}" ]]; then
+  [[ "$DRS_LOCAL_TONVERK_READER" = /* && -x "$DRS_LOCAL_TONVERK_READER" ]] || {
+    echo "Expected an absolute path to a local Tonverk reader interpreter" >&2; exit 1
+  }
+  plutil -insert LSEnvironment -dictionary "$APP/Contents/Info.plist"
+  plutil -insert LSEnvironment.DRS_TONVERK_PYTHON -string "$DRS_LOCAL_TONVERK_READER" "$APP/Contents/Info.plist"
+fi
+
 # Classic-Mac vestige that the Finder still reads; four bytes, and cheap
 # insurance against an "unknown kind" bundle.
 printf 'APPL????' > "$APP/Contents/PkgInfo"

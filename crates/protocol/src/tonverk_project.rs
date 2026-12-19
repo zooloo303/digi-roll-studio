@@ -5,6 +5,8 @@
 //! import. Compact event semantics and pattern/machine associations are still
 //! candidates. Unknown bytes remain in Snapshot; no hardware writer exists.
 
+mod instrument;
+
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 

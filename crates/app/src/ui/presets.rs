@@ -1494,6 +1494,7 @@ pub struct PresetsPanel {
     pub(super) send_to_tonverk: Option<super::tonverk_disk::Export>,
     pub tonverk_visible: bool,
     pub multi_visible: bool,
+    project_instruments: super::project_instruments::Browser,
     multi: super::tonverk_multi::MultiPanel,
     tonverk: super::tonverk_kit::KitPanel,
     reference_visible: bool,
@@ -1551,6 +1552,7 @@ impl Default for PresetsPanel {
             send_to_tonverk: None,
             tonverk_visible: false,
             multi_visible: false,
+            project_instruments: Default::default(),
             multi: Default::default(),
             tonverk: super::tonverk_kit::KitPanel::default(),
             showing: None,
@@ -1579,6 +1581,7 @@ impl Default for PresetsPanel {
 
 impl PresetsPanel {
     pub fn reset_multi(&mut self) {
+        self.project_instruments = Default::default();
         self.multi = Default::default();
     }
 
@@ -1661,7 +1664,8 @@ impl PresetsPanel {
         let mut out = Outcome::default();
         let initial_selection = selection;
         let mut selection = selection;
-        let context = if self.tonverk_visible || self.multi_visible {
+        let context = if self.tonverk_visible || self.multi_visible || self.project_instruments.open
+        {
             "Tonverk".to_string()
         } else {
             session.devices.get(selection.device).map_or_else(
@@ -1672,41 +1676,97 @@ impl PresetsPanel {
         out.close =
             super::panel_title_bar(ui, "Kit builder", &context, &mut self.reference_visible);
         ui.horizontal_wrapped(|ui| {
-            if ui.selectable_label(!self.tonverk_visible && !self.multi_visible, "Device presets").clicked() {
+            if ui
+                .selectable_label(
+                    !self.tonverk_visible && !self.multi_visible && !self.project_instruments.open,
+                    "Device presets",
+                )
+                .clicked()
+            {
+                self.project_instruments.open = false;
                 self.tonverk_visible = false;
                 self.multi_visible = false;
             }
-            if ui.selectable_label(self.tonverk_visible && !self.multi_visible, "Tonverk kit").clicked() {
+            if ui
+                .selectable_label(self.tonverk_visible && !self.multi_visible, "Tonverk kit")
+                .clicked()
+            {
+                self.project_instruments.open = false;
                 self.tonverk_visible = true;
                 self.multi_visible = false;
             }
-            if ui.selectable_label(self.multi_visible, "Multi Player").clicked() {
+            if ui
+                .selectable_label(self.multi_visible, "Multi Player")
+                .clicked()
+            {
+                self.project_instruments.open = false;
                 self.tonverk_visible = false;
                 self.multi_visible = true;
+            }
+            if ui
+                .add_enabled(
+                    !self.multi.busy() && !self.tonverk.busy(),
+                    egui::Button::selectable(self.project_instruments.open, "Project instruments"),
+                )
+                .on_disabled_hover_text(
+                    "Finish the current import, library preview or export first.",
+                )
+                .clicked()
+            {
+                self.project_instruments.open = true;
+                self.tonverk_visible = false;
+                self.multi_visible = false;
             }
             if self.tonverk_visible || self.multi_visible {
                 use super::tonverk_disk::Export;
                 let (draft, working) = if self.multi_visible {
-                    (session.tonverk_multi.clone().map(Export::Multi), self.multi.busy())
+                    (
+                        session.tonverk_multi.clone().map(Export::Multi),
+                        self.multi.busy(),
+                    )
                 } else {
-                    (session.tonverk_kit.clone().map(Export::Kit), self.tonverk.busy())
+                    (
+                        session.tonverk_kit.clone().map(Export::Kit),
+                        self.tonverk.busy(),
+                    )
                 };
                 ui.separator();
-                if ui.add_enabled(
-                    draft.is_some() && !working && !blocked && !self.busy(),
-                    egui::Button::new("Send to Tonverk…"),
-                )
-                .on_hover_text("Copy the mapping and WAVs to a new folder via USB Disk Mode.")
-                .on_disabled_hover_text(if draft.is_some() {
-                    "Finish the current operation first."
-                } else {
-                    "Open or create an instrument first."
-                })
-                .clicked() {
+                if ui
+                    .add_enabled(
+                        draft.is_some() && !working && !blocked && !self.busy(),
+                        egui::Button::new("Send to Tonverk…"),
+                    )
+                    .on_hover_text("Copy the mapping and WAVs to a new folder via USB Disk Mode.")
+                    .on_disabled_hover_text(if draft.is_some() {
+                        "Finish the current operation first."
+                    } else {
+                        "Open or create an instrument first."
+                    })
+                    .clicked()
+                {
                     self.send_to_tonverk = draft;
                 }
             }
         });
+        if self.project_instruments.open {
+            use super::tonverk_disk::Export;
+            self.poll();
+            self.stop_audition();
+            match self.project_instruments.ui(ui, session) {
+                Some(Export::Kit(kit)) => {
+                    self.tonverk_visible = true;
+                    self.tonverk = Default::default();
+                    out.tonverk_kit = Some(kit);
+                }
+                Some(Export::Multi(multi)) => {
+                    self.multi_visible = true;
+                    self.multi.open_project_draft(&multi);
+                    out.tonverk_multi = Some(multi);
+                }
+                None => {}
+            }
+            return out;
+        }
         if self.multi_visible {
             self.poll();
             if self.reference_visible {

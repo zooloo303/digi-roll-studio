@@ -75,14 +75,24 @@ fn directory(path: &Path) -> bool {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Card {
+pub(super) struct Card {
     root: PathBuf,
     #[cfg(unix)]
     dev: u64,
 }
 
 impl Card {
-    fn detect(root: PathBuf) -> Option<Self> {
+    pub(super) fn discover() -> Vec<Self> {
+        let mut cards: Vec<_> = volumes().into_iter().filter_map(Self::detect).collect();
+        cards.sort_by(|a, b| a.root.cmp(&b.root));
+        cards
+    }
+
+    pub(super) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub(super) fn detect(root: PathBuf) -> Option<Self> {
         // A volume name alone is ambiguous, and a card can be renamed.
         if !directory(&root)
             || !["User", PROJECTS, DRUMS, MULTI]
@@ -98,14 +108,14 @@ impl Card {
         })
     }
 
-    fn check(&self) -> Result<(), String> {
+    pub(super) fn check(&self) -> Result<(), String> {
         if Self::detect(self.root.clone()).as_ref() != Some(self) {
             return Err("Tonverk disk disconnected or changed. Reconnect and try again.".into());
         }
         Ok(())
     }
 
-    fn projects(&self) -> Result<Vec<String>, String> {
+    pub(super) fn projects(&self) -> Result<Vec<String>, String> {
         self.check()?;
         let mut names = Vec::new();
         for entry in fs::read_dir(self.root.join(PROJECTS)).map_err(error)? {
@@ -140,7 +150,7 @@ impl Card {
         Ok(())
     }
 
-    fn snapshot(&self, name: &str) -> Result<Snapshot, String> {
+    pub(super) fn snapshot(&self, name: &str) -> Result<Snapshot, String> {
         let temp = tempfile::tempdir().map_err(error)?;
         self.copy_project(name, temp.path())?;
         // The existing reader's local-only guard and private read-only open
@@ -175,7 +185,7 @@ fn project_files(dir: &Path) -> Result<Vec<(std::ffi::OsString, u64)>, String> {
     Ok(files)
 }
 
-fn copy_verified(from: &Path, to: &Path, size: u64) -> Result<(), String> {
+pub(super) fn copy_verified(from: &Path, to: &Path, size: u64) -> Result<(), String> {
     let mut input = File::open(from).map_err(error)?.take(size + 1);
     let mut output = File::create_new(to).map_err(error)?;
     if io::copy(&mut input, &mut output).map_err(error)? != size {

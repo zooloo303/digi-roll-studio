@@ -601,3 +601,75 @@ and the original 32 archive checks still pass. Local receipts, full diffs,
 inventories and `check_captures.py` are in `local/tonverk-p2-validation-20261212/`.
 The private snapshots include sample paths. No DRS session, MIDI, importer
 or playback changes were made.
+
+## Native instruments in Kit Builder — build 26
+
+Use **Kit Builder → Project instruments**. Choose an embedded session source,
+a copied project folder (the Setup IN Python reader), or extracted records.json.
+Pick an instrument, then choose the local backup root containing User or Elektron.
+**Check samples** previews any issues before opening or replacing the matching
+draft. The other editor stays intact. Undo and session save use the normal
+draft workflow. WAVs stay linked to the selected root until exported.
+No parent FX, routing, sequencer changes or hardware assignment are involved.
+
+The single-slot layout described in [TeD0R's tvai notes](https://github.com/TeD0R/tvai/blob/main/docs/tonverk-project-format.md#writing-into-a-device-made-os-150-project-2026-12-15)
+was the starting point. The reader was independently implemented and extended
+using DRS captures. The observed ProjectV19 / signal flow 59 subset follows.
+
+- Prefix 02, zone count, then pitch byte, little-endian f32 key centre and
+  layer count per zone. Counts and sample IDs use unsigned LEB128.
+- Each layer holds the velocity byte (use the stored byte divided by 255),
+  slot count, all slots, then **one strategy byte per layer**. The two
+  diagnostic kits agree on Forward 0, PingPong 1, Random 2, RandomNoRepeat 3
+  and Reverse 4. The strategy is separate from each slot's trailing zeros.
+- Observed slot forms have five zero bytes before the pool ID, or
+  `00 00 00 01 01 00` for Anemone's explicit loop mode Off. Both have two
+  zeros after the ID. Do not generalize other trim/loop combinations.
+- The observed type tags are `01 00` for a drum set and `01 01` for a
+  multisample. An optional original mapping path and a name follow. Only
+  pool references resolve to WAVs. The original mapping path is informational.
+- Unknown tags, missing pool entries, empty slots, truncated data, extra
+  bytes and unsupported options reject that mapping. A missing WAV can
+  still be replaced in a draft. Only WAVs under User and Elektron are
+  considered. Symlinks and traversal are refused.
+
+The ignored `project_instruments::tests::backup_instruments` test uses
+`DRS_TONVERK_PYTHON` and private backups. It checked 44 snapshots and five
+copied databases. All 96 slot assignments, strategies and key centres in five
+source documents matched, allowing one byte of quantization for velocity.
+The five bundles reopened locally. The sixth mapping, New, has eight valid
+file links and triggered eight export warnings (seven 44.1 kHz files and a
+factory WAV whose data size does not divide into complete frames).
+Build 26's local examples are in `local/tonverk-project-instruments-26/`.
+The test session uses the two A03 snapshots from captures 27 and 28 in A01
+and A02 respectively. Keep that session private as it embeds complete project
+records and local paths. This backup evidence comes from OS 1.5.1.
+
+## Browsing saved projects over USB — build 27
+
+1. Save the project on Tonverk and enter USB Disk Mode.
+2. Open **Kit Builder → Project instruments → From Tonverk**. Use **Refresh
+   disks** after reconnecting. Select the project and a drum kit or Multi
+   Player mapping. No Setup import or session source is required.
+3. Choose **Prepare import**. The reader takes a verified temporary copy of
+   the saved project, checks the selected WAVs and compares the project with
+   the original preview. A changed project requires a fresh selection.
+4. Open or replace the draft to keep its verified WAVs under the local app
+   data folder in `tonverk-instruments/`. Cancel discards staged WAVs. Undo
+   restores the previous draft. Save the session to reopen it later.
+
+The card is read only throughout. Each import copies at most 512 MiB and
+deduplicates sample references within that instrument. Missing files block
+only the affected mappings. The folder and records options still support
+repairing a draft with a local sample root. The local macOS test bundle uses
+`DRS_LOCAL_TONVERK_READER` at packaging time to select this Mac's interpreter.
+Keep that setting out of redistributable builds.
+
+The December 19 card test read three projects on the operator's reported
+OS 1.5.2, including a current ProjectV19 save with signal flow 59. The test
+opened nine mappings with 76 verified WAV copies and checked session
+serialization without adding patterns or project sources. Two more mappings
+in `Decoding_A00` referenced four and five missing WAVs respectively. The
+backup run covered 21 mappings and 154 verified copies across five projects.
+These checks cover file import and draft state. Firmware identification and
+hardware playback were outside this test.

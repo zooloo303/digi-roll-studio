@@ -1,4 +1,4 @@
-use super::{volumes, Card, Export};
+use super::{Card, Export};
 use crate::ui::{self as theme, tonverk_project::ImportPanel};
 use digi_core::{device::TONVERK, DeviceId, Session};
 use eframe::egui::{self, Ui};
@@ -94,8 +94,7 @@ impl DiskPanel {
         let (tx, rx) = mpsc::channel();
         self.scan = Some(rx);
         std::thread::spawn(move || {
-            let mut cards: Vec<_> = volumes().into_iter().filter_map(Card::detect).collect();
-            cards.sort_by(|a, b| a.root.cmp(&b.root));
+            let cards = Card::discover();
             let projects = if importing {
                 let card = match cards.as_slice() {
                     [only] => Some(only),

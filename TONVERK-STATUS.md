@@ -1,4 +1,23 @@
-# Tonverk checkpoint — 2026-12-17
+# Tonverk checkpoint — 2026-12-19
+
+**Build 27 browses saved projects directly from Kit Builder.** In USB Disk
+Mode choose **Project instruments → From Tonverk**, select a saved project
+and instrument, then **Prepare import** and open the draft. This keeps
+verified local WAVs and adds no patterns or project sources. Nine mappings
+passed across three projects on the mounted card. Two mappings in
+`Decoding_A00` had missing WAVs. See [the direct import checks](TONVERK-PROJECT-IMPORT-NOTES.md#browsing-saved-projects-over-usb--build-27).
+The separate app in `dist/tonverk-usb-27/` uses the reader on this Mac.
+
+**Build 26 added Project instruments in Kit Builder.** The operator reports
+that the studio Tonverk now runs **OS 1.5.2**. The [release notes](https://www.elektron.se/release-notes/tonverk-os-release-notes)
+describe playback fixes for swing with per-track scale and pattern recall
+with many locks. No change to the save format is listed. Build 26 used
+existing **OS 1.5.1** backups. Build 27 also read the current card.
+
+See [instrument import and offline checks](TONVERK-PROJECT-IMPORT-NOTES.md#native-instruments-in-kit-builder--build-26).
+The local test build lives in `dist/tonverk-instruments-26/`. The separate
+launcher selects the existing Python reader for copied project folders.
+Extracted JSON and session sources need no Python.
 
 **P5 now adds, deletes and moves notes offline. Setup OUT remains disabled.**
 Hardware Save As and reload have passed for the earlier velocity trials only.

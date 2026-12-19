@@ -155,7 +155,10 @@ impl Wave {
                 Pos2::new(rect.left() + b * rect.width(), rect.bottom()),
             )
         };
-        let looping = slot.extra.contains_key("loop-mode");
+        let looping = slot
+            .extra
+            .get("loop-mode")
+            .is_some_and(|mode| mode.as_str() != Some("Off"));
         if looping {
             let range = span(frame("loop-start", 0.), frame("loop-end", 1.));
             if range.is_positive() {
