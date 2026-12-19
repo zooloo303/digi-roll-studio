@@ -215,7 +215,6 @@ enum Loaded {
 
 #[derive(Default)]
 pub(super) struct Browser {
-    pub open: bool,
     disks: Option<Vec<usb::Disk>>,
     filter: String,
     project: Option<Catalogue>,
@@ -424,7 +423,6 @@ impl Browser {
             ui.label("This replaces the current draft in that editor. You can undo the change.");
         }
         if ui.button(format!("{action} {name} draft")).clicked() {
-            self.open = false;
             return self.review.take().map(Review::accept);
         }
         if checked.stage.is_some() && ui.button("Cancel import").clicked() {

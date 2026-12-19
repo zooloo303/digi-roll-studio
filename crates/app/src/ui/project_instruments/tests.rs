@@ -255,7 +255,6 @@ fn browser_waits_for_an_explicit_draft_replacement() {
     let mut kit = KitDraft::default();
     kit.instrument.name = "Selected kit".into();
     let mut browser = Browser {
-        open: true,
         project: Some(Catalogue {
             card: None,
             source: "Save".into(),
@@ -314,7 +313,6 @@ fn browser_waits_for_an_explicit_draft_replacement() {
         panic!("No draft")
     };
     assert_eq!(draft.instrument.name, "Selected kit");
-    assert!(!browser.open);
     assert!(browser.review.is_none());
 }
 
@@ -340,7 +338,6 @@ fn usb_list_shows_only_saved_projects_without_a_session_source() {
     }
     let card = Card::detect(temp.path().to_owned()).unwrap();
     let mut browser = Browser {
-        open: true,
         disks: Some(vec![usb::Disk::read(card)]),
         ..Default::default()
     };

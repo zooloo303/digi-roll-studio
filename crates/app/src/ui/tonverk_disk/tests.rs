@@ -362,7 +362,10 @@ fn p5_matches_controlled_edits_and_reverses_a_note_addition() {
 
 #[test]
 fn kit_builder_sends_only_the_active_draft() {
-    use crate::ui::{presets::PresetsPanel, tracks::Selection};
+    use crate::ui::{
+        presets::{PresetsPanel, TonverkTab},
+        tracks::Selection,
+    };
     use eframe::egui;
     let session = digi_core::Session {
         tonverk_kit: Some(Default::default()),
@@ -372,8 +375,11 @@ fn kit_builder_sends_only_the_active_draft() {
     for multi in [false, true] {
         let ctx = egui::Context::default();
         let mut panel = PresetsPanel::default();
-        panel.tonverk_visible = !multi;
-        panel.multi_visible = multi;
+        panel.tonverk_tab = if multi {
+            TonverkTab::Multi
+        } else {
+            TonverkTab::Kit
+        };
         let mut frame = |events| {
             let mut out = ctx.run_ui(
                 egui::RawInput {

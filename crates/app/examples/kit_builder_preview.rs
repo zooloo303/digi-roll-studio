@@ -1,6 +1,6 @@
 //! Offline visual harness: synthetic names and all tags; no MIDI ports or engine.
 use digi_core::{
-    device::{Device, A4, DN2, DT2},
+    device::{Device, A4, DN2, DT2, TONVERK},
     model::{PatchSound, TrackPatch},
     Session, Source,
 };
@@ -109,6 +109,11 @@ fn main() -> eframe::Result {
             store.save(&index).unwrap();
         }
     }
+    let mut selection = Selection::default();
+    if tonverk || multi || session.tonverk_kit.is_some() {
+        selection.device = session.devices.len();
+        session.add_device(Device::new("TV", &TONVERK, 16));
+    }
     eframe::run_native(
         "Kit builder preview",
         eframe::NativeOptions {
@@ -121,11 +126,12 @@ fn main() -> eframe::Result {
                 session,
                 panel: {
                     let mut panel = PresetsPanel::with_store(store);
-                    panel.tonverk_visible = tonverk;
-                    panel.multi_visible = multi;
+                    if multi {
+                        panel.tonverk_tab = digi_roll_studio::ui::presets::TonverkTab::Multi;
+                    }
                     panel
                 },
-                selection: Selection::default(),
+                selection,
             }))
         }),
     )

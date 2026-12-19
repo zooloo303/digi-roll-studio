@@ -235,7 +235,6 @@ fn tonverk_workspace_renders_without_devices_and_keeps_drafts_stable() {
     ] {
         for width in [330.0, 640.0, 1100.0] {
             let mut panel = PresetsPanel::default();
-            panel.tonverk_visible = true;
             let session = Session {
                 tonverk_kit: Some(Arc::new(KitDraft {
                     instrument: Instrument::parse(fixture, InstrumentKind::Drum).unwrap(),
@@ -560,7 +559,7 @@ mod multi_editor {
         };
         for width in [330., 640., 700., 1100.] {
             let mut panel = PresetsPanel::default();
-            panel.multi_visible = true;
+            panel.tonverk_tab = digi_roll_studio::ui::presets::TonverkTab::Multi;
             let ctx = egui::Context::default();
             for _ in 0..3 {
                 let input = egui::RawInput {
@@ -584,6 +583,110 @@ mod multi_editor {
                 });
                 output.textures_delta.clear();
             }
+        }
+    }
+}
+
+#[test]
+fn kit_builder_routes_only_tv_to_instrument_tabs_with_or_without_midi() {
+    use digi_core::device::{Device, A4, DN2, TONVERK};
+    use digi_protocol::preset_index::PresetIndex;
+    use std::collections::HashMap;
+
+    for with_tv in [true, false] {
+        let mut session = Session::default();
+        session.add_device(Device::new("DN2", &DN2, 16));
+        session.add_device(Device::new("A4", &A4, 16));
+        if with_tv {
+            session.add_device(Device::new("TV", &TONVERK, 16));
+        }
+        let temp = Temp::new();
+        let mut panel = PresetsPanel::with_store(PresetIndex::at(&temp.0));
+        let ctx = egui::Context::default();
+        let mut selection = Selection {
+            device: 0,
+            track: 12,
+        };
+        let mut frame = |events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1050., 980.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let out = panel.ui(ui, &session, selection, false);
+                    assert!(out.tonverk_kit.is_none() && out.tonverk_multi.is_none());
+                    if let Some(next) = out.selection {
+                        selection = next;
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            let labels = output
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => {
+                        Some((t.galley.text().to_owned(), t.pos + t.galley.size() / 2.))
+                    }
+                    _ => None,
+                })
+                .collect::<HashMap<_, _>>();
+            (labels, selection)
+        };
+        let (mut labels, _) = frame(vec![]);
+        assert!(labels.contains_key("Kit Builder") && labels.contains_key("Kit tracks"));
+        assert!(!labels.contains_key("Device presets") && !labels.contains_key("Multi Player"));
+        for (button, expected, device) in [
+            ("TV", "Create kit", if with_tv { 2 } else { 0 }),
+            (
+                "Multi Player",
+                "Build a Multi Player instrument",
+                if with_tv { 2 } else { 0 },
+            ),
+            (
+                "Project instruments",
+                "From Tonverk",
+                if with_tv { 2 } else { 0 },
+            ),
+            ("DN2", "Kit tracks", 0),
+            ("A4", "Kit tracks", 1),
+            ("TV", "From Tonverk", if with_tv { 2 } else { 1 }),
+            ("Tonverk kit", "Create kit", if with_tv { 2 } else { 1 }),
+        ] {
+            let pos = labels[button];
+            for pressed in [true, false] {
+                frame(vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]);
+            }
+            let (next, focus) = frame(vec![]);
+            labels = next;
+            assert_eq!(focus.device, device, "{button}");
+            if button == "A4" {
+                assert_eq!(focus.track, 5);
+            }
+            assert!(
+                labels.contains_key(expected),
+                "missing {expected} after {button}"
+            );
+            let tv = expected != "Kit tracks";
+            assert_eq!(labels.contains_key("Kit tracks"), !tv);
+            assert_eq!(labels.contains_key("Project instruments"), tv);
+            assert_eq!(
+                labels.contains_key("Send to Tonverk…"),
+                tv && expected != "From Tonverk"
+            );
         }
     }
 }

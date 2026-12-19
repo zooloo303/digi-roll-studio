@@ -1,5 +1,12 @@
 # Tonverk checkpoint — 2026-12-19
 
+**Build 28 groups Kit Builder by box.** Select **DN2** or **A4** for the
+existing track and preset grid. Select **TV** for **Tonverk kit**, **Multi
+Player** and **Project instruments**. Kit Builder remembers the last TV tab
+when switching boxes. TV also works without a Tonverk in the session, so
+local drafts and USB Disk Mode imports remain accessible. The test app is in
+`dist/tonverk-kit-28/`.
+
 **Build 27 browses saved projects directly from Kit Builder.** In USB Disk
 Mode choose **Project instruments → From Tonverk**, select a saved project
 and instrument, then **Prepare import** and open the draft. This keeps

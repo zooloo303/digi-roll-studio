@@ -47,7 +47,7 @@ impl Tool {
             Self::Harmony => "Harmony",
             Self::Generate => "Generate",
             Self::Song => "Song",
-            Self::Presets => "Kit builder",
+            Self::Presets => "Kit Builder",
             Self::Mixer => "Mix",
             Self::Session => "Session",
         }
@@ -60,7 +60,7 @@ impl Tool {
             Self::Harmony => "Key and scale, scale-tinted rows, chord draw, and a chord under everything selected",
             Self::Generate => "Bass, chords, lead and a kick/snare/hat kit, generated to agree with each other",
             Self::Song => "The arrangement: rows of scenes, played in order",
-            Self::Presets => "Build a kit by loading presets onto selected tracks",
+            Self::Presets => "Load track presets or build and import Tonverk instruments",
             Self::Mixer => "Read working mixers; adjust supported levels, pans and mutes",
             Self::Session => "Save and open the session file — Cmd+S saves it from anywhere",
         }

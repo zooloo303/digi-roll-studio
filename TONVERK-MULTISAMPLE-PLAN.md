@@ -9,7 +9,7 @@ and reported that it worked well.
 
 ## Using the editor
 
-Open **Kit builder → Multi Player**. Use **New** for a blank instrument
+Open **Kit Builder → TV → Multi Player**. Use **New** for a blank instrument
 or **Import…** for a native mapping, portable DRS draft or SFZ. For SFZ,
 select the folder containing both the preset and WAV folders. Inspect
 the findings before replacing a draft. **Cancel** leaves both instruments
@@ -141,9 +141,8 @@ Player instrument, within Kit Builder. Start with the user's Junos From Mars
 library. Import the mapping, review what will change, save an editable draft,
 and export a portable `.elmulti` plus its audio.
 
-Keep this as another instrument kind in the existing workspace: **Kit Builder →
-Tonverk instruments → Subtracks kit / Multisample**. Device presets remain
-available alongside it. This is not a separate converter application.
+Select **TV** in Kit Builder to switch between **Tonverk kit**, **Multi Player**
+and **Project instruments**. Select **DN2** or **A4** to load track presets.
 
 Initial delivery covers single-instrument SFZ import, existing `.elmulti`
 import, mapping review/editing and export. Follow with filename-based WAV import

@@ -1490,10 +1490,20 @@ impl View {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TonverkTab {
+    #[default]
+    Kit,
+    Multi,
+    Projects,
+}
+
 pub struct PresetsPanel {
     pub(super) send_to_tonverk: Option<super::tonverk_disk::Export>,
-    pub tonverk_visible: bool,
-    pub multi_visible: bool,
+    pub tonverk_tab: TonverkTab,
+    // The TV entry without a session device never changes shared track focus.
+    // Drop this override when another editor selects a different box.
+    local_tv_from: Option<DeviceId>,
     project_instruments: super::project_instruments::Browser,
     multi: super::tonverk_multi::MultiPanel,
     tonverk: super::tonverk_kit::KitPanel,
@@ -1550,8 +1560,8 @@ impl Default for PresetsPanel {
         Self {
             reference_visible: false,
             send_to_tonverk: None,
-            tonverk_visible: false,
-            multi_visible: false,
+            tonverk_tab: TonverkTab::Kit,
+            local_tv_from: None,
             project_instruments: Default::default(),
             multi: Default::default(),
             tonverk: super::tonverk_kit::KitPanel::default(),
@@ -1581,6 +1591,8 @@ impl Default for PresetsPanel {
 
 impl PresetsPanel {
     pub fn reset_multi(&mut self) {
+        self.local_tv_from = None;
+        self.tonverk_tab = TonverkTab::Kit;
         self.project_instruments = Default::default();
         self.multi = Default::default();
     }
@@ -1664,132 +1676,44 @@ impl PresetsPanel {
         let mut out = Outcome::default();
         let initial_selection = selection;
         let mut selection = selection;
-        let context = if self.tonverk_visible || self.multi_visible || self.project_instruments.open
-        {
-            "Tonverk".to_string()
-        } else {
-            session.devices.get(selection.device).map_or_else(
-                || "no box".to_string(),
-                |d| format!("{} · {}", d.name, self.view.label()),
-            )
+        let tv = &digi_core::device::TONVERK;
+        let has_tv = session.devices.iter().any(|d| d.model == tv);
+        let current = session.devices.get(selection.device);
+        if has_tv || self.local_tv_from != current.map(|d| d.id) {
+            self.local_tv_from = None;
+        }
+        let mut local = !has_tv && (current.is_none() || self.local_tv_from.is_some());
+        let context = match current {
+            _ if local => "Tonverk".to_owned(),
+            Some(d) if d.model == tv => "Tonverk".to_owned(),
+            Some(d) => format!("{} · {}", d.name, self.view.label()),
+            None => "no box".to_owned(),
         };
         out.close =
-            super::panel_title_bar(ui, "Kit builder", &context, &mut self.reference_visible);
+            super::panel_title_bar(ui, "Kit Builder", &context, &mut self.reference_visible);
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .selectable_label(
-                    !self.tonverk_visible && !self.multi_visible && !self.project_instruments.open,
-                    "Device presets",
-                )
-                .clicked()
-            {
-                self.project_instruments.open = false;
-                self.tonverk_visible = false;
-                self.multi_visible = false;
+            if super::device_focus::buttons(ui, session, &mut selection, !local) {
+                local = false;
+                self.local_tv_from = None;
             }
-            if ui
-                .selectable_label(self.tonverk_visible && !self.multi_visible, "Tonverk kit")
-                .clicked()
-            {
-                self.project_instruments.open = false;
-                self.tonverk_visible = true;
-                self.multi_visible = false;
-            }
-            if ui
-                .selectable_label(self.multi_visible, "Multi Player")
-                .clicked()
-            {
-                self.project_instruments.open = false;
-                self.tonverk_visible = false;
-                self.multi_visible = true;
-            }
-            if ui
-                .add_enabled(
-                    !self.multi.busy() && !self.tonverk.busy(),
-                    egui::Button::selectable(self.project_instruments.open, "Project instruments"),
-                )
-                .on_disabled_hover_text(
-                    "Finish the current import, library preview or export first.",
-                )
-                .clicked()
-            {
-                self.project_instruments.open = true;
-                self.tonverk_visible = false;
-                self.multi_visible = false;
-            }
-            if self.tonverk_visible || self.multi_visible {
-                use super::tonverk_disk::Export;
-                let (draft, working) = if self.multi_visible {
-                    (
-                        session.tonverk_multi.clone().map(Export::Multi),
-                        self.multi.busy(),
+            if !has_tv
+                && ui
+                    .selectable_label(local, "TV")
+                    .on_hover_text(
+                        "Open Tonverk editors and USB projects without adding a MIDI device.",
                     )
-                } else {
-                    (
-                        session.tonverk_kit.clone().map(Export::Kit),
-                        self.tonverk.busy(),
-                    )
-                };
-                ui.separator();
-                if ui
-                    .add_enabled(
-                        draft.is_some() && !working && !blocked && !self.busy(),
-                        egui::Button::new("Send to Tonverk…"),
-                    )
-                    .on_hover_text("Copy the mapping and WAVs to a new folder via USB Disk Mode.")
-                    .on_disabled_hover_text(if draft.is_some() {
-                        "Finish the current operation first."
-                    } else {
-                        "Open or create an instrument first."
-                    })
                     .clicked()
-                {
-                    self.send_to_tonverk = draft;
-                }
+            {
+                local = true;
+                self.local_tv_from = current.map(|d| d.id);
             }
         });
-        if self.project_instruments.open {
-            use super::tonverk_disk::Export;
-            self.poll();
-            self.stop_audition();
-            match self.project_instruments.ui(ui, session) {
-                Some(Export::Kit(kit)) => {
-                    self.tonverk_visible = true;
-                    self.tonverk = Default::default();
-                    out.tonverk_kit = Some(kit);
-                }
-                Some(Export::Multi(multi)) => {
-                    self.multi_visible = true;
-                    self.multi.open_project_draft(&multi);
-                    out.tonverk_multi = Some(multi);
-                }
-                None => {}
-            }
-            return out;
+        if selection != initial_selection {
+            out.selection = Some(selection);
         }
-        if self.multi_visible {
-            self.poll();
-            if self.reference_visible {
-                ui.label("Select a key to inspect the nearest zone. Use an empty key to add a root. Drop WAVs to add variations to a layer. Note names follow the piano roll (MIDI 60 = C5).");
-                ui.label("Save the session to keep both drafts. Export creates a new folder with a portable draft, mapping and WAVs. Send to Tonverk copies the mapping and WAVs via USB Disk Mode.");
-            }
-            out.tonverk_multi = ui.push_id("tonverk-multi", |ui| {
-                self.multi.ui(ui, session.tonverk_multi.as_ref())
-            }).inner;
-            return out;
-        }
-        self.stop_audition();
-        if self.tonverk_visible {
-            self.poll();
-            if self.reference_visible {
-                super::tonverk_kit::help(ui);
-            }
-            out.tonverk_kit = self.tonverk.ui(ui, session.tonverk_kit.as_ref());
-            return out;
-        }
-        super::device_focus::ui(ui, session, &mut selection);
-        let selected = selection.device;
-        let device = session.devices.get(selected);
+        let device = session.devices.get(selection.device);
+        let show_tv = local || device.is_some_and(|d| d.model == tv);
+        let device = device.filter(|_| !show_tv);
 
         // **The selection is settled before the channel is drained, and the
         // order is load-bearing.** [`Self::poll`] decides whether an answer is
@@ -1830,6 +1754,11 @@ impl PresetsPanel {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
 
+        if show_tv {
+            self.tonverk_ui(ui, session, blocked, &mut out);
+            return out;
+        }
+        self.stop_audition();
         if self.reference_visible {
             reference_prose(ui);
         }
@@ -1865,6 +1794,93 @@ impl PresetsPanel {
             out.selection = Some(destination);
         }
         out
+    }
+
+    fn tonverk_ui(&mut self, ui: &mut Ui, session: &Session, blocked: bool, out: &mut Outcome) {
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.tonverk_tab, TonverkTab::Kit, "Tonverk kit");
+            ui.selectable_value(&mut self.tonverk_tab, TonverkTab::Multi, "Multi Player");
+            if ui
+                .add_enabled(
+                    !self.multi.busy() && !self.tonverk.busy(),
+                    egui::Button::selectable(
+                        self.tonverk_tab == TonverkTab::Projects,
+                        "Project instruments",
+                    ),
+                )
+                .on_disabled_hover_text(
+                    "Finish the current import, library preview or export first.",
+                )
+                .clicked()
+            {
+                self.tonverk_tab = TonverkTab::Projects;
+            }
+            if self.tonverk_tab != TonverkTab::Projects {
+                use super::tonverk_disk::Export;
+                let (draft, working) = if self.tonverk_tab == TonverkTab::Multi {
+                    (
+                        session.tonverk_multi.clone().map(Export::Multi),
+                        self.multi.busy(),
+                    )
+                } else {
+                    (
+                        session.tonverk_kit.clone().map(Export::Kit),
+                        self.tonverk.busy(),
+                    )
+                };
+                ui.separator();
+                if ui
+                    .add_enabled(
+                        draft.is_some() && !working && !blocked && !self.busy(),
+                        egui::Button::new("Send to Tonverk…"),
+                    )
+                    .on_hover_text("Copy the mapping and WAVs to a new folder via USB Disk Mode.")
+                    .on_disabled_hover_text(if draft.is_some() {
+                        "Finish the current operation first."
+                    } else {
+                        "Open or create an instrument first."
+                    })
+                    .clicked()
+                {
+                    self.send_to_tonverk = draft;
+                }
+            }
+        });
+        if self.tonverk_tab == TonverkTab::Projects {
+            use super::tonverk_disk::Export;
+            self.stop_audition();
+            match self.project_instruments.ui(ui, session) {
+                Some(Export::Kit(kit)) => {
+                    self.tonverk_tab = TonverkTab::Kit;
+                    self.tonverk = Default::default();
+                    out.tonverk_kit = Some(kit);
+                }
+                Some(Export::Multi(multi)) => {
+                    self.tonverk_tab = TonverkTab::Multi;
+                    self.multi.open_project_draft(&multi);
+                    out.tonverk_multi = Some(multi);
+                }
+                None => {}
+            }
+            return;
+        }
+        if self.tonverk_tab == TonverkTab::Multi {
+            if self.reference_visible {
+                ui.label("Select a key to inspect the nearest zone. Use an empty key to add a root. Drop WAVs to add variations to a layer. Note names follow the piano roll (MIDI 60 = C5).");
+                ui.label("Save the session to keep both drafts. Export creates a new folder with a portable draft, mapping and WAVs. Send to Tonverk copies the mapping and WAVs via USB Disk Mode.");
+            }
+            out.tonverk_multi = ui
+                .push_id("tonverk-multi", |ui| {
+                    self.multi.ui(ui, session.tonverk_multi.as_ref())
+                })
+                .inner;
+            return;
+        }
+        self.stop_audition();
+        if self.reference_visible {
+            super::tonverk_kit::help(ui);
+        }
+        out.tonverk_kit = self.tonverk.ui(ui, session.tonverk_kit.as_ref());
     }
 
     fn kit_grid(&self, ui: &mut Ui, session: &Session, selection: &mut Selection) {
@@ -2986,7 +3002,12 @@ fn reference_prose(ui: &mut Ui) {
 
 /// Fixed-size tile with independently truncated lines. Neither selection text
 /// nor a long sound name can resize a grid column or hide the status lines.
-pub(super) fn kit_tile(ui: &mut Ui, size: egui::Vec2, label: &str, selected: bool) -> egui::Response {
+pub(super) fn kit_tile(
+    ui: &mut Ui,
+    size: egui::Vec2,
+    label: &str,
+    selected: bool,
+) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), selected, label)

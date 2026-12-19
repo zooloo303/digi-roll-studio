@@ -9,7 +9,7 @@ read hardware patterns or assign instruments over MIDI.
 
 ## Using it
 
-Open **Kit builder → Tonverk kit**. No connected device is required.
+Open **Kit Builder → TV → Tonverk kit**. No connected device is required.
 
 1. Open the **Kit** menu and choose **New kit** or **Import kit…**
    (`.eldrum` or `.drs-kit.json`).

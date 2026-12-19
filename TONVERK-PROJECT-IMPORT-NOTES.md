@@ -604,7 +604,7 @@ or playback changes were made.
 
 ## Native instruments in Kit Builder — build 26
 
-Use **Kit Builder → Project instruments**. Choose an embedded session source,
+Use **Kit Builder → TV → Project instruments**. Choose an embedded session source,
 a copied project folder (the Setup IN Python reader), or extracted records.json.
 Pick an instrument, then choose the local backup root containing User or Elektron.
 **Check samples** previews any issues before opening or replacing the matching
@@ -648,7 +648,7 @@ records and local paths. This backup evidence comes from OS 1.5.1.
 ## Browsing saved projects over USB — build 27
 
 1. Save the project on Tonverk and enter USB Disk Mode.
-2. Open **Kit Builder → Project instruments → From Tonverk**. Use **Refresh
+2. Open **Kit Builder → TV → Project instruments → From Tonverk**. Use **Refresh
    disks** after reconnecting. Select the project and a drum kit or Multi
    Player mapping. No Setup import or session source is required.
 3. Choose **Prepare import**. The reader takes a verified temporary copy of

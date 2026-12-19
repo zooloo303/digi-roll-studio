@@ -7,26 +7,43 @@ use super::tracks::Selection;
 pub fn ui(ui: &mut Ui, session: &Session, selection: &mut Selection) -> bool {
     let before = *selection;
     ui.horizontal_wrapped(|ui| {
-        ui.weak("BOX");
-        for (index, device) in session.devices.iter().enumerate() {
-            if ui
-                .push_id(device.id, |ui| {
-                    ui.selectable_label(selection.device == index, &device.name)
-                        .on_hover_text(format!("Focus {} in all editors", device.model.display))
-                })
-                .inner
-                .clicked()
-                && selection.device != index
-            {
-                selection.device = index;
-                let tracks = session
-                    .current_pattern(device.id)
-                    .map_or(0, |p| p.num_tracks());
-                selection.track = selection.track.min(tracks.saturating_sub(1));
-            }
-        }
+        buttons(ui, session, selection, true);
     });
     *selection != before
+}
+
+/// Draw inside the caller's row so Kit Builder can offer its local editors
+/// alongside session devices. A click on the current box also exits local mode.
+pub(super) fn buttons(
+    ui: &mut Ui,
+    session: &Session,
+    selection: &mut Selection,
+    active: bool,
+) -> bool {
+    let mut clicked = false;
+    ui.weak("BOX");
+    for (index, device) in session.devices.iter().enumerate() {
+        if ui
+            .push_id(device.id, |ui| {
+                ui.selectable_label(active && selection.device == index, &device.name)
+                    .on_hover_text(format!("Focus {} in all editors", device.model.display))
+            })
+            .inner
+            .clicked()
+        {
+            if selection.device == index {
+                clicked = true;
+                continue;
+            }
+            selection.device = index;
+            let tracks = session
+                .current_pattern(device.id)
+                .map_or(0, |p| p.num_tracks());
+            selection.track = selection.track.min(tracks.saturating_sub(1));
+            clicked = true;
+        }
+    }
+    clicked
 }
 
 #[cfg(test)]
