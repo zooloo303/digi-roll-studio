@@ -20,6 +20,9 @@ serde_json = "1"
 sha2 = "0.10"
 rfd = "0.17.2"
 tempfile = "3"
+# Tonverk saves use Snappy-compressed RocksDB tables. Link the engine into
+# Studio so USB and folder import work without a system database or Python.
+rocksdb = { version = "0.25", default-features = false, features = ["snappy", "bindgen-runtime"] }
 
 # Windows-only, and a *build* dependency: it runs the Windows SDK's resource
 # compiler over the icon and the version strings so the packaged exe carries them
@@ -37,4 +40,5 @@ winresource = "0.1"
 workspace = true
 
 [target.'cfg(windows)'.dependencies]
+rocksdb = { version = "0.25", default-features = false, features = ["mt_static"] }
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

@@ -31,7 +31,7 @@ fn assets_are_confined_and_missing_files_stay_unlinked() {
 }
 
 #[test]
-#[ignore = "local OS 1.5.1 captures, SD backup and DRS_TONVERK_PYTHON"]
+#[ignore = "local OS 1.5.1 captures and SD backup"]
 fn backup_instruments() {
     use digi_core::Project;
     use std::collections::BTreeSet;
@@ -397,7 +397,7 @@ fn usb_staging_cleans_up_on_cancel_and_survives_accept() {
 }
 
 #[test]
-#[ignore = "DRS_TEST_TONVERK_BACKUP points to a card or local copy, plus DRS_TONVERK_PYTHON"]
+#[ignore = "DRS_TEST_TONVERK_BACKUP points to a card or local copy"]
 fn usb_mapping_import_leaves_patterns_and_project_sources_untouched() {
     use std::collections::BTreeSet;
     let root = PathBuf::from(std::env::var_os("DRS_TEST_TONVERK_BACKUP").unwrap());

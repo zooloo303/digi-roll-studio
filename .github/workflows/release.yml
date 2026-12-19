@@ -90,6 +90,17 @@ jobs:
           rustup default stable
           rustup target add x86_64-pc-windows-msvc
 
+      - name: Locate libclang for the embedded Tonverk reader
+        shell: pwsh
+        run: |
+          $llvm = Join-Path $env:ProgramFiles 'LLVM\bin'
+          if (!(Test-Path "$llvm\libclang.dll")) {
+            choco install llvm -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "LLVM installation failed" }
+          }
+          if (!(Test-Path "$llvm\libclang.dll")) { throw "Missing libclang.dll" }
+          "LIBCLANG_PATH=$llvm" >> $env:GITHUB_ENV
+
       # The runner image ships some version of Inno Setup, but the .iss needs
       # 6.3+ for `x64compatible`, so pin it to something known instead.
       - name: Inno Setup
@@ -129,13 +140,10 @@ jobs:
           rustup update --no-self-update stable
           rustup default stable
 
-      # The only library this build links; everything else eframe and wgpu
-      # want is dlopen'd at runtime and so is never the linker's problem. The
-      # tarball's INSTALL.md names those.
-      - name: ALSA headers
+      - name: ALSA headers, C++ and libclang for the embedded reader
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev
+          sudo apt-get install -y libasound2-dev g++ clang libclang-dev
 
       # The one place the suite runs on Linux. It is worth its two minutes:
       # every platform-shaped bug this app has had was found by running it
@@ -174,7 +182,7 @@ jobs:
       # already, which is exactly why a bare container had to be the one to say
       # so.
       - name: Toolchain
-        run: pacman -Syu --noconfirm --needed git rust alsa-lib
+        run: pacman -Syu --noconfirm --needed git rust alsa-lib clang
 
       - uses: actions/checkout@v4
         with:

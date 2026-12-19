@@ -20,6 +20,22 @@ what you have, the package is the better install — and it is the one Linux
 install this app has actually been run from. Neither is a different build: same
 commit, same `cargo build --release`, different wrapper.
 
+## Built-in Tonverk project reader
+
+The app links RocksDB and Snappy from the locked Rust dependencies. No
+separate reader, system RocksDB or Python installation is needed. Build
+with a C++20 compiler and libclang for bindgen. Use Xcode Command Line
+Tools on Apple Silicon, MSVC plus LLVM on Windows (set `LIBCLANG_PATH`
+to the folder containing `libclang.dll`), or `g++ clang libclang-dev` on
+Ubuntu. The Arch package uses `base-devel` and `clang`. A clean build
+compiles the C++ engine once per profile and target.
+
+Every packaging script runs the release executable with
+`--check-tonverk-reader` before producing the download. The check creates
+a disposable Snappy database, starts the same reader process as the UI
+and verifies the returned bytes. It needs no display, MIDI, private
+projects or hardware. The macOS bundle no longer embeds a local Python path.
+
 ## The asset names are load-bearing
 
 The install page picks each download out of the GitHub release by matching the
@@ -110,14 +126,9 @@ warning the page already walks people through.
 
 ## Linux: what the tarball has to say that a package does not
 
-Only `libasound` is linked. Everything else — Wayland, X11, xkbcommon, Vulkan,
-EGL, D-Bus — is `dlopen`'d at runtime by eframe and wgpu, which means:
-
-- `ldd` on the binary lists four libraries and tells you nothing about what it
-  actually needs. `build-tarball.sh` runs it anyway, as a check that this is
-  still true rather than as a dependency list.
-- A machine missing one gets no link error and no useful message. It gets the
-  app quitting inside `dlopen` at launch, which reads as a broken download.
+The binary links ALSA and the C++ runtime. The packaging script checks
+linked dependencies with `ldd`. The UI loads Wayland, X11, xkbcommon, Vulkan,
+EGL and D-Bus at runtime, so these libraries also need to be installed.
 
 The Arch package solves this by declaring all of them in `depends` — the
 PKGBUILD's header lists where each SONAME came from. The tarball cannot, so it

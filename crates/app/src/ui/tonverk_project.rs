@@ -12,15 +12,17 @@ use std::{
     fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
-    process::Command,
     sync::{
         mpsc::{self, Receiver},
         Arc,
     },
 };
 
-/// The bundled script is fixed at build time. No code, shell command or asset
-/// path comes from the project. JSON imports never start a process.
+mod reader;
+pub use reader::initialize_reader;
+
+/// JSON imports never start a process. Native saves are opened only on a
+/// verified private copy, including when imported from Kit Builder.
 pub fn read_snapshot(path: &Path) -> Result<Snapshot, String> {
     let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     let text = if meta.is_file() {
@@ -32,35 +34,7 @@ pub fn read_snapshot(path: &Path) -> Result<Snapshot, String> {
             .map_err(|e| e.to_string())?;
         text
     } else if meta.is_dir() {
-        let reader = std::env::var_os("DRS_TONVERK_PYTHON").unwrap_or_else(|| "python3".into());
-        let help = "Folder import requires Python 3.9+ with rocksdict 0.3.29. Set DRS_TONVERK_PYTHON to its interpreter or open extracted records.json.";
-        let output = Command::new(reader)
-            .args([
-                "-I",
-                "-B",
-                "-c",
-                include_str!("../../../../tools/tonverk_snapshot.py"),
-                "--stdout",
-                "--",
-            ])
-            .arg(path)
-            .output()
-            .map_err(|e| format!("{help} {e}"))?;
-        if !output.status.success() {
-            let message = String::from_utf8_lossy(&output.stderr);
-            let detail = message
-                .lines()
-                .last()
-                .unwrap_or("The folder reader failed.");
-            if detail.contains("checksum mismatch") {
-                return Err("The saved project failed its checksum check. Safely eject the disk and try a fresh copy or an SD card reader. The project was left unchanged.".into());
-            }
-            if detail.contains("rocksdict") || detail.contains("ModuleNotFoundError") {
-                return Err(format!("{detail} {help}"));
-            }
-            return Err(detail.to_owned());
-        }
-        String::from_utf8(output.stdout).map_err(|e| e.to_string())?
+        reader::read_folder(path)?
     } else {
         return Err("Choose a regular snapshot file or a local copied project folder.".into());
     };

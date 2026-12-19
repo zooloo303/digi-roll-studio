@@ -43,13 +43,17 @@ is required to reopen. Use **Setup → + Add a box → Tonverk** for an offline
 destination. The app offers only untouched slots and checks them again when
 applying the selection. Undo restores the previous contents and source list.
 
-The optional folder reader runs the bundled Python script with isolated imports
-and bytecode writes disabled. It uses `python3` or the interpreter named by
-`DRS_TONVERK_PYTHON`. Point that variable at the absolute path of the pinned
-virtual environment's Python before launching the app. The reader expects a
-flat local copy, at most 4,096 files and 512 MiB. It streams verified JSON
-to the preview via `--stdout`. The Rust reader limits snapshots to 64 MiB.
-The Python helper only reads local copies. Setup handles disk discovery and staging.
+Studio includes a native RocksDB reader with Snappy support in every package.
+Kit Builder, Setup and Session use it automatically. No Python setup is
+required. To import just an instrument, open **Kit Builder → TV → Project
+instruments** and choose **From Tonverk** or **Project folder…**. Allow
+the WAV copies to finish before ejecting the disk.
+
+A separate Studio process opens a verified private copy read-only, checks
+database checksums and compares SHA-256 inventories of the source and
+private files before and after reading. The reader accepts flat local saves
+up to 4,096 files and 512 MiB. The resulting snapshot is limited to 64 MiB.
+Extracted JSON and embedded sources bypass the database process.
 
 The preview covers the whole source. Skipping a pattern omits it from the
 editable slots. Format 3 retains the full snapshot, including original stored
@@ -64,9 +68,10 @@ and WAL files. Never select an individual SST or the live `.system` database.
 The user must save and copy from hardware after confirming its current state;
 these commands do not retrieve unsaved hardware work.
 
-The Python bridge is optional and pinned to the reader used on the captured
-OS 1.5.1 project. Direct folder import was validated on macOS. Windows and
-Linux native database reads remain untested.
+For independent research and comparison only, the standalone Python tool
+below uses the original OS 1.5.1 capture environment. The offline project
+writer experiments also use that environment. These tools run separately
+from Studio.
 
 ```sh
 python3 -m venv local/tonverk-reader-venv
@@ -127,8 +132,7 @@ uses only structural fixtures, including the
 [P2 measurements](../crates/protocol/tests/fixtures/tonverk-os151-p2/README.md).
 
 ```sh
-DRS_TONVERK_PYTHON="$PWD/local/tonverk-reader-venv/bin/python" \
-  cargo test --offline -p digi_roll_studio --test all tonverk_project_archives -- --ignored --nocapture
+cargo test --offline -p digi_roll_studio --test all tonverk_project_archives -- --ignored --nocapture
 ```
 
 ## Original one-pattern capture

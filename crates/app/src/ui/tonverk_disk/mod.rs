@@ -153,8 +153,7 @@ impl Card {
     pub(super) fn snapshot(&self, name: &str) -> Result<Snapshot, String> {
         let temp = tempfile::tempdir().map_err(error)?;
         self.copy_project(name, temp.path())?;
-        // The existing reader's local-only guard and private read-only open
-        // still apply. No card path is passed to Python.
+        // Only the verified local copy goes to the reader process.
         tonverk_project::read_snapshot(temp.path())
     }
 }
@@ -163,7 +162,7 @@ fn error(e: io::Error) -> String {
     e.to_string()
 }
 
-fn project_files(dir: &Path) -> Result<Vec<(std::ffi::OsString, u64)>, String> {
+pub(super) fn project_files(dir: &Path) -> Result<Vec<(std::ffi::OsString, u64)>, String> {
     if !directory(dir) {
         return Err("Expected a saved project directory.".into());
     }
@@ -185,23 +184,29 @@ fn project_files(dir: &Path) -> Result<Vec<(std::ffi::OsString, u64)>, String> {
     Ok(files)
 }
 
-pub(super) fn copy_verified(from: &Path, to: &Path, size: u64) -> Result<(), String> {
+pub(super) fn file_hash(path: &Path, size: u64) -> Result<[u8; 32], String> {
+    let mut digest = Sha256::new();
+    let mut file = File::open(path).map_err(error)?.take(size + 1);
+    if io::copy(&mut file, &mut digest).map_err(error)? != size {
+        return Err(format!("Size changed for {}", path.display()));
+    }
+    Ok(digest.finalize().into())
+}
+
+/// For a private database copy, the caller compares the entire inventory
+/// before opening and again after closing. Other transfers use copy_verified.
+pub(super) fn copy_sized(from: &Path, to: &Path, size: u64) -> Result<(), String> {
     let mut input = File::open(from).map_err(error)?.take(size + 1);
     let mut output = File::create_new(to).map_err(error)?;
     if io::copy(&mut input, &mut output).map_err(error)? != size {
         return Err(format!("File changed while copying {}", from.display()));
     }
-    output.sync_all().map_err(error)?;
-    drop(output);
-    let hash = |path: &Path| {
-        let mut digest = Sha256::new();
-        let mut file = File::open(path).map_err(error)?.take(size + 1);
-        if io::copy(&mut file, &mut digest).map_err(error)? != size {
-            return Err(format!("Size changed for {}", path.display()));
-        }
-        Ok(digest.finalize())
-    };
-    if hash(from)? != hash(to)? {
+    output.sync_all().map_err(error)
+}
+
+pub(super) fn copy_verified(from: &Path, to: &Path, size: u64) -> Result<(), String> {
+    copy_sized(from, to, size)?;
+    if file_hash(from, size)? != file_hash(to, size)? {
         return Err(format!("Readback failed for {}", to.display()));
     }
     Ok(())

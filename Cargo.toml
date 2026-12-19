@@ -63,3 +63,7 @@ license = "GPL-3.0-or-later"
 # because changing a profile invalidates every artifact in `target/`.
 [profile.dev]
 debug = "line-tables-only"
+
+# Avoid generating debug symbols for the embedded C++ database engine.
+[profile.dev.package.librocksdb-sys]
+debug = false

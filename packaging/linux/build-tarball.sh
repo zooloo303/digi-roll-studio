@@ -41,13 +41,13 @@ fi
 # ---------------------------------------------------------------- the binary
 if [ "${1:-}" != "--no-build" ]; then
   say "cargo build --release -p $CARGO_BIN"
-  cargo build --release -p "$CARGO_BIN"
+  cargo build --release --locked -p "$CARGO_BIN"
 fi
 
 BIN="target/release/$CARGO_BIN"
 [ -x "$BIN" ] || { echo "$BIN is missing; run without --no-build" >&2; exit 1; }
 
-# The one library the build links. Everything else eframe and wgpu want is
+# Check linked libraries including ALSA and the C++ runtime. The GUI stack is
 # dlopen'd at runtime, which is why INSTALL.md has to name them by hand — a
 # missing one is a crash inside dlopen at launch, with nothing in `ldd` to
 # suggest what was wanted. `ldd` is the check that this stayed true.
@@ -66,6 +66,8 @@ rm -rf "$STAGE" "$TARBALL"
 mkdir -p "$STAGE"
 
 install -m755 "$BIN" "$STAGE/$CARGO_BIN"
+say "checking the built-in Tonverk reader"
+"$STAGE/$CARGO_BIN" --check-tonverk-reader
 install -m644 packaging/linux/digi-roll-studio.desktop "$STAGE/digi-roll-studio.desktop"
 install -m644 icons/windows/icon-256.png "$STAGE/digi-roll-studio.png"
 install -m644 LICENSE "$STAGE/LICENSE"
@@ -143,13 +145,12 @@ tarball cannot do.
 Built against glibc 2.35, so it wants a distro no older than Debian 12 /
 Ubuntu 22.04 / Fedora 36.
 
-Only ALSA is linked. Everything else is opened at runtime by the graphics and
-windowing layer, so a missing one is not a link error — it is the app quitting
-inside \`dlopen\` at launch. On any desktop install they are already there; the
-list is for when they are not:
+The executable links ALSA and the C++ runtime. Studio includes the Tonverk
+reader. The graphics and windowing layer loads its libraries at runtime.
 
 | Needs | Debian/Ubuntu | Fedora |
 |---|---|---|
+| C++ runtime | \`libstdc++6\` | \`libstdc++\` |
 | ALSA (all MIDI goes through it) | \`libasound2\` | \`alsa-lib\` |
 | Wayland | \`libwayland-client0\`, \`libwayland-egl1\` | \`wayland-libs-client\`, \`wayland-libs-egl\` |
 | X11 / XWayland fallback | \`libx11-6\`, \`libxcb1\`, \`libxcursor1\`, \`libxi6\` | \`libX11\`, \`libxcb\`, \`libXcursor\`, \`libXi\` |

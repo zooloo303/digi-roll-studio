@@ -56,7 +56,7 @@ fi
 # ---------------------------------------------------------------- the binary
 if [ "${1:-}" != "--no-build" ]; then
   say "cargo build --release --target $TARGET"
-  cargo build --release --target "$TARGET" -p "$CARGO_BIN"
+  cargo build --release --locked --target "$TARGET" -p "$CARGO_BIN"
 fi
 
 BIN="target/$TARGET/release/$CARGO_BIN"
@@ -131,15 +131,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Local test bundles may use the same pinned project reader as Setup IN
-# when opened from Finder. Never set this absolute path in release builds.
-if [[ -n "${DRS_LOCAL_TONVERK_READER:-}" ]]; then
-  [[ "$DRS_LOCAL_TONVERK_READER" = /* && -x "$DRS_LOCAL_TONVERK_READER" ]] || {
-    echo "Expected an absolute path to a local Tonverk reader interpreter" >&2; exit 1
-  }
-  plutil -insert LSEnvironment -dictionary "$APP/Contents/Info.plist"
-  plutil -insert LSEnvironment.DRS_TONVERK_PYTHON -string "$DRS_LOCAL_TONVERK_READER" "$APP/Contents/Info.plist"
-fi
+cp CREDITS.md LICENSE "$APP/Contents/Resources/"
 
 # Classic-Mac vestige that the Finder still reads; four bytes, and cheap
 # insurance against an "unknown kind" bundle.
@@ -191,6 +183,9 @@ case "$SIG_INFO" in
   *"Sealed Resources version"*) ;;
   *) echo "the signature seals no resources; the icon and plist are uncovered" >&2; exit 1 ;;
 esac
+
+say "verifying the built-in Tonverk reader"
+"$LAUNCH_BIN" --check-tonverk-reader
 
 # --------------------------------------------------------------------- the dmg
 # A staging folder rather than the .app directly, so the mounted volume has the

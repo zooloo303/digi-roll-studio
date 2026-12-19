@@ -636,6 +636,8 @@ fn icon() -> egui::IconData {
 }
 
 fn main() -> eframe::Result<()> {
+    // A reader child must never open the UI, recovery files or MIDI ports.
+    digi_roll_studio::ui::tonverk_project::initialize_reader();
     let options = eframe::NativeOptions {
         // Wide enough for the roll to be worth looking at with the rail, a tool
         // panel and Setup all open at once — which is the layout's whole claim.

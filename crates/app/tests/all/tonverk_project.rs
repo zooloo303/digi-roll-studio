@@ -106,10 +106,10 @@ fn tonverk_project_json_picker_import_recovers_the_complete_source_and_edited_pa
     assert_eq!(std::fs::read(path).unwrap(), before);
 }
 
-// Opt-in because the full native archives contain personal data and require
-// the pinned RocksDict reader. No source file or asset is opened for writing.
+// Opt-in because the full native archives contain personal data.
+// No source file or asset is opened for writing.
 #[test]
-#[ignore = "requires private December saves and DRS_TONVERK_PYTHON"]
+#[ignore = "requires private December saves"]
 fn tonverk_project_archives() {
     let mut total = 0;
     for i in 0..44 {
@@ -249,7 +249,7 @@ fn checked_pitch_capture(folder: &Path) -> Snapshot {
 }
 
 #[test]
-#[ignore = "requires private Pitch 72 R1 captures and DRS_TONVERK_PYTHON"]
+#[ignore = "requires private Pitch 72 R1 captures"]
 fn tonverk_pitch_resave_keeps_step_one_expression_and_adds_a_step_two_group() {
     let root = Path::new("../../local/tonverk-p5-card-20261214/usb-baseline");
     let snapshot = checked_pitch_capture(&root.join("save-pitch-72-17"));
@@ -287,7 +287,7 @@ fn tonverk_pitch_resave_keeps_step_one_expression_and_adds_a_step_two_group() {
 }
 
 #[test]
-#[ignore = "requires private Pitch V63 captures and DRS_TONVERK_PYTHON"]
+#[ignore = "requires private Pitch V63 captures"]
 fn tonverk_pitch_v63_adds_only_a_group_velocity_over_the_original_event() {
     let root = Path::new("../../local/tonverk-p5-card-20261214/usb-baseline");
     let snapshot = checked_pitch_capture(&root.join("pitch-v63-18"));
@@ -324,7 +324,7 @@ fn tonverk_pitch_v63_adds_only_a_group_velocity_over_the_original_event() {
 }
 
 #[test]
-#[ignore = "requires private Pitch L8 captures and DRS_TONVERK_PYTHON"]
+#[ignore = "requires private Pitch L8 captures"]
 fn tonverk_pitch_l8_keeps_the_event_and_has_nine_separate_kit_changes() {
     let root = Path::new("../../local/tonverk-p5-card-20261214/usb-baseline");
     let snapshot = checked_pitch_capture(&root.join("pitch-l8-19"));
@@ -357,4 +357,15 @@ fn tonverk_pitch_l8_keeps_the_event_and_has_nine_separate_kit_changes() {
     assert_eq!(modifier.velocity_raw.unwrap().to_bits(), 0x3efeff01);
     let second = &track.notes[1];
     assert_eq!((second.pitch, second.velocity, second.len), (62, 100, 4.));
+}
+
+#[test]
+fn studio_reads_saved_projects_without_python_or_a_device() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_digi_roll_studio"))
+        .arg("--check-tonverk-reader")
+        .env("DRS_TONVERK_PYTHON", "missing-interpreter")
+        .env("PATH", "")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
 }

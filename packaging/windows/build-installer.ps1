@@ -41,7 +41,7 @@ try {
         Write-Host "==> cargo build --release --target $target" -ForegroundColor Cyan
         # .cargo/config.toml adds -C target-feature=+crt-static for this target,
         # so the result does not need a VC redistributable on the target machine.
-        & cargo build --release --target $target -p digi_roll_studio
+        & cargo build --release --locked --target $target -p digi_roll_studio
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
     }
 
@@ -57,6 +57,11 @@ try {
                'Windows SDK on this machine?')
     }
     Write-Host "==> exe: $($info.ProductName) $($info.FileVersion)" -ForegroundColor Cyan
+
+    # GUI subsystem binaries need an explicit wait in PowerShell.
+    Write-Host "==> Checking the built-in Tonverk reader"
+    $reader = Start-Process -FilePath $exe -ArgumentList '--check-tonverk-reader' -Wait -PassThru
+    if ($reader.ExitCode -ne 0) { throw "Tonverk reader check failed ($($reader.ExitCode))" }
 
     # Inno Setup does not put ISCC on PATH by default.
     $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue |

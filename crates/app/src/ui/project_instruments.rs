@@ -288,7 +288,7 @@ impl Browser {
                 });
             }
             if ui.button("Project folder…")
-                .on_hover_text("Select a local copy containing CURRENT and MANIFEST. Uses the same Python reader as Setup IN.")
+                .on_hover_text("Select a local copy containing CURRENT and MANIFEST. Studio reads a temporary copy and leaves the original unchanged.")
                 .clicked()
             {
                 if let Some(path) = rfd::FileDialog::new()

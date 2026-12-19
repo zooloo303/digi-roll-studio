@@ -1,2 +1,2 @@
-# Optional for copied project folders. JSON and session import use Rust alone.
+# Standalone research scripts and offline writer tests only. Studio uses its built-in reader.
 rocksdict==0.3.29

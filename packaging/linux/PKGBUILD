@@ -14,10 +14,9 @@ pkgdesc="Native Rust desktop sequencer for the Elektron Digitakt II, Digitone II
 arch=('x86_64')
 url="https://github.com/zooloo303/digi-roll-studio"
 license=('GPL-3.0-or-later')
-# Only `alsa-lib` is linked. Everything after it is dlopen'd at runtime by
+# ALSA and the C++ runtime are linked. The GUI stack is dlopen'd at runtime by
 # eframe/wgpu, so makepkg's dependency scanner — which reads ELF NEEDED entries
-# — cannot see it: `ldd` on the release binary lists just libasound, libgcc,
-# libm and libc. Left undeclared, `pacman -U` succeeds on a machine missing one
+# — cannot see it. Left undeclared, `pacman -U` succeeds on a machine missing one
 # and the app then dies inside dlopen at launch, which reads as an app bug
 # rather than a packaging one. Taken from the SONAMEs in the built binary:
 #   wayland             libwayland-client.so.0, libwayland-egl.so.1
@@ -26,9 +25,9 @@ license=('GPL-3.0-or-later')
 #   libglvnd            libEGL.so.1
 #   dbus                libdbus-1.so.3
 #   libx11 libxcb libxcursor libxi   the X11/XWayland fallback path
-depends=('alsa-lib' 'dbus' 'libglvnd' 'libx11' 'libxcb' 'libxcursor' 'libxi'
+depends=('alsa-lib' 'gcc-libs' 'dbus' 'libglvnd' 'libx11' 'libxcb' 'libxcursor' 'libxi'
          'libxkbcommon' 'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
-makedepends=('rust')
+makedepends=('rust' 'clang')
 source=("digi-roll-studio-$pkgver.tar.gz")
 sha256sums=('e90b7d7f1708a3a92fb94ab13f5a49fba8bfe38cc6d5f96f318656edc13ea98f')
 
@@ -41,6 +40,7 @@ package() {
   cd "$srcdir/$pkgname-$pkgver"
 
   install -Dm755 target/release/digi_roll_studio "$pkgdir/usr/bin/digi_roll_studio"
+  "$pkgdir/usr/bin/digi_roll_studio" --check-tonverk-reader
   install -Dm644 icons/windows/icon-256.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/digi-roll-studio.png"
   install -Dm644 packaging/linux/digi-roll-studio.desktop "$pkgdir/usr/share/applications/digi-roll-studio.desktop"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

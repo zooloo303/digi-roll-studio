@@ -53,6 +53,48 @@ impl<'de> Deserialize<'de> for Snapshot {
     }
 }
 
+/// Apply identical size and key checks while streaming a native database
+/// or decoding saved JSON. Never collect an unbounded database iterator.
+#[derive(Default)]
+pub struct SnapshotBuilder {
+    records: BTreeMap<String, Vec<u8>>,
+    total: usize,
+}
+
+impl SnapshotBuilder {
+    pub fn push(&mut self, key: &[u8], value: &[u8]) -> Result<(), String> {
+        if value.len() > MAX_VALUE_BYTES || key.len() > 4096 {
+            return Err("Oversized Tonverk key or value".into());
+        }
+        let key = std::str::from_utf8(key).map_err(|_| "Invalid snapshot key")?;
+        self.insert(key.to_owned(), value.to_vec())
+    }
+
+    fn insert(&mut self, key: String, value: Vec<u8>) -> Result<(), String> {
+        if self.records.len() >= MAX_RECORDS {
+            return Err("Snapshot has too many records".into());
+        }
+        if !key.starts_with('/') || key.len() > 4096 || key.contains('\0') {
+            return Err("Invalid snapshot key".into());
+        }
+        self.total += key.len() + value.len() * 2;
+        if self.total > MAX_SNAPSHOT_BYTES {
+            return Err("Snapshot exceeds 64 MiB".into());
+        }
+        if self.records.contains_key(&key) {
+            return Err(format!("Duplicate key: {key}"));
+        }
+        self.records.insert(key, value);
+        Ok(())
+    }
+
+    pub fn finish(self) -> Snapshot {
+        Snapshot {
+            records: self.records,
+        }
+    }
+}
+
 impl Snapshot {
     pub fn from_json(text: &str) -> Result<Self, String> {
         if text.len() > MAX_SNAPSHOT_BYTES {
@@ -66,25 +108,15 @@ impl Snapshot {
         if records.len() > MAX_RECORDS {
             return Err("Snapshot has too many records".into());
         }
-        let mut out = BTreeMap::new();
-        let mut total = 0usize;
+        let mut out = SnapshotBuilder::default();
         for r in records {
-            if !r.key.starts_with('/') || r.key.len() > 4096 || r.key.contains('\0') {
-                return Err("Invalid snapshot key".into());
-            }
             if r.value_hex.len() > MAX_VALUE_BYTES * 2 {
                 return Err(format!("{}: record exceeds 4 MiB", r.key));
             }
-            total = total.saturating_add(r.key.len() + r.value_hex.len());
-            if total > MAX_SNAPSHOT_BYTES {
-                return Err("Snapshot exceeds 64 MiB".into());
-            }
             let value = decode_hex(&r.value_hex).map_err(|e| format!("{}: {e}", r.key))?;
-            if out.insert(r.key.clone(), value).is_some() {
-                return Err(format!("Duplicate key: {}", r.key));
-            }
+            out.insert(r.key, value)?;
         }
-        Ok(Self { records: out })
+        Ok(out.finish())
     }
 
     pub fn records(&self) -> &BTreeMap<String, Vec<u8>> {

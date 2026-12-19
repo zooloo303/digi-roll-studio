@@ -145,15 +145,24 @@ Refresh after changing the box. Mixer controls do not replace session notes or c
 playback controls. Unknown values appear as `?`, and disconnected or rebound
 devices lose their cached snapshot.
 
+## Tonverk saved projects
+
+Studio includes the project reader on macOS, Windows and Linux. In USB Disk
+Mode, use **Kit Builder → TV → Project instruments → From Tonverk** to browse
+saved instruments, or **Setup → Data Transfer → IN** to preview patterns.
+For a backup, choose a copied project folder. Studio reads a verified
+temporary copy and leaves the source unchanged. See the
+[import guide](tools/TONVERK-PROJECT-READER.md).
+
 ## Build
 
-Requires Rust 1.95+ (the MSRV `egui`/`eframe` 0.36 set, and enforced by `rust-version`). Linux additionally wants `libasound2-dev` for ALSA; macOS
-and Windows need nothing beyond the toolchain, which is the whole reason this
-uses `midir` rather than `rtmidi`.
+Building from source requires Rust 1.95+, a C++20 compiler and libclang.
+Linux builds also need the ALSA development headers. See the
+[platform build requirements](packaging/README.md#built-in-tonverk-project-reader).
 
 ```sh
 cargo build --release
-cargo test --workspace          # 2,127 tests, no system dependencies
+cargo test --workspace          # no hardware required
 cargo run -p digi_roll_studio   # the app
 ```
 

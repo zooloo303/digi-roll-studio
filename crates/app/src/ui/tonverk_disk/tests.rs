@@ -112,7 +112,7 @@ fn disk_export_roundtrips_both_native_mappings_and_never_replaces_a_folder() {
 }
 
 #[test]
-#[ignore = "requires a local Tonverk card backup and the pinned reader"]
+#[ignore = "requires a local Tonverk card backup"]
 fn disk_copy_matches_local_reader() {
     let root = PathBuf::from(std::env::var_os("DRS_TEST_TONVERK_BACKUP").unwrap());
     let card = Card::detect(root).unwrap();

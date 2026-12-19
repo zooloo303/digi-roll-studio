@@ -1,5 +1,14 @@
 # Tonverk checkpoint — 2026-12-19
 
+**Build 31 includes the native project reader.** Setup IN, Session and Kit
+Builder use the same built-in RocksDB and Snappy reader. The packaged Mac
+executable matched 185,759 records across 44 archived saves and five SD
+backups with no Python on its search path. The local test app and verified
+disk image are in `dist/tonverk-reader-31/`. All four packaging scripts
+exercise the reader before distribution. Python remains a research tool
+for comparing old captures and testing offline writes. See the
+[reader guide](tools/TONVERK-PROJECT-READER.md).
+
 **Build 30 labels the columns by pattern.** Project instruments shows the
 saved slot and its name when present. Use the bank buttons to switch between
 populated banks, and Previous or Next for more columns within a bank.
