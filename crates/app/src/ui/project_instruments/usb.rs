@@ -62,15 +62,19 @@ impl Browser {
                         }
                         Ok(names) => {
                             let mut any = false;
-                            for name in names.iter().filter(|n| n.to_lowercase().contains(&query)) {
-                                any = true;
-                                let selected = self.project.as_ref().is_some_and(|p| {
-                                    p.card.as_ref() == Some(&disk.card) && &p.source == name
-                                });
-                                if ui.selectable_label(selected, name).clicked() {
-                                    picked = Some((disk.card.clone(), name.clone()));
+                            ui.horizontal_wrapped(|ui| {
+                                for name in
+                                    names.iter().filter(|n| n.to_lowercase().contains(&query))
+                                {
+                                    any = true;
+                                    let selected = self.project.as_ref().is_some_and(|p| {
+                                        p.card.as_ref() == Some(&disk.card) && &p.source == name
+                                    });
+                                    if ui.selectable_label(selected, name).clicked() {
+                                        picked = Some((disk.card.clone(), name.clone()));
+                                    }
                                 }
-                            }
+                            });
                             if !any {
                                 ui.label("No matching projects.");
                             }

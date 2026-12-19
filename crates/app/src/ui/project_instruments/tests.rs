@@ -64,7 +64,7 @@ fn backup_instruments() {
             let snapshot = Arc::new(tonverk_project::read_snapshot(&json).unwrap());
             let catalogue = Catalogue::read(folder.into(), snapshot.clone()).unwrap();
             for (id, label) in catalogue.rows {
-                label.unwrap();
+                label.details.unwrap();
                 let checked = review(&snapshot, id, &root).unwrap();
                 if !checked.issues.is_empty() {
                     check_audio_warnings(id, &checked);
@@ -200,7 +200,7 @@ fn backup_instruments() {
         projects += 1;
         let snapshot = Arc::new(tonverk_project::read_snapshot(&path).unwrap());
         for (id, label) in Catalogue::read("SD".into(), snapshot.clone()).unwrap().rows {
-            label.unwrap();
+            label.details.unwrap();
             let checked = review(&snapshot, id, &root).unwrap();
             if !checked.issues.is_empty() {
                 check_audio_warnings(id, &checked);
@@ -259,10 +259,19 @@ fn browser_waits_for_an_explicit_draft_replacement() {
             card: None,
             source: "Save".into(),
             snapshot,
-            rows: vec![(0, Ok("Selected kit".into()))],
+            rows: [(
+                0,
+                Entry::read(InstrumentKind::Drum, &kit.instrument, Ok(())),
+            )]
+            .into(),
+            banks: BTreeMap::new(),
+            unlinked: vec![0],
         }),
         root: Some(root.path().to_owned()),
-        selected: Some(0),
+        selected: Some(Pick {
+            id: 0,
+            origin: None,
+        }),
         review: Some(Review {
             stage: None,
             draft: Draft::Kit(Arc::new(kit)),
@@ -401,8 +410,8 @@ fn usb_mapping_import_leaves_patterns_and_project_sources_untouched() {
     for name in card.projects().unwrap() {
         let project = Catalogue::from_card(card.clone(), name.clone()).unwrap();
         for (id, label) in &project.rows {
-            let label = match label {
-                Ok(label) => label,
+            let label = match &label.details {
+                Ok(summary) => format!("{} · {summary}", label.name),
                 Err(error) => {
                     // Missing source files must disable only their own mapping.
                     let (_, instrument) = project.snapshot.instrument(*id).unwrap();
@@ -518,4 +527,223 @@ fn usb_missing_wav_and_disappearing_project_leave_no_draft_or_files() {
     fs::rename(&root, temp.path().join("unplugged")).unwrap();
     assert!(load().contains("disconnected"));
     assert!(!root.exists());
+}
+
+#[test]
+fn audio_grid_selects_exact_kit_and_track_and_keeps_unlinked_instruments() {
+    use digi_protocol::tonverk_project::RawRecord;
+    let mut records = vec![];
+    let mut put = |key: String, bytes: &[u8]| {
+        records.push(RawRecord {
+            key,
+            value_hex: bytes.iter().map(|b| format!("{b:02x}")).collect(),
+        })
+    };
+    put("/project/tag".into(), b"ProjectV19");
+    put(
+        "/project/data/signal_flow_version".into(),
+        &59u32.to_le_bytes(),
+    );
+    put(
+        "/project/data/samples/0000000001".into(),
+        b"\x02\x0cUser/hit.wav",
+    );
+    for (id, name) in [(0, "Hit"), (1, "Alt"), (2, "Old")] {
+        let mut mapping = vec![
+            2, 1, 60, 0, 0, 112, 66, 1, 64, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 3,
+        ];
+        mapping.extend(name.as_bytes());
+        put(format!("/project/data/sample_mappings/{id:010}"), &mapping);
+    }
+    for (slot, name) in [
+        (0, "Intro"),
+        (1, "  "),
+        (2, "Drop"),
+        (16, "Chorus"),
+        (31, "Bridge"),
+        (127, "Outro"),
+    ] {
+        let base = format!("/project/data/patterns/{slot:05}");
+        put(format!("{base}/tag"), b"PatternV2");
+        put(format!("{base}/data/metadata/tag"), b"PatternMetadataV2");
+        put(format!("{base}/data/metadata/data/name"), name.as_bytes());
+    }
+    // A full bank alongside the sparse ones, all eight tracks in every slot.
+    for slot in 32..48 {
+        put(
+            format!("/project/data/patterns/{slot:05}/tag"),
+            b"PatternV2",
+        );
+        let kit = format!("/project/data/kits/{slot:05}");
+        put(format!("{kit}/tag"), b"KitV2");
+        for track in 1..=8 {
+            let src = format!("{kit}/data/presets/{:05}", 100 * track + 4);
+            put(format!("{src}/tag"), b"NodePresetV3");
+            put(format!("{src}/data/parameters/00000"), &2f32.to_le_bytes());
+            put(format!("{src}/data/parameters/00168"), &0f32.to_le_bytes());
+        }
+    }
+    for kit in [0, 1, 2, 16, 31, 127, 5] {
+        put(format!("/project/data/kits/{kit:05}/tag"), b"KitV2");
+    }
+    for (kit, track, selector, id) in [
+        (0, 1, 2f32, 0f32),
+        (0, 8, 2., 1.),
+        (1, 1, 2., 0.),
+        (1, 3, 0., 2.),
+        (2, 4, 2., 1.),
+        (16, 1, 2., 1.),
+        (31, 2, 2., 1.),
+        (127, 8, 2., 0.),
+        (5, 2, 2., 0.),
+    ] {
+        let prefix = format!("/project/data/kits/{kit:05}");
+        let src = format!("{prefix}/data/presets/{:05}", 100 * track + 4);
+        put(format!("{src}/tag"), b"NodePresetV3");
+        put(
+            format!("{src}/data/parameters/00000"),
+            &selector.to_le_bytes(),
+        );
+        put(format!("{src}/data/parameters/00168"), &id.to_le_bytes());
+    }
+    put("/project/data/kits/00126/tag".into(), b"KitV2");
+    let snapshot = Arc::new(Snapshot::from_records(records).unwrap());
+    let project = Catalogue::read("Test project".into(), snapshot).unwrap();
+    assert_eq!(project.banks.len(), 5);
+    assert_eq!(project.unlinked, vec![2]);
+    let mut browser = Browser {
+        project: Some(project),
+        ..Default::default()
+    };
+    let session = Session::default();
+    let ctx = egui::Context::default();
+    let draw = |b: &mut Browser, width, events| {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 1000.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                assert!(b.ui(ui, &session).is_none());
+                assert!(
+                    ui.min_rect().width() <= width + 1.,
+                    "width {width} {:?}",
+                    ui.min_rect()
+                );
+            },
+        );
+        out.textures_delta.clear();
+        out.shapes
+            .into_iter()
+            .filter_map(|s| match s.shape {
+                egui::Shape::Text(t) => {
+                    Some((t.galley.text().to_owned(), t.pos + t.galley.size() / 2.))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let labels = draw(&mut browser, 729., vec![]);
+    for expected in [
+        "T1",
+        "T8",
+        "A01",
+        "A02",
+        "A03",
+        "Intro",
+        "Drop",
+        "A",
+        "B",
+        "H",
+        "Other kits",
+        "Single Player",
+        "Other instruments",
+    ] {
+        assert!(
+            labels.iter().any(|(s, _)| s == expected),
+            "{expected} {labels:?}"
+        );
+    }
+    assert!(!labels.iter().any(|(s, _)| s == "T9" || s == "Kit 128"));
+    let hits: Vec<_> = labels.iter().filter(|(s, _)| s == "Hit").collect();
+    assert_eq!(hits.len(), 2);
+    assert!(hits[1].1.x > hits[0].1.x + 150.);
+    let click = |b: &mut Browser, width, pos| {
+        for pressed in [true, false] {
+            draw(
+                b,
+                width,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        draw(b, width, vec![])
+    };
+    let point = |s: &str| labels.iter().find(|(text, _)| text == s).unwrap().1;
+    assert!((point("Intro").x - point("A01").x).abs() < 2.);
+    assert!((point("Drop").x - point("A03").x).abs() < 2.);
+    assert!(point("Intro").y > point("A01").y && point("Intro").y < point("T1").y);
+    let picked = click(&mut browser, 729., hits[1].1);
+    assert!(picked.iter().any(|(s, _)| s == "A02  ·  T1"));
+    assert_eq!(
+        browser.selected,
+        Some(Pick {
+            id: 0,
+            origin: Some((1, 1))
+        })
+    );
+    let narrow = draw(&mut browser, 330., vec![]);
+    assert!(narrow.iter().any(|(s, _)| s == "A02"));
+    let next = narrow.iter().find(|(s, _)| s == "Next").unwrap().1;
+    let last = click(&mut browser, 330., next);
+    assert!(last.iter().any(|(s, _)| s == "A03"));
+    assert!(browser.selected.is_none());
+    draw(&mut browser, 729., vec![]);
+    for (bank, expected, absent) in [
+        ("B", vec!["B01", "B16", "Chorus", "Bridge"], "A01"),
+        ("H", vec!["H16", "Outro"], "B16"),
+        ("Other kits", vec!["Kit 6"], "A06"),
+        ("A", vec!["A01", "A02", "A03"], "Kit 6"),
+    ] {
+        let page = click(&mut browser, 729., point(bank));
+        for label in expected {
+            assert!(
+                page.iter().any(|(s, _)| s == label),
+                "Missing {label} in {bank}: {page:?}"
+            );
+        }
+        assert!(!page.iter().any(|(s, _)| s == absent));
+    }
+
+    let mut page = click(&mut browser, 729., point("C"));
+    for start in [1, 5, 9, 13] {
+        for index in start..start + 4 {
+            assert!(page.iter().any(|(s, _)| *s == format!("C{index:02}")));
+        }
+        for track in 1..=8 {
+            assert!(page.iter().any(|(s, _)| *s == format!("T{track}")));
+        }
+        assert_eq!(page.iter().filter(|(s, _)| s == "Hit").count(), 8 * 4);
+        if start < 13 {
+            let next = page.iter().find(|(s, _)| s == "Next").unwrap().1;
+            page = click(&mut browser, 729., next);
+        }
+    }
+    let last = page.iter().rev().find(|(s, _)| s == "Hit").unwrap().1;
+    let picked = click(&mut browser, 729., last);
+    assert!(picked.iter().any(|(s, _)| s == "C16  ·  T8"));
+    let back = click(&mut browser, 729., point("A"));
+    assert!(browser.selected.is_none());
+    assert!(back.iter().any(|(s, _)| s == "A01"));
 }

@@ -1,5 +1,16 @@
 # Tonverk checkpoint — 2026-12-19
 
+**Build 30 labels the columns by pattern.** Project instruments shows the
+saved slot and its name when present. Use the bank buttons to switch between
+populated banks, and Previous or Next for more columns within a bank.
+The test app is in `dist/tonverk-patterns-30/`. The current card has unnamed
+patterns in bank A. Named patterns and later banks have synthetic UI coverage.
+
+**Build 29 shows audio tracks by kit.** In **TV → Project instruments**,
+select a saved project and compare tracks T1–T8 across the populated kits.
+Select a cell to review the instrument and its source before import.
+The local test app is in `dist/tonverk-tracks-29/`.
+
 **Build 28 groups Kit Builder by box.** Select **DN2** or **A4** for the
 existing track and preset grid. Select **TV** for **Tonverk kit**, **Multi
 Player** and **Project instruments**. Kit Builder remembers the last TV tab

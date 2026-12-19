@@ -1,6 +1,7 @@
 //! Read-only browser for the sample mappings embedded in a native project.
 //! Opening a mapping only replaces the corresponding editor draft, through
 //! the same session history path as opening a standalone instrument.
+mod tracks;
 mod usb;
 use super::{
     tonverk_disk::{Card, Export as Draft},
@@ -18,12 +19,15 @@ use std::{
     sync::{mpsc, Arc},
     time::Duration,
 };
+use tracks::{Bank, Column, Entry, Grid, Pick};
 
 struct Catalogue {
     card: Option<Card>,
     source: String,
     snapshot: Arc<Snapshot>,
-    rows: Vec<(u32, Result<String, String>)>,
+    rows: BTreeMap<u32, Entry>,
+    banks: BTreeMap<Bank, Vec<Column>>,
+    unlinked: Vec<u32>,
 }
 
 impl Catalogue {
@@ -40,49 +44,29 @@ impl Catalogue {
         if !inventory.observed_v19_subset {
             return Err("Choose a ProjectV19 save.".into());
         }
-        if inventory.mapping_ids.is_empty() {
-            return Err("No instrument mappings in this project.".into());
-        }
-        let mut uses = BTreeMap::<u32, Vec<String>>::new();
-        for kit in inventory.kits {
-            for node in kit.src_nodes {
-                if let Some(id) = node.mapping_candidate {
-                    uses.entry(id).or_default().push(format!(
-                        "Kit {} T{}",
-                        kit.id + 1,
-                        node.physical_track_candidate
-                    ));
-                }
+        // Saves can contain all 128 kit shells. Only show kits with audio
+        // nodes, and keep mappings without a known assignment accessible.
+        let kits: Vec<_> = inventory
+            .kits
+            .into_iter()
+            .filter(|k| !k.src_nodes.is_empty())
+            .collect();
+        let mut unlinked: std::collections::BTreeSet<_> =
+            inventory.mapping_ids.iter().copied().collect();
+        for node in kits.iter().flat_map(|k| &k.src_nodes) {
+            if let Some(id) = node.mapping_candidate {
+                unlinked.remove(&id);
             }
         }
         let rows = inventory
             .mapping_ids
             .into_iter()
             .map(|id| {
-                let label = snapshot.instrument(id).and_then(|(kind, instrument)| {
-                    check(&instrument).map_err(|issue| format!("{} · {issue}", instrument.name))?;
-                    let editor = match kind {
-                        InstrumentKind::Drum => "Drum kit",
-                        InstrumentKind::Multi => "Multi Player",
-                    };
-                    let zones = &instrument.key_zones;
-                    let layers: usize = zones.iter().map(|z| z.velocity_layers.len()).sum();
-                    let slots: usize = zones
-                        .iter()
-                        .flat_map(|z| &z.velocity_layers)
-                        .map(|l| l.sample_slots.len())
-                        .sum();
-                    let tracks = uses
-                        .get(&id)
-                        .map(|v| format!("  ·  {}", v.join(", ")))
-                        .unwrap_or_default();
-                    Ok(format!(
-                        "{}  ·  {editor}{tracks}\n{} zones  ·  {layers} layers  ·  {slots} slots",
-                        instrument.name,
-                        zones.len()
-                    ))
-                });
-                (id, label)
+                let entry = match snapshot.instrument(id) {
+                    Ok((kind, instrument)) => Entry::read(kind, &instrument, check(&instrument)),
+                    Err(error) => Entry::unavailable(id, error),
+                };
+                (id, entry)
             })
             .collect();
         Ok(Self {
@@ -90,6 +74,8 @@ impl Catalogue {
             source,
             snapshot,
             rows,
+            banks: tracks::group_by_bank(kits, inventory.patterns),
+            unlinked: unlinked.into_iter().collect(),
         })
     }
 }
@@ -219,7 +205,8 @@ pub(super) struct Browser {
     filter: String,
     project: Option<Catalogue>,
     root: Option<PathBuf>,
-    selected: Option<u32>,
+    selected: Option<Pick>,
+    grid: Grid,
     review: Option<Review>,
     job: Option<mpsc::Receiver<Result<Loaded, String>>>,
     error: Option<String>,
@@ -248,11 +235,8 @@ impl Browser {
             match job.try_recv() {
                 Ok(Ok(Loaded::Disks(disks))) => self.disks = Some(disks),
                 Ok(Ok(Loaded::Project(project))) => {
-                    self.selected = project
-                        .rows
-                        .iter()
-                        .find(|(_, label)| label.is_ok())
-                        .map(|r| r.0);
+                    self.grid = Grid::default();
+                    self.selected = None;
                     self.project = Some(project);
                 }
                 Ok(Ok(Loaded::Checked(review))) => self.review = Some(review),
@@ -271,14 +255,17 @@ impl Browser {
             }
             self.job = None;
         }
-        ui.label(
-            "Import a drum kit or Multi Player instrument without adding patterns to your session.",
-        );
+        if self.project.is_none() && self.disks.is_none() {
+            ui.label("Choose a project source to browse audio tracks. Importing an instrument leaves your patterns unchanged.");
+        }
         ui.horizontal_wrapped(|ui| {
             if ui.add(egui::Button::selectable(self.disks.is_some(), "From Tonverk"))
                 .on_hover_text("Browse saved projects in USB Disk Mode.")
                 .clicked()
             {
+                self.scan();
+            }
+            if self.disks.is_some() && ui.small_button("Refresh disks").clicked() {
                 self.scan();
             }
             if !session.tonverk_sources.is_empty() {
@@ -310,7 +297,7 @@ impl Browser {
                     self.load_path(path);
                 }
             }
-            if ui.button("Open records.json…").clicked() {
+            if ui.button("Open records.json…").on_hover_text("Open records extracted from a Tonverk project backup.").clicked() {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("Extracted project", &["json"]).pick_file()
                 {
@@ -318,47 +305,38 @@ impl Browser {
                 }
             }
         });
-        if self.disks.is_some() {
-            if ui.small_button("Refresh disks").clicked() {
-                self.scan();
-                return None;
-            }
-            self.project_list(ui);
-        }
+        self.project_list(ui);
         if let Some(e) = &self.error {
-            ui.colored_label(super::WARN_AMBER_BODY, e);
+            ui.colored_label(super::WARN_AMBER_TEXT, e);
         }
         let project = self.project.as_ref()?;
-        ui.strong(format!("Instruments  ·  {}", project.source));
+        let before = self.selected;
+        project.track_grid(ui, &mut self.grid, &mut self.selected);
+        if before != self.selected {
+            self.review = None;
+            self.error = None;
+        }
+        let pick = self.selected?;
+        let id = pick.id;
+        let entry = project.rows.get(&id)?;
         ui.separator();
-        egui::ScrollArea::vertical()
-            .id_salt(("tonverk-instruments", &project.source))
-            .max_height(242.)
-            .show(ui, |ui| {
-                for (id, label) in &project.rows {
-                    match label {
-                        Ok(label) => {
-                            if ui
-                                .selectable_label(self.selected == Some(*id), label)
-                                .on_hover_text(format!("Project mapping {id}"))
-                                .clicked()
-                            {
-                                self.selected = Some(*id);
-                                self.review = None;
-                                self.error = None;
-                            }
-                        }
-                        Err(e) => {
-                            ui.colored_label(super::WARN_AMBER_BODY, format!("Mapping {id} · {e}"));
-                        }
-                    }
-                }
-            });
-        let id = self.selected?;
-        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(super::CYAN_TEXT, project.location(pick));
+            ui.strong(&entry.name);
+            ui.label(entry.kind);
+        });
+        match &entry.details {
+            Ok(summary) => {
+                ui.label(summary);
+            }
+            Err(issue) => {
+                ui.colored_label(super::WARN_AMBER_TEXT, issue);
+                return None;
+            }
+        }
         if let Some(card) = &project.card {
             if self.review.is_none() {
-                ui.label("Copy and verify the selected WAVs on this computer. The Tonverk project stays unchanged.");
+                ui.weak("Prepare a local copy of the WAVs. The saved project and session patterns stay unchanged.");
                 if ui.button("Prepare import").clicked() {
                     let card = card.clone();
                     let name = project.source.clone();

@@ -649,14 +649,30 @@ records and local paths. This backup evidence comes from OS 1.5.1.
 
 1. Save the project on Tonverk and enter USB Disk Mode.
 2. Open **Kit Builder → TV → Project instruments → From Tonverk**. Use **Refresh
-   disks** after reconnecting. Select the project and a drum kit or Multi
-   Player mapping. No Setup import or session source is required.
+   disks** after reconnecting. Select the project, then click a drum kit or
+   Multi Player instrument where its track row meets its pattern column.
+   No Setup import or session source is required.
 3. Choose **Prepare import**. The reader takes a verified temporary copy of
    the saved project, checks the selected WAVs and compares the project with
    the original preview. A changed project requires a fresh selection.
 4. Open or replace the draft to keep its verified WAVs under the local app
    data folder in `tonverk-instruments/`. Cancel discards staged WAVs. Undo
    restores the previous draft. Save the session to reopen it later.
+
+Build 30 labels columns with their original project slots, even when a
+pattern was copied elsewhere in the Studio session. Names appear under the
+slot when present. Only banks with populated columns appear. Gaps retain
+their original numbers. A full bank has eight rows and 16 pattern slots.
+The panel fits one to six columns per page. Use Previous, Next or the slot
+range menu to move within a bank. Hover over a slot to see its kit number. The
+reader pairs saved patterns and kits by slot, established for A01–A03 in
+controlled saves and provisional elsewhere. **Other kits** keeps populated
+kits accessible when there is no matching pattern.
+
+The grid shows T1–T8 and skips empty kit shells. A dash means the reader
+could not identify an instrument assignment. The track may still have a
+sound. Single Player is shown only for an explicit selector. **Other
+instruments** preserves access to mappings with no confirmed track.
 
 The card is read only throughout. Each import copies at most 512 MiB and
 deduplicates sample references within that instrument. Missing files block
