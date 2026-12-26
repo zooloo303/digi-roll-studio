@@ -72,6 +72,16 @@ fn nothing_left_sounding(log: &Log) -> bool {
     sounding.values().all(|on| !on)
 }
 
+// Transport commands are asynchronous. Observe a running frame before asking
+// for Stop, then wait for flush_stop to finish before reading the MIDI log.
+fn wait_for_transport(description: &str, ready: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while !ready() {
+        assert!(std::time::Instant::now() < deadline, "timed out waiting for {description}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 fn bind_output(session: &mut Session, device: usize, port: &str) {
     session.devices[device].io.output = Some(PortRef { id: port.into(), name: port.into() });
 }
@@ -254,12 +264,11 @@ fn playing_puts_clock_and_notes_on_the_wire_and_stop_releases_every_one() {
 
     assert!(!engine.is_playing());
     engine.play(&session);
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(engine.is_playing(), "the engine publishes that it is running");
-    assert!(engine.position_steps() > 0.0, "the playhead moved");
+    wait_for_transport("several steps", || {
+        engine.is_playing() && engine.position_steps() >= 4.0
+    });
     engine.stop();
-    std::thread::sleep(Duration::from_millis(50));
-    assert!(!engine.is_playing());
+    wait_for_transport("Stop", || !engine.is_playing());
 
     let log = log.lock().expect("sink log");
     let count = |f: &dyn Fn(&[u8]) -> bool| log.sent.iter().filter(|(_, b)| f(b)).count();
@@ -279,15 +288,9 @@ fn playing_puts_clock_and_notes_on_the_wire_and_stop_releases_every_one() {
 }
 
 #[test]
-fn stopping_releases_a_note_whose_off_was_already_queued() {
-    // The window this exists for: the scheduler emits a note-off up to 50 ms
-    // ahead of its deadline and forgets the note as it does, so between those two
-    // moments the note is sounding and is in neither the active table nor the
-    // wire. Stopping there must still release it, or the box drones with nothing
-    // left that can stop it.
-    //
-    // 120 bpm and whole-step notes put a note-off in that window most of the
-    // time; the loop makes "most" into "reliably at least once".
+fn stopping_releases_notes_on_every_restart() {
+    // Aim for the lookahead window on every pass. The transport unit test
+    // covers the exact queued-off state even when a busy runner wakes late.
     let (log, factory) = recording();
     let mut engine = EngineLink::with_sinks(factory);
     let mut session = digi_core::two_box_session();
@@ -295,17 +298,22 @@ fn stopping_releases_a_note_whose_off_was_already_queued() {
     bind_output(&mut session, 0, "a port");
     put_trigs(&mut session, 0, 0, &(0..16).collect::<Vec<u16>>());
 
-    for _ in 0..12 {
+    for pass in 1..=12 {
+        let before = log.lock().expect("sink log").sent.len();
         engine.play(&session);
-        std::thread::sleep(Duration::from_millis(70));
+        wait_for_transport("a playing frame", || {
+            engine.is_playing() && engine.position_steps() >= 0.75
+        });
         engine.stop();
-        std::thread::sleep(Duration::from_millis(20));
+        wait_for_transport("Stop", || !engine.is_playing());
+        let (played, silent) = {
+            let log = log.lock().expect("sink log");
+            let played = log.sent[before..].iter().any(|(_, b)| b[0] & 0xf0 == 0x90);
+            (played, nothing_left_sounding(&log))
+        };
+        assert!(played, "no note on pass {pass}");
+        assert!(silent, "Stop left a note sounding on pass {pass}");
     }
-
-    let log = log.lock().expect("sink log");
-    let ons = log.sent.iter().filter(|(_, b)| b[0] & 0xf0 == 0x90).count();
-    assert!(ons > 0, "something played");
-    assert!(nothing_left_sounding(&log), "a stop left a note sounding");
 }
 
 #[test]

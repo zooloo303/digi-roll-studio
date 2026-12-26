@@ -1030,6 +1030,31 @@ mod tests {
     }
 
     #[test]
+    fn stopping_releases_a_note_whose_off_was_already_queued() {
+        // Reproduce the gap after lookahead moved the off out of the active
+        // table, before the sink received it. No wall-clock deadline is needed.
+        let mut engine = engine_at(120.0);
+        let port = PortId(0);
+        engine.apply(TransportCommand::Start);
+        engine.queue.push(ScheduledEvent::new(
+            0.0,
+            port,
+            MidiMsg::NoteOn { channel: 2, pitch: 60, velocity: 100 },
+        ));
+        engine.send_due(Instant::now());
+        assert_eq!(engine.bytes, [0x92, 60, 100]);
+        engine.queue.push(ScheduledEvent::new(
+            0.125,
+            port,
+            MidiMsg::NoteOff { channel: 2, pitch: 60 },
+        ));
+        assert!(engine.scheduler.active_notes().is_empty());
+        engine.apply(TransportCommand::Stop);
+        assert_eq!(engine.bytes, [0x82, 60, 0]);
+        assert!(engine.queue.is_empty());
+    }
+
+    #[test]
     fn audition_releases_on_stop_panic_and_before_live_or_scheduled_notes() {
         let mut engine = engine_at(120.);
         let port = PortId(0);

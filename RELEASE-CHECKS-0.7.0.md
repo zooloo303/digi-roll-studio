@@ -175,6 +175,12 @@ The Windows installer and Linux packages still need interactive launch checks. T
 
 The Linux desktop entry and Arch package description now list all five devices. GLib parsed the desktop entry, its comment matched the Bash package description, and both packaging destinations were checked in temporary staging folders. The Arch version stamp resolved to 0.7.0. The README and release notes match the workspace version. Local links, headings and Markdown table structure passed validation. No application code changed after the RC8 rehearsal.
 
+## Final packaging checks
+
+The [first packaging run](https://github.com/zooloo303/digi-roll-studio/actions/runs/52012303469) stopped in the macOS transport test. The test sampled MIDI output 20 ms after requesting an asynchronous Stop. With a simulated 45 ms note-off delay, that sample reported a sounding note while the transport was still running. The note was released when Stop completed without another command.
+
+The revised test waits for a playing frame and a completed Stop on each of 12 passes. A separate synchronous test covers the queued note-off directly. Both passed, including the repeated stop test with the delayed sink. Local workspace tests passed 2,543 with zero failures and 17 ignored. Clippy passed with warnings denied. Only tests and documentation changed.
+
 ## Before publication
 
 - [x] Apple Silicon session compatibility and recovery passed on an isolated profile. See the RC4 and RC5 checks above.
