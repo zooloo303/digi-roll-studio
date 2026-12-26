@@ -201,6 +201,31 @@ pub fn should_play(
     }
 }
 
+/// Tonverk OS 1.5 manual §10.10.2. FILL belongs to the condition menu.
+/// PRE and inverted PRE consult the last non-PRE result without replacing
+/// it. An empty neighbour has no successful condition to follow.
+pub(crate) fn tonverk_should_play(
+    prob: Option<u8>,
+    fill: Option<bool>,
+    cond: Option<&str>,
+    track_prob: u8,
+    ctx: &CondContext,
+    rng: &mut dyn Rng,
+) -> TrigOutcome {
+    let ctx = CondContext {
+        prev_on_track: Some(ctx.prev_on_track.unwrap_or(false)),
+        prev_on_neighbour: Some(ctx.prev_on_neighbour.unwrap_or(false)),
+        ..*ctx
+    };
+    let mut outcome = should_play(prob, fill, cond, track_prob, &ctx, rng);
+    if matches!(cond, Some("PRE" | "!PRE")) {
+        outcome.cond_result = None;
+    } else if fill.is_some() || prob.unwrap_or(track_prob) < 100 {
+        outcome.cond_result = Some(outcome.plays);
+    }
+    outcome
+}
+
 /// Per-device condition history: the last evaluated condition result on each
 /// track, which is what `PRE` and `NEI` read.
 ///

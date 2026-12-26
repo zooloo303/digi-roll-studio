@@ -54,7 +54,7 @@
 
 use std::sync::Arc;
 
-use crate::device::DeviceId;
+use crate::device::{Device, DeviceId};
 use crate::model::Pattern;
 use crate::session::Session;
 
@@ -178,11 +178,33 @@ impl History {
     /// than pushed: that is `js/main.js`'s `dropUnchangedUndo`, and it is what
     /// keeps a click that selected a note out of the history.
     pub fn commit(&mut self, session: &Session) -> bool {
-        let Some(before) = self.pending.take() else {
+        let Some(mut before) = self.pending.take() else {
             return false;
         };
         if before.matches(session) {
             return false;
+        }
+        // Song import can append banks. Scenes are outside history and can
+        // still point into those banks after undo. Keep the extra slots blank
+        // in all older snapshots, sharing the same Arcs across the stack.
+        for (id, patterns) in &mut before.0 {
+            let Some(device) = session.device(*id) else {
+                continue;
+            };
+            let old_len = patterns.len();
+            if device.patterns.len() <= old_len {
+                continue;
+            }
+            patterns.extend(
+                (old_len..device.patterns.len()).map(|i| Device::blank_slot(device.model, i)),
+            );
+            for entry in &mut self.undo {
+                for (other, slots) in &mut entry.0 {
+                    if other == id && slots.len() == old_len {
+                        slots.extend_from_slice(&patterns[old_len..]);
+                    }
+                }
+            }
         }
         self.undo.push(before);
         if self.undo.len() > HISTORY_MAX {

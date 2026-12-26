@@ -556,11 +556,8 @@ impl Pattern {
         self.tracks.get_mut(index).map(Arc::make_mut)
     }
 
-    /// Whether this slot is untouched: never fetched (`source` is `None`) and
-    /// every track holds no notes and no p-lock lanes. The MIDI import's slot
-    /// allocator (PLAN.md §11.4.4) fills forward taking blank slots
-    /// only, so this is the definition of "free" it refuses to overwrite
-    /// without being told to.
+    /// No source data, Tonverk machine, notes or locks. A musically blank slot
+    /// can still hold settings. Importers use Device::untouched_slots instead.
     pub fn is_blank(&self) -> bool {
         self.tonverk_origin.is_none()
             && self.source.is_none()

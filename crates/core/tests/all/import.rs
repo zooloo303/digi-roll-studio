@@ -1050,6 +1050,7 @@ fn a_live_only_model_has_nothing_to_import_into() {
         pattern_route: PatternRoute::LiveOnly,
         // Nothing loads onto a box this build has no protocol for.
         preset_load: PresetLoad::None,
+        project_slots: 16,
         wire_slots: 0,
     };
     let spec = dt2_spec();

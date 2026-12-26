@@ -74,11 +74,36 @@ fn directory(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
 }
 
+#[cfg(unix)]
+fn volume_id(root: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Some(fs::metadata(root).ok()?.dev())
+}
+
+// A removable drive can be replaced at the same letter between two scans.
+// Read the serial from the mounted filesystem, including for directory mounts.
+#[cfg(windows)]
+fn volume_id(root: &Path) -> Option<u64> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,
+    };
+
+    let dir = File::options()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(root)
+        .ok()?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: dir owns the live handle and info is writable throughout the call.
+    let ok = unsafe { GetFileInformationByHandle(dir.as_raw_handle(), &mut info) };
+    (ok != 0 && info.dwVolumeSerialNumber != 0).then_some(u64::from(info.dwVolumeSerialNumber))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Card {
     root: PathBuf,
-    #[cfg(unix)]
-    dev: u64,
+    volume_id: u64,
 }
 
 impl Card {
@@ -102,8 +127,7 @@ impl Card {
             return None;
         }
         Some(Self {
-            #[cfg(unix)]
-            dev: std::os::unix::fs::MetadataExt::dev(&fs::metadata(&root).ok()?),
+            volume_id: volume_id(&root)?,
             root,
         })
     }

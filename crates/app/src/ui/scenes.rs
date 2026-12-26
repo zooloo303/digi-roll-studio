@@ -199,6 +199,9 @@ pub fn ui(
     {
         import.begin_import(session);
     }
+    if let Some(reason) = import.failure() {
+        ui.colored_label(super::CAUTION, reason);
+    }
 
     changed
 }

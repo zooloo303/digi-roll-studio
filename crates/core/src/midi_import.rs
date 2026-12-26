@@ -7,11 +7,11 @@
 // polyphony, timing. The bare §4.x citations below are §11.4.x of PLAN.md, the
 // design's own numbering kept under the folded-in section.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use digi_protocol::pattern::steps_to_length_byte;
 
-use crate::device::{DeviceId, DeviceModel};
+use crate::device::{Device, DeviceId, DeviceModel};
 use crate::edit_ops::{clamp_micro, clamp_velocity};
 use crate::lengths::snap_len_fine;
 use crate::midifile::score::{bar_starts, steps_per_bar, Meter, RawNote, Score};
@@ -113,6 +113,8 @@ pub enum Overflow {
 /// One scene the plan will add: a name and a slot per destination box (§4.8).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedScene {
+    /// Duration of one segment in sixteenth notes at 1x.
+    pub steps: u16,
     pub name: String,
     pub slots: BTreeMap<DeviceId, PatternRef>,
 }
@@ -141,6 +143,8 @@ pub struct ImportReport {
     pub notes_placed: usize,
     pub segments: usize,
     pub unique_patterns: BTreeMap<DeviceId, usize>,
+    /// New total slot count for each destination that needs more banks.
+    pub expanded_slots: BTreeMap<DeviceId, usize>,
     pub rows: usize,
     /// Notes whose `off` crossed a segment end and were clamped at it (§4.2).
     pub clamped_at_boundary: usize,
@@ -161,22 +165,42 @@ pub struct ImportReport {
     pub replacing: Vec<(DeviceId, PatternRef, String, usize)>,
 }
 
-/// Why a plan was refused. All three are detected **before anything is
-/// placed** — partial imports are not offered (§4.4).
+/// A refusal leaves the session untouched. Counts cover the entire import.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanError {
-    PatternTooLong { device: DeviceId, steps: u16, limit: u16 },
-    UnsupportedNoteTrack { device: DeviceId, track: usize },
+    MissingDevice,
+    NoTracks,
+    ConflictingSplits {
+        name: String,
+        track: usize,
+    },
+    InvalidSplit {
+        name: String,
+        track: usize,
+    },
+    PatternTooLong {
+        name: String,
+        steps: u16,
+        limit: u16,
+    },
+    UnsupportedNoteTrack {
+        name: String,
+        track: usize,
+    },
     NoFreeSlots {
         device: DeviceId,
+        name: String,
+        start: PatternRef,
+        capacity: usize,
         needed: usize,
         free: usize,
     },
     TooManyRows {
         needed: usize,
+        free: usize,
     },
     NotEnoughTracks {
-        device: DeviceId,
+        name: String,
         needed: usize,
         free: usize,
     },
@@ -185,26 +209,37 @@ pub enum PlanError {
 impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::PatternTooLong { device, steps, limit } => write!(f, "device {device:?} holds {limit} steps, but the import needs {steps}. Choose fewer bars."),
-            Self::UnsupportedNoteTrack { device, track } => write!(f, "device {device:?} track {} is not a supported note destination", track + 1),
-            Self::NoFreeSlots {
-                device,
-                needed,
-                free,
-            } => write!(
-                f,
-                "device {device:?} needs {needed} pattern slots but only {free} are free"
-            ),
-            Self::TooManyRows { needed } => {
-                write!(f, "the import needs {needed} song rows; the song holds {MAX_ROWS}")
+            Self::NoTracks => write!(f, "Choose at least one destination track to import notes."),
+            Self::ConflictingSplits { name, track } => write!(f, "Parts on {name} track {} use different split tracks. Choose the same split track for these parts or map them separately.", track + 1),
+            Self::InvalidSplit { name, track } => write!(f, "To split {name} track {}, choose an unused second track on the same device or change the overflow setting.", track + 1),
+            Self::MissingDevice => write!(f, "A destination is no longer in the session. Choose another device or skip the part."),
+            Self::PatternTooLong { name, steps, limit } => write!(f, "{name} holds {limit} steps per pattern. This import needs {steps}. Choose fewer bars."),
+            Self::UnsupportedNoteTrack { name, track } => write!(f, "{name} track {} cannot receive notes. Choose another track.", track + 1),
+            Self::NoFreeSlots { name, start, capacity, needed, free, .. } => {
+                let slots = if *needed == 1 { "slot" } else { "slots" };
+                let verb = if *free == 1 { "is" } else { "are" };
+                write!(f, "{name} needs {needed} pattern {slots}, but {free} {verb} available from {}. ", start.label())?;
+                if needed > capacity {
+                    write!(f, "Try more bars per pattern or a shorter MIDI file.")
+                } else if start.slot() > 0 {
+                    write!(f, "Choose an earlier start slot or use a new session.")
+                } else {
+                    write!(f, "Free up patterns or use a new session.")
+                }
             }
-            Self::NotEnoughTracks {
-                device,
-                needed,
-                free,
-            } => write!(
+            Self::TooManyRows { needed, free } => {
+                let rows = if *needed == 1 { "row" } else { "rows" };
+                write!(f, "This import needs {needed} song {rows}, but ")?;
+                if *needed > MAX_ROWS {
+                    write!(f, "the limit is {MAX_ROWS}. Try more bars per pattern or a shorter MIDI file.")
+                } else {
+                    let verb = if *free == 1 { "is" } else { "are" };
+                    write!(f, "{free} of {MAX_ROWS} {verb} available. Remove rows or use a new session.")
+                }
+            }
+            Self::NotEnoughTracks { name, needed, free } => write!(
                 f,
-                "device {device:?} needs {needed} tracks for the drum fan-out but only {free} are free"
+                "The drum split needs {needed} tracks. {name} has {free}. Assign fewer tracks."
             ),
         }
     }
@@ -258,8 +293,8 @@ pub struct AppliedImport {
 ///    one pointer swap);
 /// 2. the scenes, each copied from the scene that is sounding so boxes the
 ///    import does not touch keep their slot rather than snapping to A01;
-/// 3. the rows, with the plan's labels and repeats — `length_steps` stays
-///    `None`, the row inheriting its scene's cycle;
+/// 3. the rows, keeping the segment duration even if a device outside
+///    the mapping has a longer cycle;
 /// 4. the tempo, when the plan carries one **and** `Options::apply_tempo` was
 ///    set at plan-build time. `fit` is deliberately not told the option — it
 ///    always offers `tempo_bpm`, because the dialog's checkbox is re-fitted
@@ -287,6 +322,16 @@ pub fn apply_import(session: &mut Session, plan: ImportPlan, apply_tempo: bool) 
     // 1. The patterns. `pattern_mut` would copy-on-write into the slot's own
     //    `Arc`; assigning the slot whole is cheaper and says the truer thing —
     //    the slot's old content is gone, not edited.
+    // Bank growth happens only after confirmation. The untouched tail has
+    // the same names and model defaults as a newly created device.
+    for (id, size) in plan.report.expanded_slots {
+        if let Some(device) = session.device_mut(id) {
+            let model = device.model;
+            device
+                .patterns
+                .extend((device.patterns.len()..size).map(|i| Device::blank_slot(model, i)));
+        }
+    }
     for (device, slot, pattern) in plan.patterns {
         if let Some(device) = session.device_mut(device) {
             if let Some(cell) = device.patterns.get_mut(slot.slot()) {
@@ -299,11 +344,21 @@ pub fn apply_import(session: &mut Session, plan: ImportPlan, apply_tempo: bool) 
     // 2. The scenes. `add_scene(name, Some(current))` first, then the slots —
     //    a destination box not yet in the session (removed since the plan was
     //    built) is skipped by `set_slot_in_scene` rather than invented.
+    let mut row_lengths = Vec::with_capacity(plan.scenes.len());
     for planned in plan.scenes {
         let index = session.add_scene(planned.name, Some(session.current_scene));
         for (device, slot) in planned.slots {
             session.set_slot_in_scene(index, device, slot);
         }
+        // Every mapped pattern already runs for exactly one segment. Only
+        // pin the row when an inherited track would delay the next segment.
+        let longer = session
+            .devices
+            .iter()
+            .filter_map(|d| session.pattern_in_scene(index, d.id))
+            .flat_map(|p| p.tracks())
+            .any(|t| f64::from(t.length_steps) > f64::from(planned.steps) * t.scale.multiplier());
+        row_lengths.push(longer.then_some(planned.steps));
         applied.scenes += 1;
     }
 
@@ -319,6 +374,7 @@ pub fn apply_import(session: &mut Session, plan: ImportPlan, apply_tempo: bool) 
         if let Some(row) = session.song_mut().row_mut(index) {
             row.label = label;
             row.repeats = repeats;
+            row.length_steps = row_lengths.get(scene).copied().flatten();
         }
         applied.rows += 1;
     }
@@ -345,18 +401,15 @@ struct Segment {
 }
 
 /// Cut the score into segments (§4.2): every `pattern_bars` bars **and** at
-/// every meter change, from `origin_tick` to the bar containing `end_tick`.
+/// every meter change, from `origin_tick` up to the exclusive end tick.
 fn segments_of(score: &Score, pattern_bars: u8, origin_tick: u64) -> Vec<Segment> {
     let per16 = f64::from(score.division) / 4.0;
     let bars = bar_starts(score);
-    // `bar_starts` emits the bar *containing* `end_tick` but nothing past
-    // it, so the last bar's own end is computed from its meter — rounded up
-    // to a whole bar of actual content, never padded to `pattern_bars`
-    // (§4.2). A bar start exactly at `end_tick` is an empty bar and dropped.
+    // The last bar can be partial. Round its length up below without
+    // padding the last segment to the full requested pattern length.
     let mut from: Vec<(u64, Meter)> = bars
-        .iter()
-        .copied()
-        .filter(|&(t, _)| t >= origin_tick && t < score.end_tick)
+        .into_iter()
+        .filter(|&(t, _)| t >= origin_tick)
         .collect();
     if from.is_empty() {
         from.push((
@@ -443,15 +496,16 @@ struct FitNote {
     velocity: u8,
 }
 
-/// Where one mapped part's notes go for one segment: destination track index
-/// → notes. Built per (segment, part), then merged per track (§5.4) before
-/// the polyphony pass.
-struct PlacedPart {
-    /// `(track, notes)` — for `Drums`, one entry per mapped pitch.
-    tracks: Vec<(usize, Vec<FitNote>)>,
-    /// For `Track` mappings: the overflow policy and the split target.
-    overflow: Option<Overflow>,
-    scale: TrackScale,
+// One overflow policy per merged destination. A selected split wins over
+// either discard policy. KeepHighest wins over the default KeepLowest.
+fn merge_overflow(a: Overflow, b: Overflow) -> Option<Overflow> {
+    use Overflow::*;
+    match (a, b) {
+        (SplitTo { .. }, SplitTo { .. }) if a != b => None,
+        (split @ SplitTo { .. }, _) | (_, split @ SplitTo { .. }) => Some(split),
+        (KeepHighest, _) | (_, KeepHighest) => Some(KeepHighest),
+        _ => Some(KeepLowest),
+    }
 }
 
 /// Fit one score into a session's free slots (§4). Pure: the session is read
@@ -498,32 +552,78 @@ pub fn fit(
     destinations.sort();
 
     // ---- §4.4: track-count refusal, before anything is placed ----
+    // Parts may merge onto a main track. Overflow is placed separately, so
+    // its track must be free or two independent passes could exceed the cap.
+    let mut main_tracks = BTreeSet::new();
+    let mut splits = BTreeMap::new();
+    let mut policies = BTreeMap::new();
     for part_mapping in &mapping.parts {
-        if let PartMapping::Drums { device, tracks } = part_mapping {
-            let model = model_of(session, *device)?;
-            let used: std::collections::BTreeSet<usize> = tracks.iter().map(|&(_, t)| t).collect();
-            if used.len() > model.note_tracks {
-                return Err(PlanError::NotEnoughTracks {
-                    device: *device,
-                    needed: used.len(),
-                    free: model.note_tracks,
-                });
-            }
-        }
-        let targets = match part_mapping {
-            PartMapping::Track { device, track, overflow, .. } => {
-                let mut targets = vec![(*device, *track)];
-                if let Overflow::SplitTo { device, track } = overflow {
-                    targets.push((*device, *track));
+        match part_mapping {
+            PartMapping::Track {
+                device,
+                track,
+                overflow,
+                ..
+            } => {
+                let key = (*device, *track);
+                main_tracks.insert(key);
+                let policy = policies.entry(key).or_insert(Overflow::KeepLowest);
+                let Some(merged) = merge_overflow(*policy, *overflow) else {
+                    return Err(PlanError::ConflictingSplits {
+                        name: destination(session, *device)?.name.clone(),
+                        track: *track,
+                    });
+                };
+                *policy = merged;
+                if let Overflow::SplitTo {
+                    device: other,
+                    track: second,
+                } = overflow
+                {
+                    if other != device
+                        || splits
+                            .insert((*device, *second), *track)
+                            .is_some_and(|first| first != *track)
+                    {
+                        return Err(PlanError::InvalidSplit {
+                            name: destination(session, *device)?.name.clone(),
+                            track: *track,
+                        });
+                    }
                 }
-                targets
             }
-            PartMapping::Drums { device, tracks } => tracks.iter().map(|(_, t)| (*device, *t)).collect(),
-            PartMapping::Skip => Vec::new(),
-        };
-        for (device, track) in targets {
-            if track >= model_of(session, device)?.note_tracks {
-                return Err(PlanError::UnsupportedNoteTrack { device, track });
+            PartMapping::Drums { device, tracks } => {
+                let dest = destination(session, *device)?;
+                let used: BTreeSet<_> = tracks.iter().map(|&(_, t)| (*device, t)).collect();
+                if used.len() > dest.model.note_tracks {
+                    return Err(PlanError::NotEnoughTracks {
+                        name: dest.name.clone(),
+                        needed: used.len(),
+                        free: dest.model.note_tracks,
+                    });
+                }
+                main_tracks.extend(used);
+            }
+            PartMapping::Skip => {}
+        }
+    }
+    if main_tracks.is_empty() {
+        return Err(PlanError::NoTracks);
+    }
+    for &(device, track) in main_tracks.iter().chain(splits.keys()) {
+        let dest = destination(session, device)?;
+        if track >= dest.model.note_tracks {
+            return Err(PlanError::UnsupportedNoteTrack {
+                name: dest.name.clone(),
+                track,
+            });
+        }
+        if let Some(&source) = splits.get(&(device, track)) {
+            if main_tracks.contains(&(device, track)) {
+                return Err(PlanError::InvalidSplit {
+                    name: dest.name.clone(),
+                    track: source,
+                });
             }
         }
     }
@@ -551,49 +651,41 @@ pub fn fit(
         0
     };
     let segments = segments_of(score, options.pattern_bars.max(1), origin_tick);
-    for &device in &destinations {
-        let limit = model_of(session, device)?.max_steps;
-        if let Some(steps) = segments.iter().map(|s| s.steps).find(|&s| s > limit) {
-            return Err(PlanError::PatternTooLong { device, steps, limit });
-        }
-    }
     report.segments = segments.len();
 
-    // ---- §4.2/§4.3: build every (segment, box) pattern, dedupe by canonical
-    // form, allocate slots in first-appearance order ----
-    //
-    // `canon_slots[device]` maps canonical form → slot; `next_slot[device]` is
-    // the fill-forward cursor. The blank pattern for all-empty segments is
-    // just the canonical form of a pattern with no notes — it dedupes like
-    // everything else, which is what "share one blank pattern per box" means.
-    let mut canon_slots: BTreeMap<DeviceId, BTreeMap<Canonical, PatternRef>> = BTreeMap::new();
-    let mut patterns: Vec<(DeviceId, PatternRef, Pattern)> = Vec::new();
-    let mut cursors: BTreeMap<DeviceId, usize> = BTreeMap::new();
-    for &device in &destinations {
+    // Deduplicate per device, in song order. Unallocated slots in later banks
+    // are blank. Keep counting distinct patterns even after the last slot,
+    // so a refusal can report the real shortage without mutating the session.
+    let mut patterns = Vec::new();
+    let mut segment_scenes = vec![BTreeMap::new(); segments.len()];
+    for device in destinations {
+        let dest = destination(session, device)?;
+        let model = dest.model;
+        let limit = model.max_steps;
+        if let Some(steps) = segments.iter().map(|s| s.steps).find(|&s| s > limit) {
+            return Err(PlanError::PatternTooLong {
+                name: dest.name.clone(),
+                steps,
+                limit,
+            });
+        }
+
         let start = options
             .start_slot
             .get(&device)
-            .map(|r| r.slot())
-            .unwrap_or_else(|| {
-                if options.overwrite_occupied {
-                    0
-                } else {
-                    first_blank_slot(session, device).unwrap_or(0)
-                }
-            });
-        cursors.insert(device, start);
-    }
-
-    // scene tuple per segment, then §4.3's collapse/reuse pass.
-    let mut segment_scenes: Vec<BTreeMap<DeviceId, PatternRef>> = Vec::new();
-
-    for (seg_i, segment) in segments.iter().enumerate() {
-        let mut scene_slots: BTreeMap<DeviceId, PatternRef> = BTreeMap::new();
-        for &device in &destinations {
-            let model = model_of(session, device)?;
+            .copied()
+            .unwrap_or(PatternRef::from_slot(0));
+        let untouched: BTreeSet<_> = dest.untouched_slots().collect();
+        let occupied = |i: usize| i < dest.patterns.len() && !untouched.contains(&i);
+        let mut available = (start.slot()..model.project_slots)
+            .filter(|&i| options.overwrite_occupied || !occupied(i));
+        let mut unique = BTreeMap::new();
+        let first_pattern = patterns.len();
+        for (seg_i, segment) in segments.iter().enumerate() {
             let built = build_segment_pattern(
                 score,
                 mapping,
+                &policies,
                 device,
                 model,
                 segment,
@@ -602,31 +694,40 @@ pub fn fit(
                 per16,
                 &mut report,
             );
-            let canon = canonical_of(&built);
-            let slot = match canon_slots.entry(device).or_default().entry(canon.clone()) {
-                std::collections::btree_map::Entry::Occupied(e) => *e.get(),
-                std::collections::btree_map::Entry::Vacant(e) => {
-                    let slot = take_slot(
-                        session,
-                        device,
-                        cursors.get_mut(&device).expect("cursor seeded"),
-                        options.overwrite_occupied,
-                        &mut report,
-                    )?;
-                    e.insert(slot);
-                    patterns.push((device, slot, built));
-                    slot
+            let slot = unique.entry(canonical_of(&built)).or_insert_with(|| {
+                let index = available.next()?;
+                let slot = PatternRef::from_slot(index);
+                if let Some(old) = dest.pattern(index).filter(|_| occupied(index)) {
+                    let notes = old.tracks().iter().map(|t| t.note_count()).sum();
+                    report
+                        .replacing
+                        .push((device, slot, old.name.clone(), notes));
                 }
-            };
-            scene_slots.insert(device, slot);
+                if index >= dest.patterns.len() {
+                    let size = (index + 1).next_multiple_of(PatternRef::BANK_SIZE);
+                    report
+                        .expanded_slots
+                        .insert(device, size.min(model.project_slots));
+                }
+                patterns.push((device, slot, built));
+                Some(slot)
+            });
+            if let Some(slot) = *slot {
+                segment_scenes[seg_i].insert(device, slot);
+            }
         }
-        segment_scenes.push(scene_slots);
-    }
-
-    for &device in &destinations {
-        report
-            .unique_patterns
-            .insert(device, canon_slots.get(&device).map_or(0, |m| m.len()));
+        let allocated = patterns.len() - first_pattern;
+        if allocated < unique.len() {
+            return Err(PlanError::NoFreeSlots {
+                device,
+                name: dest.name.clone(),
+                start,
+                capacity: model.project_slots,
+                needed: unique.len(),
+                free: allocated,
+            });
+        }
+        report.unique_patterns.insert(device, unique.len());
     }
 
     // ---- §4.3: scenes and rows. Identical consecutive scenes collapse into
@@ -643,6 +744,7 @@ pub fn fit(
         let key: Vec<(DeviceId, usize)> = slots.iter().map(|(&d, &r)| (d, r.slot())).collect();
         let idx = *scene_index.entry(key).or_insert_with(|| {
             scenes.push(PlannedScene {
+                steps: segments[seg_i].steps,
                 name: format!("{file_stem} {}", scenes.len() + 1),
                 slots: slots.clone(),
             });
@@ -660,8 +762,12 @@ pub fn fit(
         rows.push((idx, label, 1));
     }
 
-    if rows.len() > MAX_ROWS {
-        return Err(PlanError::TooManyRows { needed: rows.len() });
+    let free = MAX_ROWS.saturating_sub(session.song().map_or(0, |song| song.rows.len()));
+    if rows.len() > free {
+        return Err(PlanError::TooManyRows {
+            needed: rows.len(),
+            free,
+        });
     }
     report.rows = rows.len();
 
@@ -694,69 +800,8 @@ fn row_label(
     format!("Row {}", seg_i + 1)
 }
 
-fn model_of(session: &Session, device: DeviceId) -> Result<&'static DeviceModel, PlanError> {
-    session
-        .device(device)
-        .map(|d| d.model)
-        .ok_or(PlanError::NoFreeSlots {
-            device,
-            needed: 1,
-            free: 0,
-        })
-}
-
-/// The first blank slot on a device, in slot order (§4.4).
-fn first_blank_slot(session: &Session, device: DeviceId) -> Option<usize> {
-    let device = session.device(device)?;
-    device.patterns.iter().position(|p| p.is_blank())
-}
-
-/// Take the next slot from the cursor: blanks only, or every slot when
-/// `overwrite_occupied` (recording what it replaces). Advances the cursor
-/// past what it took (§4.4).
-fn take_slot(
-    session: &Session,
-    device: DeviceId,
-    cursor: &mut usize,
-    overwrite_occupied: bool,
-    report: &mut ImportReport,
-) -> Result<PatternRef, PlanError> {
-    let dev = session.device(device).ok_or(PlanError::NoFreeSlots {
-        device,
-        needed: 1,
-        free: 0,
-    })?;
-    let total = dev.patterns.len();
-    let mut scan = *cursor;
-    while scan < total {
-        let blank = dev.patterns[scan].is_blank();
-        if blank || overwrite_occupied {
-            if !blank {
-                let old = &dev.patterns[scan];
-                let old_notes: usize = old.tracks().iter().map(|t| t.note_count()).sum();
-                report.replacing.push((
-                    device,
-                    PatternRef::from_slot(scan),
-                    old.name.clone(),
-                    old_notes,
-                ));
-            }
-            *cursor = scan + 1;
-            return Ok(PatternRef::from_slot(scan));
-        }
-        scan += 1;
-    }
-    let free = dev
-        .patterns
-        .iter()
-        .skip(*cursor)
-        .filter(|p| p.is_blank())
-        .count();
-    Err(PlanError::NoFreeSlots {
-        device,
-        needed: 1,
-        free,
-    })
+fn destination(session: &Session, device: DeviceId) -> Result<&Device, PlanError> {
+    session.device(device).ok_or(PlanError::MissingDevice)
 }
 
 /// Build one (segment, box) pattern (§4.2): fresh from the model's blank
@@ -767,6 +812,7 @@ fn take_slot(
 fn build_segment_pattern(
     score: &Score,
     mapping: &Mapping,
+    policies: &BTreeMap<(DeviceId, usize), Overflow>,
     device: DeviceId,
     model: &'static DeviceModel,
     segment: &Segment,
@@ -787,28 +833,25 @@ fn build_segment_pattern(
     // Place each mapped part aimed at this box, merging parts that share a
     // destination track before the polyphony pass (§5.4).
     let mut by_track: BTreeMap<usize, Vec<FitNote>> = BTreeMap::new();
-    let mut overflows: BTreeMap<usize, Overflow> = BTreeMap::new();
-    let mut scales: BTreeMap<usize, TrackScale> = BTreeMap::new();
 
     for (part, part_mapping) in score.parts.iter().zip(&mapping.parts) {
-        let placed = match part_mapping {
-            PartMapping::Skip => None,
+        match part_mapping {
             PartMapping::Track {
                 device: d,
                 track,
-                overflow,
                 scale,
-            } if *d == device => Some(PlacedPart {
-                tracks: vec![(
-                    *track,
-                    fit_notes(&part.notes, segment, per16, *scale, report),
-                )],
-                overflow: Some(*overflow),
-                scale: *scale,
-            }),
+                ..
+            } if *d == device => {
+                by_track.entry(*track).or_default().extend(fit_notes(
+                    &part.notes,
+                    segment,
+                    per16,
+                    *scale,
+                    report,
+                ));
+            }
             PartMapping::Drums { device: d, tracks } if *d == device => {
                 let substitute = model.key == "DT2";
-                let mut out = Vec::new();
                 for &(pitch, track) in tracks {
                     let notes: Vec<RawNote> = part
                         .notes
@@ -822,7 +865,7 @@ fn build_segment_pattern(
                             n.pitch = DRUM_TRIGGER_PITCH;
                         }
                     }
-                    out.push((track, fitted));
+                    by_track.entry(track).or_default().extend(fitted);
                 }
                 // Unmapped pitches are dropped and counted (§4.5).
                 let mapped: std::collections::BTreeSet<u8> =
@@ -834,22 +877,8 @@ fn build_segment_pattern(
                         !mapped.contains(&n.pitch) && n.on >= segment.start && n.on < segment.end
                     })
                     .count();
-                Some(PlacedPart {
-                    tracks: out,
-                    overflow: None,
-                    scale: TrackScale::One,
-                })
             }
-            _ => None,
-        };
-        if let Some(placed) = placed {
-            for (track, notes) in placed.tracks {
-                by_track.entry(track).or_default().extend(notes);
-                if let Some(overflow) = placed.overflow {
-                    overflows.insert(track, overflow);
-                }
-                scales.insert(track, placed.scale);
-            }
+            _ => {}
         }
     }
 
@@ -865,10 +894,14 @@ fn build_segment_pattern(
                 .then(a.pitch.cmp(&b.pitch))
         });
         let before = notes.len();
-        notes.dedup_by(|b, a| {
-            // `dedup_by` removes the earlier of an equal pair when the closure
-            // returns true with (later, earlier) — we keep the later.
-            a.step == b.step && a.pitch == b.pitch
+        notes.dedup_by(|later, earlier| {
+            if earlier.step == later.step && earlier.pitch == later.pitch {
+                // Vec removes its first closure argument.
+                *earlier = *later;
+                true
+            } else {
+                false
+            }
         });
         report.same_step_duplicates += before - notes.len();
 
@@ -879,7 +912,7 @@ fn build_segment_pattern(
         }
         let mut kept: Vec<FitNote> = Vec::new();
         let mut split: Vec<FitNote> = Vec::new();
-        let overflow = overflows.get(&track_i).copied();
+        let overflow = policies.get(&(device, track_i)).copied();
         for (_, mut group) in groups {
             group.sort_by_key(|n| n.pitch);
             if group.len() <= cap {
@@ -896,19 +929,9 @@ fn build_segment_pattern(
                     let skip = group.len() - cap;
                     kept.extend(group.into_iter().skip(skip));
                 }
-                Some(Overflow::SplitTo {
-                    device: d,
-                    track: t,
-                }) if d == device => {
-                    // Lowest-first stay; the rest move to the second track,
-                    // which is subject to the same cap (§4.6).
+                Some(Overflow::SplitTo { .. }) => {
                     kept.extend(group.iter().take(cap));
                     split.extend(group.into_iter().skip(cap));
-                    let _ = t;
-                }
-                Some(Overflow::SplitTo { .. }) => {
-                    report.notes_over_polyphony += group.len() - cap;
-                    kept.extend(group.into_iter().take(cap));
                 }
             }
         }
@@ -959,10 +982,19 @@ fn fit_notes(
         if n.on < segment.start || n.on >= segment.end {
             continue;
         }
-        let step = (n.on - segment.start) as f64 / ticks_per_step;
+        let mut step = (n.on - segment.start) as f64 / ticks_per_step;
+        // An onset just before the bar line can round into the next pattern.
+        // Keep it on the last trig with the latest representable micro-timing
+        // before grouping notes by step and enforcing polyphony.
+        let late = scale == TrackScale::One && step.round() >= f64::from(segment.steps);
+        if late {
+            step = f64::from(segment.steps) - 1.0 + crate::edit_ops::MICRO_MAX;
+        }
         let mut len = (n.off.saturating_sub(n.on)) as f64 / ticks_per_step;
         if n.off > segment.end {
             len = (segment.end - n.on) as f64 / ticks_per_step;
+        }
+        if late || n.off > segment.end {
             report.clamped_at_boundary += 1;
         }
         out.push(FitNote {
@@ -1282,25 +1314,227 @@ mod tests {
         assert!(plan.patterns.iter().all(|(_, r, _)| r.slot() != 0));
     }
 
+    fn distinct_segments(count: u64) -> Score {
+        let notes: Vec<_> = (0..count)
+            .map(|i| (i * 8 * BAR, i * 8 * BAR + 24, 36 + i as u8))
+            .collect();
+        score_with(&notes, count * 8 * BAR)
+    }
+
     #[test]
-    fn allocation_refuses_when_slots_run_short() {
+    fn nineteen_patterns_grow_only_the_destination_and_survive_undo_redo_and_reload() {
+        use crate::{project::Project, Content, History};
         let mut session = two_box_session();
         let dt2 = session.devices[0].id;
-        // Fill every slot but one.
-        let dev = session.device_mut(dt2).unwrap();
-        for i in 1..dev.patterns.len() {
-            let pattern = std::sync::Arc::make_mut(&mut dev.patterns[i]);
-            pattern
-                .track_mut(0)
-                .unwrap()
-                .notes
-                .push(Note::new(0.0, 60, 1.0, 100, 0.0));
+        let mut history = History::default();
+        // A pre-existing edit must remain undoable across the change in size.
+        history.begin(Content::of(&session));
+        session.devices[0]
+            .pattern_mut(0)
+            .unwrap()
+            .track_mut(0)
+            .unwrap()
+            .notes
+            .push(Note::new(0.0, 72, 1.0, 100, 0.0));
+        assert!(history.commit(&session));
+        let before = session.clone();
+        let plan = fit(
+            &distinct_segments(19),
+            &track_mapping(&session),
+            &options(8),
+            "s",
+            &session,
+        )
+        .unwrap();
+        assert_eq!(session, before, "preview is read-only");
+        assert_eq!(plan.report.expanded_slots, BTreeMap::from([(dt2, 32)]));
+        assert!(plan.report.replacing.is_empty());
+        assert_eq!(plan.patterns[0].1.label(), "A02");
+        assert_eq!(plan.patterns[18].1.label(), "B04");
+        history.begin(Content::of(&session));
+        let applied = apply_import(&mut session, plan, false);
+        assert!(history.commit(&session));
+        assert_eq!(
+            (applied.patterns, applied.scenes, applied.rows),
+            (19, 19, 19)
+        );
+        assert_eq!(session.devices[0].patterns.len(), 32);
+        assert_eq!(session.devices[1], before.devices[1]);
+        assert_eq!(session.devices[0].pattern(0), before.devices[0].pattern(0));
+        let tail = session.devices[0].pattern(31).unwrap();
+        assert!(tail.is_blank());
+        assert_eq!(tail.name, "B16");
+        let imported = session.clone();
+        assert!(history.undo(&mut session));
+        assert_eq!(session.devices[0].pattern(0), before.devices[0].pattern(0));
+        assert!(session.devices[0].patterns[1..]
+            .iter()
+            .all(|p| p.is_blank()));
+        assert_eq!(session.devices[0].patterns[19].name, "B04");
+        assert!(session.pattern_in_scene(19, dt2).unwrap().is_blank());
+        assert!(history.undo(&mut session));
+        assert!(session.devices[0].patterns[0].is_blank());
+        assert!(history.redo(&mut session));
+        assert!(history.redo(&mut session));
+        assert_eq!(session, imported);
+        let json = Project::new(session).to_json().unwrap();
+        assert_eq!(Project::from_json(&json).unwrap().session, imported);
+    }
+
+    #[test]
+    fn each_destination_grows_only_as_far_as_its_own_unique_patterns_require() {
+        let mut session = two_box_session();
+        let dt2 = session.devices[0].id;
+        let dn2 = session.devices[1].id;
+        let mut score = distinct_segments(19);
+        let mut loop_part = score.parts[0].clone();
+        for note in &mut loop_part.notes {
+            note.pitch = 48;
         }
-        // Two distinct segments need two slots; one is free.
-        let score = score_with(&[(0, 24, 60), (8 * BAR, 8 * BAR + 24, 64)], 16 * BAR);
-        let err =
-            fit(&score, &track_mapping(&session), &options(8), "s", &session).expect_err("refused");
-        assert!(matches!(err, PlanError::NoFreeSlots { device, .. } if device == dt2));
+        score.parts.push(loop_part);
+        let mut mapping = track_mapping(&session);
+        mapping.parts.push(PartMapping::Track {
+            device: dn2,
+            track: 0,
+            overflow: Overflow::KeepLowest,
+            scale: TrackScale::One,
+        });
+        let mut opts = options(8);
+        opts.start_slot.insert(dt2, PatternRef::new(1, 0));
+        let plan = fit(&score, &mapping, &opts, "s", &session).unwrap();
+        assert_eq!(plan.report.expanded_slots, BTreeMap::from([(dt2, 48)]));
+        assert_eq!(plan.report.unique_patterns[&dn2], 1);
+        assert!(plan.scenes.iter().all(|s| s.slots[&dn2].slot() == 0));
+        assert_eq!(plan.scenes[18].slots[&dt2].label(), "C03");
+        apply_import(&mut session, plan, false);
+        assert_eq!(session.devices[0].patterns.len(), 48);
+        assert_eq!(session.devices[1].patterns.len(), 16);
+        assert!(session.devices[0].patterns[..16]
+            .iter()
+            .all(|p| p.is_blank()));
+    }
+
+    #[test]
+    fn deduplication_precedes_bank_growth_and_shortage_counts() {
+        let session = two_box_session();
+        let dt2 = session.devices[0].id;
+        let mut score = distinct_segments(19);
+        for i in 16..19 {
+            score.parts[0].notes[i].pitch = 36;
+        }
+        let mapping = track_mapping(&session);
+        let plan = fit(&score, &mapping, &options(8), "s", &session).unwrap();
+        assert_eq!(plan.patterns.len(), 16);
+        assert!(plan.report.expanded_slots.is_empty());
+        let mut opts = options(8);
+        opts.start_slot
+            .insert(dt2, PatternRef::from_label("H03").unwrap());
+        let err = fit(&score, &mapping, &opts, "s", &session).unwrap_err();
+        assert!(
+            matches!(err, PlanError::NoFreeSlots { device, needed: 16, free: 14, .. } if device == dt2)
+        );
+        assert!(err.to_string().contains("H03"));
+        opts.start_slot
+            .insert(dt2, PatternRef::from_label("H01").unwrap());
+        let plan = fit(&score, &mapping, &opts, "s", &session).unwrap();
+        assert_eq!(plan.patterns[15].1.label(), "H16");
+        assert_eq!(plan.report.expanded_slots[&dt2], 128);
+    }
+
+    #[test]
+    fn allocation_counts_occupied_slots_and_does_not_wrap_even_with_overwrite() {
+        let mut session = Session::default();
+        let id = session.add_device(Device::new("Sampler", &DT2, DT2.project_slots));
+        session.devices[0]
+            .pattern_mut(126)
+            .unwrap()
+            .track_mut(0)
+            .unwrap()
+            .notes
+            .push(Note::new(0.0, 60, 1.0, 100, 0.0));
+        let mapping = track_mapping(&session);
+        let mut opts = options(8);
+        opts.start_slot
+            .insert(id, PatternRef::from_label("H15").unwrap());
+        let err = fit(&distinct_segments(3), &mapping, &opts, "s", &session).unwrap_err();
+        assert!(matches!(
+            err,
+            PlanError::NoFreeSlots {
+                needed: 3,
+                free: 1,
+                ..
+            }
+        ));
+        opts.overwrite_occupied = true;
+        let err = fit(&distinct_segments(3), &mapping, &opts, "s", &session).unwrap_err();
+        assert!(matches!(
+            err,
+            PlanError::NoFreeSlots {
+                needed: 3,
+                free: 2,
+                ..
+            }
+        ));
+        let plan = fit(&distinct_segments(2), &mapping, &opts, "s", &session).unwrap();
+        assert_eq!(plan.report.replacing.len(), 1);
+        assert_eq!(plan.report.replacing[0].1.label(), "H15");
+    }
+
+    #[test]
+    fn existing_song_rows_reduce_import_capacity_before_any_patterns_are_written() {
+        let mut session = two_box_session();
+        for _ in 0..MAX_ROWS - 18 {
+            session.add_song_row(0).unwrap();
+        }
+        let before = session.clone();
+        let mapping = track_mapping(&session);
+        let err = fit(&distinct_segments(19), &mapping, &options(8), "s", &session).unwrap_err();
+        assert_eq!(
+            err,
+            PlanError::TooManyRows {
+                needed: 19,
+                free: 18
+            }
+        );
+        assert_eq!(session, before);
+        let plan = fit(&distinct_segments(18), &mapping, &options(8), "s", &session).unwrap();
+        assert_eq!(apply_import(&mut session, plan, false).rows, 18);
+        assert_eq!(session.song().unwrap().rows.len(), MAX_ROWS);
+    }
+
+    #[test]
+    fn settings_only_slots_require_overwrite_and_appear_in_the_preview() {
+        let mut session = two_box_session();
+        let mapping = track_mapping(&session);
+        let device = &mut session.devices[0];
+        let id = device.id;
+        device.pattern_mut(0).unwrap().track_mut(0).unwrap().channel = 11;
+        device.pattern_mut(1).unwrap().swing = 63;
+        device.pattern_mut(2).unwrap().name = "Intro".into();
+        device.pattern_mut(3).unwrap().track_mut(1).unwrap().mute = true;
+        device
+            .pattern_mut(4)
+            .unwrap()
+            .track_mut(2)
+            .unwrap()
+            .length_steps = 32;
+        let original = device.patterns[..5].to_vec();
+        let score = distinct_segments(5);
+        let mut opts = options(8);
+        let safe = fit(&score, &mapping, &opts, "s", &session).unwrap();
+        assert_eq!(safe.patterns[0].1.label(), "A06");
+        assert!(safe.report.replacing.is_empty());
+        opts.overwrite_occupied = true;
+        let overwrite = fit(&score, &mapping, &opts, "s", &session).unwrap();
+        assert_eq!(overwrite.report.replacing.len(), 5);
+        for (i, pattern) in original.iter().enumerate() {
+            assert_eq!(
+                overwrite.report.replacing[i],
+                (id, PatternRef::from_slot(i), pattern.name.clone(), 0)
+            );
+        }
+        apply_import(&mut session, safe, false);
+        assert_eq!(session.devices[0].patterns[..5], original);
     }
 
     #[test]
@@ -1405,7 +1639,8 @@ mod tests {
     #[test]
     fn same_step_same_pitch_hits_keep_the_later_one() {
         // A flam: two hits of pitch 36 on the same step.
-        let score = drum_score(&[(0, 36), (0, 36)]);
+        let mut score = drum_score(&[(0, 36), (0, 36)]);
+        score.parts[0].notes[1].velocity = 113;
         let session = two_box_session();
         let dt2 = session.devices[0].id;
         let mapping = Mapping {
@@ -1416,6 +1651,7 @@ mod tests {
         };
         let plan = fit(&score, &mapping, &options(1), "d", &session).expect("fits");
         assert_eq!(plan.report.same_step_duplicates, 1);
+        assert_eq!(plan.patterns[0].2.track(0).unwrap().notes[0].velocity, 113);
         assert_eq!(plan.patterns[0].2.track(0).unwrap().notes.len(), 1);
     }
 
@@ -1465,6 +1701,113 @@ mod tests {
         let notes = &plan.patterns[0].2.track(0).unwrap().notes;
         let pitches: Vec<u8> = notes.iter().map(|n| n.pitch).collect();
         assert_eq!(pitches, vec![64, 65, 67, 69]);
+    }
+
+    #[test]
+    fn late_onset_stays_in_its_own_pattern_and_is_counted_once() {
+        let session = two_box_session();
+        let score = score_with(&[(BAR - 1, BAR + 12, 70), (BAR, BAR + 24, 60)], BAR * 2);
+        let plan = fit(
+            &score,
+            &track_mapping(&session),
+            &options(1),
+            "late",
+            &session,
+        )
+        .unwrap();
+        assert_eq!(plan.report.notes_placed, 2);
+        assert_eq!(plan.report.clamped_at_boundary, 1);
+        let note = &plan.patterns[0].2.track(0).unwrap().notes[0];
+        assert_eq!((note.step, note.pitch), (15., 70));
+        assert!((note.micro - crate::edit_ops::MICRO_MAX).abs() < 1e-9);
+        assert_eq!(plan.patterns[1].2.track(0).unwrap().notes[0].step, 0.);
+    }
+
+    #[test]
+    fn empty_and_unsafe_split_destinations_are_refused_before_import() {
+        let session = two_box_session();
+        let dt2 = session.devices[0].id;
+        let dn2 = session.devices[1].id;
+        let mut score = chord_score(&[60, 62, 64, 65, 67]);
+        let skip = PartMapping::Skip;
+        assert_eq!(
+            fit(
+                &score,
+                &Mapping {
+                    parts: vec![skip.clone()]
+                },
+                &options(1),
+                "s",
+                &session
+            )
+            .unwrap_err(),
+            PlanError::NoTracks
+        );
+        score.parts.push(score.parts[0].clone());
+        let split = |track, device, second| PartMapping::Track {
+            device: dt2,
+            track,
+            overflow: Overflow::SplitTo {
+                device,
+                track: second,
+            },
+            scale: TrackScale::One,
+        };
+        for parts in [
+            vec![split(0, dn2, 1), skip.clone()],
+            vec![split(0, dt2, 0), skip],
+            vec![split(0, dt2, 1), split(2, dt2, 1)],
+            vec![
+                split(0, dt2, 1),
+                PartMapping::Drums {
+                    device: dt2,
+                    tracks: vec![(60, 1)],
+                },
+            ],
+        ] {
+            assert!(matches!(
+                fit(&score, &Mapping { parts }, &options(1), "s", &session),
+                Err(PlanError::InvalidSplit { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn merged_parts_keep_a_single_split_regardless_of_part_order() {
+        let session = two_box_session();
+        let device = session.devices[0].id;
+        let mut score = chord_score(&[60, 61, 62, 63, 64]);
+        score
+            .parts
+            .push(score_with(&[(24, 36, 70)], BAR).parts.remove(0));
+        let split = |track| Overflow::SplitTo { device, track };
+        let main = |overflow| PartMapping::Track {
+            device,
+            track: 0,
+            overflow,
+            scale: TrackScale::One,
+        };
+        for other in [Overflow::KeepLowest, Overflow::KeepHighest, split(1)] {
+            let mut mapping = Mapping {
+                parts: vec![main(split(1)), main(other)],
+            };
+            for _ in 0..2 {
+                let plan = fit(&score, &mapping, &options(1), "s", &session).unwrap();
+                assert_eq!(plan.report.notes_placed, 6);
+                assert_eq!(plan.report.notes_over_polyphony, 0);
+                let notes = &plan.patterns[0].2.track(1).unwrap().notes;
+                assert_eq!(notes.len(), 1);
+                assert_eq!(notes[0].pitch, 64);
+                score.parts.reverse();
+                mapping.parts.reverse();
+            }
+        }
+        let mapping = Mapping {
+            parts: vec![main(split(1)), main(split(2))],
+        };
+        let err = fit(&score, &mapping, &options(1), "s", &session).unwrap_err();
+        assert!(matches!(err, PlanError::ConflictingSplits { track: 0, .. }));
+        assert!(err.to_string().contains("same split track"));
     }
 
     #[test]

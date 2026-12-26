@@ -301,6 +301,27 @@ impl EngineLink {
             // only repeat it.
             return;
         }
+        self.send_snapshot(session);
+    }
+
+    /// On Open or recovery the file owns the stopped pattern selection.
+    /// Ordinary edits, running playback and Song mode follow the transport.
+    pub fn sync_loaded(&mut self, session: &Session) {
+        if self.is_playing() || self.song_mode() || session.current_scene >= session.scenes.len() {
+            self.sync(session);
+            return;
+        }
+
+        // A new scheduler reads self.scene during setup. An existing one
+        // must receive the new scene list before it can select from it.
+        self.scene = session.current_scene;
+        if !self.reroute(session) {
+            self.send_snapshot(session);
+            self.rebase_scene(session, session.current_scene);
+        }
+    }
+
+    fn send_snapshot(&self, session: &Session) {
         self.send(TransportCommand::Snapshot {
             session: Arc::new(session.clone()),
             ports: self.ports.clone(),

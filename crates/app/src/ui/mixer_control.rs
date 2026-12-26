@@ -2,7 +2,7 @@
 //! Receive-channel assignments are user-supplied device configuration, distinct
 //! from the sequencer's outgoing note channels and the box's Auto Channel.
 
-use super::mixer::{read_mixer, MixerIo, MixerSnapshot, MixerTrack, ReadJob};
+use super::mixer::{read_after_edit, read_mixer, MixerIo, MixerSnapshot, MixerTrack, ReadJob};
 use digi_core::device::PortRef;
 use digi_midi::ElektronDevice;
 use digi_protocol::params::{
@@ -193,8 +193,11 @@ pub fn apply_edit(
     };
     io.control_change(channel, cc, wire_value)?;
     std::thread::sleep(std::time::Duration::from_millis(40));
-    let after = read_mixer(io, job).map_err(|e| {
-        format!("Change sent, but readback failed: {e}. Read from box to check its state.")
+    let after = read_after_edit(io, job, &before, cancelled).map_err(|e| {
+        format!(
+            "Change sent once. Verification failed. {}. Use Read from box before editing again.",
+            e.trim_end_matches('.')
+        )
     })?;
     let mut wanted_a4 = before.a4;
     if let Some(state) = &mut wanted_a4 {

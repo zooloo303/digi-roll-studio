@@ -448,6 +448,218 @@ fn chirp_grid_candidates_require_a_known_subtracks_parent() {
 }
 
 #[test]
+fn same_sequence_id_in_two_projects_keeps_rows_and_modifiers_local() {
+    let original = preview(BASELINE);
+    let changed = modified(BASELINE, |rows| {
+        rows.iter_mut()
+            .find(|r| r.key.ends_with("00104/data/parameters/00168"))
+            .unwrap()
+            .value_hex = "00000000".into();
+        // Same tick as two other children. Only the S2 note gets a modifier.
+        rows.push(RawRecord {
+            key: "/project/data/sequences/00000/data/event_modifiers/0000000024".into(),
+            value_hex: "02000102136269747665633a3a6f726465723a3a4c736230200020010000000000000000000000000000".into(),
+        });
+    });
+    let notices = &changed.patterns()[&0].diagnostics;
+    assert_eq!(changed.coverage.fills, original.coverage.fills + 1);
+    assert_eq!(changed.coverage.total(), original.coverage.total());
+    assert!(!notices.iter().any(|d| d.starts_with("T1 S2 ")));
+    let mut s = Session::default();
+    let id = s.add_device(Device::new("TV", &TONVERK, 3));
+    for (slot, p) in [&changed, &original, &changed].into_iter().enumerate() {
+        p.apply(
+            &mut s,
+            id,
+            &BTreeMap::from([(0, PatternRef::from_slot(slot))]),
+        )
+        .unwrap();
+    }
+    let back = Project::from_json(&Project::new(s).to_json().unwrap()).unwrap();
+    let device = back.session.device(id).unwrap();
+    for (slot, mapping) in [0, 1, 0].into_iter().enumerate() {
+        let t = device.pattern(slot).unwrap().track(0).unwrap();
+        let TonverkMachine::Subtracks {
+            mapping: actual,
+            children,
+        } = &t.tonverk.as_ref().unwrap().machine
+        else {
+            panic!("missing Subtracks")
+        };
+        assert_eq!(*actual, Some(mapping));
+        for (row, child) in children.iter().enumerate() {
+            let expected = &original.patterns()[&0]
+                .pattern
+                .track(0)
+                .unwrap()
+                .children()
+                .unwrap()[row];
+            assert_eq!(child.notes.len(), expected.notes.len());
+            for (n, src) in child.notes.iter().zip(&expected.notes) {
+                assert_eq!((n.pitch, n.step), (TRIGGER_PITCHES[row], src.step));
+                let event = &n.source.as_ref().unwrap().event;
+                assert_eq!(event.event_id, src.source.as_ref().unwrap().event.event_id);
+                if event.event_id == 24 {
+                    assert_eq!(row, 1);
+                    assert_eq!(event.event_modifier_id, (mapping == 0).then_some(24));
+                    assert_eq!(n.fill, (mapping == 0).then_some(true));
+                } else {
+                    assert_eq!(n.fill, src.fill);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn fill_with_a_parameter_lock_preserves_the_lock_and_rejects_malformed_layouts() {
+    const KEY: &str = "/project/data/sequences/00000/data/event_modifiers/0000000024";
+    let lock = "02000102136269747665633a3a6f726465723a3a4c73623020002001000000000000000000000000000168019902013e004821003f";
+    for (payload, expected) in [
+        (lock.to_owned(), Some(true)),
+        (lock[..lock.len() - 2].to_owned(), None),
+        (format!("{lock}00"), None),
+        (lock.replace("4c736230", "4c736231"), None),
+        (lock.replace("4821003f", "0000c07f"), None),
+    ] {
+        let p = modified(BASELINE, |rows| {
+            rows.push(RawRecord {
+                key: KEY.into(),
+                value_hex: payload.clone(),
+            });
+        });
+        let row = &p.patterns()[&0];
+        let t = row.pattern.track(0).unwrap();
+        let n = t.children().unwrap()[1]
+            .notes
+            .iter()
+            .find(|n| n.step == 4.)
+            .unwrap();
+        assert_eq!(n.fill, expected);
+        assert_eq!(n.cond, None);
+        assert_eq!(
+            row.diagnostics
+                .iter()
+                .any(|d| d.starts_with("T1 S2 (MIDI 62)") && d.contains("on 1 of ")),
+            expected.is_none()
+        );
+        let mut s = Session::default();
+        let id = s.add_device(Device::new("TV", &TONVERK, 1));
+        p.apply(&mut s, id, &BTreeMap::from([(0, PatternRef::from_slot(0))]))
+            .unwrap();
+        let saved = s.tonverk_sources.values().next().unwrap();
+        let raw = saved.records()[KEY]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        assert_eq!(raw, payload);
+    }
+}
+
+#[test]
+fn pitched_conditions_follow_native_groups_and_never_spread_to_sibling_drums() {
+    let fixture =
+        include_str!("../../../protocol/tests/fixtures/tonverk-v19-trig-conditions.json");
+    let p = modified(fixture, |rows| {
+        // Keep the tick at zero but change group 0 to group 1. The pitched
+        // notes now both use 2:4, regardless of their independent ticks.
+        let note = rows
+            .iter_mut()
+            .find(|r| r.key.ends_with("00001/data/events/0000000034"))
+            .unwrap();
+        note.value_hex = "020200013c00010100".into();
+        let mut group = rows
+            .iter()
+            .find(|r| r.key.ends_with("00001/data/group_modifiers/00000"))
+            .unwrap()
+            .clone();
+        group.key = group.key.replace("00001/data/", "00000/data/");
+        rows.push(group);
+    });
+    let row = &p.patterns()[&0];
+    let drums = row.pattern.track(0).unwrap().children().unwrap();
+    assert_eq!(drums[0].notes[0].fill, None);
+    assert!(row
+        .diagnostics
+        .iter()
+        .any(|s| s.contains("unknown Subtrack scope")));
+    let notes = &row.pattern.track(1).unwrap().notes;
+    assert_eq!(notes.len(), 2);
+    assert!(notes
+        .iter()
+        .all(|n| n.cond.as_deref() == Some("2:4") && n.fill.is_none()));
+}
+
+#[test]
+fn flagged_track_keeps_its_sequence_and_physical_index() {
+    for (flag, setting, decoded) in [
+        ("01", "7f", true),
+        ("01", "00", true),
+        ("02", "00", false),
+        ("01", "ff", false),
+    ] {
+        let p = modified(BASELINE, |rows| {
+            let link = rows
+                .iter_mut()
+                .find(|r| r.key.ends_with("/tracks/00000"))
+                .unwrap();
+            link.value_hex.replace_range(8..10, flag);
+            link.value_hex.replace_range(126..128, setting);
+        });
+        let t = p.patterns()[&0].pattern.track(0).unwrap();
+        if decoded {
+            assert!(t.mute);
+            let tv = t.tonverk.as_ref().unwrap();
+            assert_eq!(tv.source.as_ref().unwrap().sequence_id, 0);
+            let kick = &t.children().unwrap()[0].notes;
+            assert_eq!((kick[0].step, kick[1].step), (0., 10.));
+        } else {
+            assert!(t.tonverk.is_none());
+            assert!(p
+                .diagnostics
+                .iter()
+                .any(|d| d.contains("Unrecognized compact track")));
+        }
+    }
+}
+
+#[test]
+fn every_verified_trigger_can_appear_in_a_subtrack_pitch_modifier() {
+    for pitch in TRIGGER_PITCHES.into_iter().chain([61]) {
+        let p = modified(ORIGINAL, |rows| {
+            for (field, value) in [
+                ("tag", "4e6f64655072657365745633"),
+                ("data/parameters/00000", "00000040"),
+            ] {
+                rows.push(RawRecord {
+                    key: format!("/project/data/kits/00000/data/presets/00304/{field}"),
+                    value_hex: value.into(),
+                });
+            }
+            let m = rows
+                .iter_mut()
+                .find(|r| r.key.ends_with("/00002/data/event_modifiers/0000000002"))
+                .unwrap();
+            let bytes = f32::from(pitch).to_le_bytes();
+            m.value_hex = m.value_hex.replace(
+                "00008642",
+                &bytes.iter().map(|v| format!("{v:02x}")).collect::<String>(),
+            );
+            // Combine the observed three-scalar layout with the condition
+            // from step 12 of the controlled save. The pitch stays independent.
+            m.value_hex.replace_range(..10, "020001000204000000");
+        });
+        let t = p.patterns()[&0].pattern.track(2).unwrap();
+        for (child, expected) in t.children().unwrap().iter().zip(TRIGGER_PITCHES) {
+            assert_eq!(child.notes.iter().any(|n| n.step == 8.), expected == pitch);
+            if let Some(n) = child.notes.iter().find(|n| n.step == 8.) {
+                assert_eq!(n.cond.as_deref(), Some("2:4"));
+            }
+        }
+    }
+}
+
+#[test]
 fn malformed_or_conflicting_data_stays_in_the_source() {
     for (suffix, hex) in [
         ("events/0000000020", "ff"),

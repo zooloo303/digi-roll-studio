@@ -273,16 +273,14 @@ fn a_box_added_after_a_step_keeps_its_patterns_through_an_undo() {
 }
 
 #[test]
-fn a_step_over_a_box_whose_slot_count_has_changed_is_skipped() {
+fn a_step_over_a_box_whose_slot_count_has_shrunk_is_skipped() {
     // **Found by a plant that failed nothing.** The guard in `Content::restore` had
     // no test, and without it the restore replaces the whole pattern vector — so a
     // box holding eight slots would silently come back holding sixteen, half of them
     // from a shape it no longer has.
     //
-    // Nothing in the app can reach this today: a device's slot count is fixed when
-    // it is built and no panel resizes it. It is constructed by hand here because a
-    // guard whose absence is invisible is a guard nobody can trust, and this is
-    // cheaper than deleting it and finding out later.
+    // Imports can grow a device during a gesture. A shrink outside history
+    // must still be treated as an incompatible shape.
     let mut session = session();
     let mut history = History::default();
     gesture(&mut history, &mut session, |s| {

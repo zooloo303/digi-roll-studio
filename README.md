@@ -132,10 +132,12 @@ Release a DN2/A4 level or pan slider to apply it; purple **M** toggles DN2
 pattern mute and green **G** toggles A4's global track mute immediately.
 The app first checks that the working mixer still matches the displayed read,
 sends one CC, then verifies all tracks by reading them back. If the box changed,
-refresh and try again. A failed verification clears the old snapshot and reports
-the failure; it never retries the write automatically. These are working-state
-CC edits, not pattern/kit dump stores. DN2 uses level 95, pan 89 and pattern
-mute 110; A4 uses level 95, pan 10 and track mute 94.
+refresh and try again. If the Analog Four replies disagree after an edit or
+still show the previous state, Studio checks once more without resending the
+edit. A failed verification clears the old snapshot and reports the failure.
+These CC edits change the working state without saving a pattern or kit.
+DN2 uses level 95, pan 89 and pattern mute 110. A4 uses level 95, pan 10
+and track mute 94.
 
 **G** toggles global mute on DN2 and Syntakt audio tracks using CC94 (127/0).
 It verifies all observed mutes and preserves the full kit and pattern payloads.

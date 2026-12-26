@@ -364,6 +364,31 @@ fn a_scene_change_is_not_a_routing_change_and_does_not_rebuild_the_engine() {
 }
 
 #[test]
+fn loading_a_stopped_session_restores_the_saved_scene_on_new_and_reused_ports() {
+    for same_ports in [true, false] {
+        let (_log, factory) = recording();
+        let mut engine = EngineLink::with_sinks(factory);
+        let mut session = digi_core::two_box_session();
+        bind_output(&mut session, 0, "first");
+        engine.sync(&session);
+        if !same_ports {
+            bind_output(&mut session, 0, "second");
+        }
+        session.current_scene = session.add_scene("Recovered", Some(0));
+        engine.sync_loaded(&session);
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while engine.playing_scene() != 1 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(engine.selected_scene(), 1);
+        assert_eq!(engine.playing_scene(), 1);
+        assert_eq!(engine.queued_scene(), None);
+        assert_eq!(engine.rebuilds(), if same_ports { 1 } else { 2 });
+        assert!(!engine.is_playing());
+    }
+}
+
+#[test]
 fn a_scene_picked_while_stopped_takes_effect_at_once() {
     // There is no boundary to wait for when nothing is moving, and picking a
     // scene to edit has to do what it looks like it does.

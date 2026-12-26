@@ -1490,3 +1490,43 @@ fn tonverk_project_event_modifier_never_overrides_explicit_pitch_or_adds_notes()
         assert_eq!(inv.sequences[2].events[0].modifier_pitch_candidate, None);
     }
 }
+
+#[test]
+fn tonverk_project_invalid_condition_fields_do_not_gate_plain_trigs() {
+    const SOURCE: &str = include_str!("../fixtures/tonverk-v19-trig-conditions.json");
+    let mut rows: Vec<RawRecord> = serde_json::from_str(SOURCE).unwrap();
+    let key = "/project/data/sequences/00000/data/event_modifiers/0000000053";
+    let fill = rows
+        .iter()
+        .find(|r| r.key == key)
+        .unwrap()
+        .value_hex
+        .clone();
+    for bad in [
+        fill.replace("20002001", "20002002"),
+        fill.replace("20002001", "20001f01"),
+        "0200010000040000000000000000000000000000".into(), // 0:4
+        "0200010005040000000000000000000000000000".into(), // 5:4
+        "0200010002040200000000000000000000000000".into(), // bad inversion
+        "020001040200000000000000000000000000".into(),
+        "020001050000000000000000000000000000".into(),
+    ]
+    .into_iter()
+    .chain((0..fill.len()).step_by(2).map(|n| fill[..n].to_owned()))
+    {
+        set(&mut rows, key, &bad);
+        let snapshot = Snapshot::from_records(rows.clone()).unwrap();
+        let inv = snapshot.inspect();
+        let events = &inv.sequences[0].events;
+        assert_eq!(events[1].id, 53);
+        assert_eq!(events[1].condition, None, "{bad}");
+        assert_eq!(
+            events[2].condition,
+            Some(digi_protocol::tonverk_project::TrigCondition::Fill(false))
+        );
+        assert_eq!(
+            Snapshot::from_json(&snapshot.to_json().unwrap()).unwrap(),
+            snapshot
+        );
+    }
+}

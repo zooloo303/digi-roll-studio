@@ -61,6 +61,22 @@ paths. See [P2 results and fidelity limits](../TONVERK-STATUS.md) before
 sharing or playing an imported session. The older inspector notes below
 describe the history of the decoder.
 
+### Trig conditions
+
+Select a Subtrack in Drum Steps. A conditional note stays visible even on
+passes where it is silent. **FILL ON** plays while the transport’s FILL button
+is active. **FILL OFF** plays when it is inactive. A blank FILL cell has no
+fill restriction. **COND** shows PRE, NEI, 1ST, their inverses and supported
+loop ratios. A ratio such as 2:4 fires on the second of four passes.
+
+The preview counts FILL and COND as subsets of the notes. Unknown modifiers
+and native parameter locks remain in the saved source records. DRS does not
+send those locks to the device. The FILL button controls DRS playback.
+
+For a pattern imported in an earlier build, choose **Session → Import Tonverk
+Project → Embedded** and import into untouched slots. Select the destination
+slot in the current scene. This keeps any edits to the earlier import intact.
+
 ## Extract from a copied project
 
 Use a complete saved project folder, including CURRENT, MANIFEST, OPTIONS, SST

@@ -59,7 +59,6 @@
 // typed, for the reason that list exists: `▾` and `▼` were both tofu, and a shape
 // has no font behind it. Nothing here introduces a mark that has not been seen.
 
-use digi_core::history::History;
 use digi_core::song::{clamp_row_length, EndAction, SongRow, LABELS, MAX_ROWS};
 use digi_core::{DeviceId, Session};
 use eframe::egui::{self, Ui};
@@ -109,7 +108,6 @@ impl SongPanel {
         ui: &mut Ui,
         session: &mut Session,
         engine: &mut EngineLink,
-        history: &mut History,
     ) -> Outcome {
         let mut out = Outcome::default();
 
@@ -130,12 +128,9 @@ impl SongPanel {
         ui.add_space(6.0);
         out.edited |= self.row_editor(ui, session, engine);
 
-        // The import dialog is a modal over the whole window: drawn last, on
-        // top, and it owns its history step (`MidiImportPanel::apply` has the
-        // why), so its landing is not folded into `out.edited`.
+        // The shell draws the shared dialog even when Song is closed.
         ui.add_space(6.0);
         self.import_section(ui, session);
-        self.import.dialog_ui(ui, session, history, engine);
 
         out
     }
@@ -891,9 +886,8 @@ mod tests {
             session: &mut Session,
             engine: &mut EngineLink,
         ) {
-            let mut history = History::default();
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                panel.ui(ui, session, engine, &mut history);
+                panel.ui(ui, session, engine);
             });
             output.textures_delta.clear();
         }

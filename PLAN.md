@@ -4958,8 +4958,10 @@ thirds of a step).
 `steps_per_bar(meter) = num × 16 / den` — 3/4 → 12, 6/8 → 12, 7/8 → 14,
 5/4 → 20; for den = 32 it can be fractional, rounded **up** with
 `report.meter_approximated` set. Bar boundaries come from one function,
-`bar_starts(score)`, used everywhere; a meter change always starts a new
-bar. Tick → step: `f = (tick − origin) / per16`, `step = js_round(f)` (the
+`bar_starts(score)`. Each meter change starts a bar and preserves intervening
+bar lines. A partial final bar counts. A boundary exactly at the end tick
+does not start another bar. The single-track chooser treats note-off ticks
+as exclusive when deciding how many bars a part occupies. Tick → step: `f = (tick − origin) / per16`, `step = js_round(f)` (the
 export oracle's rounding, kept), `micro = clamp_micro(f − step)`. Length is
 `js_round((off − on) / per16).max(1)` then `snap_len_fine` against the room
 left in the track.
@@ -4995,9 +4997,10 @@ device, track }`.
   after the bar holding `end_tick`.
 - Per segment, per destination box: a fresh blank `Pattern`, named
   `"{file stem} {n}"`, swing 50, and **every track in it — mapped or not —
-  gets `length_steps = segment_steps`**. `Session::scene_boundary_steps` takes
-  the longest track across the scene, so with every track at the segment
-  length one segment is exactly one scene cycle.
+  gets `length_steps = segment_steps`**. When an inherited track on an
+  unmapped device would extend the scene beyond the segment, the importer
+  sets the new row's length to the segment duration. This comparison takes
+  each track's SCALE into account. Other rows keep their existing timing.
 - A note whose `off` crosses the segment end is clamped at it and counted
   (`clamped_at_boundary`). Notes are never carried into the next segment.
 - The last segment's `length_steps` is rounded up to whole bars of actual
@@ -5019,14 +5022,22 @@ pattern per box. Pinned: an 8-bar loop repeated four times is one pattern per
 box, one scene, one row, `repeats = 4`; ABAB is two patterns, two scenes,
 four rows.
 
-**Slot allocation (§11.4.4).** A slot is **blank** when `pattern.source` is
-`None` and every track has no notes and no p-lock lanes —
-`Pattern::is_blank()`. Fill forward from `start_slot` taking blank slots
-only; with `overwrite_occupied` take every slot in order and list what each
-replaces (name, note count) in `report.replacing`. Running out of slots, rows
-(`song::MAX_ROWS`) or drum tracks **refuses the whole plan before anything is
-placed** — `PlanError::{NoFreeSlots, TooManyRows, NotEnoughTracks}`, each
-carrying the numbers. Partial imports are not offered.
+**Slot allocation (§11.4.4).** Fill forward from `start_slot` using
+unallocated slots and existing patterns that still match the device's
+defaults for that slot. `Device::untouched_slots` checks the name and all
+settings, including MIDI routing, timing and mutes, even without notes. With `overwrite_occupied`, take every slot in order and list what each
+replaces (name, note count) in `report.replacing`. The preview can use later
+banks up to `DeviceModel::project_slots`. It reports each destination's new
+size in `report.expanded_slots`. Only applying the plan adds those banks,
+in groups of sixteen slots with the usual blank names and track defaults.
+For example, 19 distinct patterns starting at A01 use A01 through B03 and
+extend a one-bank session through B16.
+
+If a device runs out of space, count the remaining distinct patterns so the
+dialog can show the device name, selected start, total required and available
+slots. Count song rows after collapsing repeats, including rows already in the
+session when checking `song::MAX_ROWS`. Insufficient pattern slots, song rows
+or drum tracks **refuse the whole plan before anything is placed**.
 
 **Drums fan out (§11.4.5).** A GM drum part is one channel with many pitches;
 on a DT2 each drum is its own track. `PartMapping::Drums` places every hit of
@@ -5049,7 +5060,11 @@ literal. What a DT2 sample track *sounds* when handed a four-note trig is a
 hardware question the import does not need answered: the storage cap is the
 constraint. Over the cap, `KeepLowest`/`KeepHighest` drop and count
 (`notes_over_polyphony`); `SplitTo` moves the overflow onto a second track in
-the same pattern, itself subject to the cap. `prob`/`fill`/`cond` stay
+the same pattern, itself subject to the cap. Merged parts share one policy
+per destination track. A split takes priority over either discard choice.
+Otherwise KeepHighest takes priority over the default KeepLowest. The
+preview refuses different split targets for one merged track or two
+different tracks claiming the same split destination. `prob`/`fill`/`cond` stay
 `None`, so notes sharing a step already agree under `adopt_step_trig`.
 
 **Timing (§11.4.7).** Off-grid notes become micro-timing; nothing is
@@ -5142,9 +5157,18 @@ only, so one Cmd+Z after an import restores the imported *patterns* — the
 half that overwriting a slot can lose — and leaves the scenes and rows, the
 same way a removed row is not undoable in the SONG panel. The design's "one
 undo entry" is therefore true of the patterns and not of the whole import,
-and `ui::midi_import`'s header says so.
+and `ui::midi_import`'s header says so. Undo keeps any added banks so scene
+references remain valid. Earlier history entries share blank slots for those
+banks and remain undoable.
 
 ### 11.6 `DeviceModel` additions
+
+`project_slots` is the project pattern count, separate from the SysEx address
+range in `wire_slots`. The [Digitakt II](https://www.elektron.se/media/2026/10/Digitakt-2-User-Manual_ENG_OS1.17_260930.pdf#page=16),
+[Digitone II](https://www.elektron.se/wp-content/uploads/2024/10/Digitone-2-User-Manual_ENG_OS1.00A_241023.pdf#page=16)
+and [Tonverk](https://www.elektron.se/media/2026/11/Tonverk-User-Manual_ENG_OS1.5.0_261125.pdf#page=19)
+manuals each specify 128 patterns per project in §5. The A4 and Syntakt
+already use A01 through H16 for pattern transfers.
 
 `notes_per_trig: u8`, 4 for all three entries, with a test asserting each
 digi entry equals its `Spec`'s `max_notes` so the two tables cannot drift.

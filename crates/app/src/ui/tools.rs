@@ -151,7 +151,7 @@ pub fn ui(
             }
         }
         Tool::Song => {
-            let out = song_panel.ui(ui, session, engine, history);
+            let out = song_panel.ui(ui, session, engine);
             Outcome {
                 close: out.close,
                 selection: None,

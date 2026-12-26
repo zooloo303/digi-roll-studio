@@ -20,7 +20,7 @@ use digi_core::model::{Note, PLockLane, Pattern, Track};
 use digi_core::session::Session;
 use digi_core::song::{EndAction, SongRow};
 
-use crate::conditions::{should_play, CondHistory};
+use crate::conditions::{should_play, tonverk_should_play, CondHistory};
 use crate::event::{MidiMsg, PortId, PortTable, ScheduledEvent};
 use crate::notes::ActiveNotes;
 use crate::rng::Rng;
@@ -1006,6 +1006,7 @@ impl Scheduler {
 
         // All eight lanes share one physical cursor, route, speed and
         // wrap. A copied note's stored pitch must never choose the child.
+        let tonverk = session.devices[device_index].model.key == digi_core::device::TONVERK.key;
         if let Some(children) = track.children() {
             let first =
                 session.devices[device_index].model.num_tracks + track_index * (CHILDREN + 1) + 1;
@@ -1016,6 +1017,7 @@ impl Scheduler {
                     track,
                     &child.notes,
                     Some(TRIGGER_PITCHES[i]),
+                    tonverk,
                     first + i,
                     device_id,
                     device_index,
@@ -1037,6 +1039,7 @@ impl Scheduler {
                 track,
                 &track.notes,
                 None,
+                tonverk,
                 track_index,
                 device_id,
                 device_index,
@@ -1062,6 +1065,7 @@ impl Scheduler {
         track: &Track,
         notes: &[Note],
         trigger: Option<u8>,
+        tonverk: bool,
         history_slot: usize,
         device_id: DeviceId,
         device_index: usize,
@@ -1099,7 +1103,8 @@ impl Scheduler {
         let mut ctx =
             self.histories[device_index].context_for(history_slot, loop_index, self.fill_active);
         ctx.last_pass = last_pass;
-        let outcome = should_play(
+        let evaluate = if tonverk { tonverk_should_play } else { should_play };
+        let outcome = evaluate(
             trig.prob,
             trig.fill,
             trig.cond.as_deref(),

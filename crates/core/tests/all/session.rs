@@ -78,6 +78,7 @@ fn an_unshipped_live_only_model_constructs_correctly() {
         pattern_route: PatternRoute::LiveOnly,
         // Nothing loads onto a box this build has no protocol for.
         preset_load: PresetLoad::None,
+        project_slots: 16,
         wire_slots: 0,
     };
 

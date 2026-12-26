@@ -106,6 +106,85 @@ fn tonverk_project_json_picker_import_recovers_the_complete_source_and_edited_pa
     assert_eq!(std::fs::read(path).unwrap(), before);
 }
 
+#[test]
+fn tonverk_trig_conditions_survive_import_history_reopen_and_playback() {
+    use digi_core::device::PortRef;
+    use digi_engine::{
+        event::{MidiMsg, PortTable},
+        rng::ScriptedRng,
+        scheduler::{NoPLocks, Scheduler},
+    };
+    let snapshot = Snapshot::from_json(include_str!(
+        "../../../protocol/tests/fixtures/tonverk-v19-trig-conditions.json"
+    ))
+    .unwrap();
+    let mut session = round_trip(snapshot);
+    let tv = &mut session.devices[2];
+    let track = tv.pattern(0).unwrap().track(0).unwrap();
+    let notes = &track.children().unwrap()[0].notes;
+    assert_eq!(notes.len(), 14);
+    for (i, (fill, cond)) in [
+        (None, None),
+        (Some(true), None),
+        (Some(false), None),
+        (None, Some("PRE")),
+        (None, Some("!PRE")),
+        (None, Some("NEI")),
+        (None, Some("!NEI")),
+        (None, Some("1ST")),
+        (None, Some("!1ST")),
+        (None, Some("1:2")),
+        (None, Some("2:2")),
+        (None, Some("2:4")),
+        (None, Some("4:4")),
+        (None, Some("!2:4")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let n = notes.iter().find(|n| n.step == i as f64).unwrap();
+        assert_eq!((n.fill, n.cond.as_deref()), (fill, cond), "step {}", i + 1);
+    }
+    let pitched = &tv.pattern(0).unwrap().track(1).unwrap().notes;
+    assert_eq!(pitched.len(), 2);
+    assert_eq!(pitched[0].fill, Some(true));
+    assert_eq!(pitched[1].cond.as_deref(), Some("2:4"));
+    tv.io.output = Some(PortRef {
+        name: "offline".into(),
+        id: "test".into(),
+    });
+    let mut scheduler = Scheduler::new(120.);
+    scheduler.prepare(&session, &mut PortTable::new());
+    let mut rng = ScriptedRng::always();
+    for (pass, (fill, drums, pitched)) in [
+        (false, vec![1, 3, 4, 7, 8, 10, 14], vec![]),
+        (true, vec![1, 2, 5, 7, 9, 11, 12], vec![1, 2]),
+        (false, vec![1, 3, 4, 7, 9, 10, 14], vec![]),
+        (true, vec![1, 2, 5, 7, 9, 11, 13, 14], vec![1]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut out = Vec::new();
+        scheduler.fill_active = fill;
+        scheduler.advance(
+            &session,
+            (pass + 1) as f64 * 2.,
+            &mut rng,
+            &NoPLocks,
+            &mut out,
+        );
+        for (ch, expected) in [(0, drums), (1, pitched)] {
+            let hits = out
+                .iter()
+                .filter(|e| matches!(e.msg, MidiMsg::NoteOn { channel, pitch: 60, .. } if channel == ch))
+                .map(|e| (e.at * 8.).round() as usize % 16 + 1)
+                .collect::<Vec<_>>();
+            assert_eq!(hits, expected, "channel {ch}, pass {}", pass + 1);
+        }
+    }
+}
+
 // Opt-in because the full native archives contain personal data.
 // No source file or asset is opened for writing.
 #[test]

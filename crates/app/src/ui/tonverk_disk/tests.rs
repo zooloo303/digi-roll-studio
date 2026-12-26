@@ -85,6 +85,16 @@ fn disk_export_roundtrips_both_native_mappings_and_never_replaces_a_folder() {
     .unwrap();
     let kit = Export::Kit(Arc::new(tonverk_files::import_kit(&kit).unwrap()));
     let multi = Export::Multi(Arc::new(tonverk_multi::import_instrument(&multi).unwrap()));
+    // A swap during staging must also fail when the worker rechecks the
+    // destination, even if no UI scan ever saw the drive disconnect.
+    let mut stale = card.clone();
+    stale.volume_id ^= 1;
+    for draft in [&kit, &multi] {
+        let dest = draft.destination(&stale, "Wrong disk").unwrap();
+        let error = draft.send(&stale, "Wrong disk").unwrap_err();
+        assert!(error.contains("disconnected or changed"));
+        assert!(!dest.exists());
+    }
     for invalid in ["", "..", ".system", "../new", "/new", "x\\y", "A:", "new."] {
         assert!(kit.destination(&card, invalid).is_err());
     }

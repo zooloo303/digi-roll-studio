@@ -936,6 +936,7 @@ fn a_box_with_no_load_route_is_still_refused_in_words() {
         sysex: None,
         pattern_route: PatternRoute::LiveOnly,
         preset_load: PresetLoad::None,
+        project_slots: 16,
         wire_slots: 0,
     };
 

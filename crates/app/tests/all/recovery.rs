@@ -384,6 +384,23 @@ fn a_panel_with_nowhere_to_put_a_copy_writes_nothing_and_says_so() {
 // ----------------------------------------------------------------- the offer
 
 #[test]
+fn closing_an_unanswered_recovery_offer_leaves_it_for_the_next_launch() {
+    let dir = tmp_dir("unanswered");
+    let session = seeded();
+    Recovery::at(&dir).write(&session, None).unwrap();
+    let mut p = panel(&dir);
+    p.look_for_recovery();
+    assert!(p.recovery_offer().is_some());
+    assert!(p.allow_close());
+    let mut next = panel(&dir);
+    next.look_for_recovery();
+    let mut restored = Session::default();
+    assert!(next.recover(&mut restored, &[], &[]));
+    assert_eq!(restored, session);
+    assert!(next.is_dirty());
+}
+
+#[test]
 fn a_copy_found_at_launch_is_offered_exactly_once() {
     let dir = tmp_dir("offer-once");
     Recovery::at(dir.join("recovery")).write(&seeded(), None).expect("a copy");

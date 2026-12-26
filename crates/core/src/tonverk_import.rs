@@ -11,7 +11,7 @@ use crate::{
 };
 use digi_protocol::tonverk_project::{
     EventInfo, EventShape, Inventory, PatternInfo, SequenceInfo, Snapshot, SrcMachineCandidate,
-    SrcNodeInfo,
+    SrcNodeInfo, TrigCondition,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -106,6 +106,9 @@ pub(crate) fn validate_sources(session: &Session) -> Result<(), ModelError> {
 pub struct Coverage {
     pub pitched: usize,
     pub children: usize,
+    /// Subsets of the imported notes, never extra events.
+    pub fills: usize,
+    pub conditions: usize,
     pub locks: usize,
     pub retained_only: usize,
     pub outside_loop: usize,
@@ -145,17 +148,10 @@ pub fn free_slots(device: &crate::Device) -> Vec<PatternRef> {
     if device.model != &TONVERK {
         return vec![];
     }
-    let mut empty = Pattern::for_model(&TONVERK);
     device
-        .patterns
-        .iter()
-        .take(256)
-        .enumerate()
-        .filter_map(|(i, p)| {
-            let slot = PatternRef::from_slot(i);
-            empty.name = slot.label();
-            (**p == empty).then_some(slot)
-        })
+        .untouched_slots()
+        .take_while(|&i| i < 256)
+        .map(PatternRef::from_slot)
         .collect()
 }
 
@@ -220,6 +216,8 @@ impl Preview {
             let row = convert_pattern(&inv, p, origin, &sequences);
             coverage.pitched += row.coverage.pitched;
             coverage.children += row.coverage.children;
+            coverage.fills += row.coverage.fills;
+            coverage.conditions += row.coverage.conditions;
             coverage.locks += row.coverage.locks;
             coverage.retained_only += row.coverage.retained_only;
             coverage.outside_loop += row.coverage.outside_loop;
@@ -246,6 +244,12 @@ impl Preview {
     }
     pub fn record_count(&self) -> usize {
         self.snapshot.records().len()
+    }
+
+    pub fn saved_pattern_id(&self) -> Option<u32> {
+        self.snapshot
+            .saved_pattern_id()
+            .filter(|id| self.patterns.contains_key(id))
     }
 
     /// Require pristine slots, including names, routing, mutes and lengths.
@@ -441,6 +445,12 @@ fn convert_pattern(
                 .find(|n| n.physical_track_candidate == link.physical_index + 1)
         });
         let mut tv = machine(node);
+        if link.mute_on_import {
+            track.mute = true;
+            diagnostics.push(format!(
+                "{label} imported muted. Check the saved track settings before unmuting."
+            ));
+        }
         tv.kit_id = kit.map(|k| k.id);
         tv.source = Some(SequenceSource {
             snapshot_id: Some(origin.snapshot_id.clone()),
@@ -464,6 +474,7 @@ fn convert_pattern(
             }
             _ => {}
         }
+        let first_notice = diagnostics.len();
         convert_sequence(
             seq,
             track,
@@ -472,6 +483,23 @@ fn convert_pattern(
             &mut coverage,
             &mut diagnostics,
         );
+        // Show the affected physical rows before the per-event expression
+        // notices. Sequence IDs are project-local and are not Subtrack numbers.
+        if let Some(children) = tv.children() {
+            let notices = children.iter().enumerate().filter_map(|(row, child)| {
+                let modified = child.notes.iter().filter(|note| {
+                    note.source.as_ref().is_some_and(|src| {
+                        src.explicit_pitch.is_some() && src.event.event_modifier_id.is_some()
+                            && note.cond.is_none() && note.fill.is_none()
+                    })
+                }).count();
+                (modified > 0).then(|| format!(
+                    "{label} S{} (MIDI {}) — DRS uses the stored pitch and skips event modifiers on {modified} of {} notes.",
+                    row + 1, TRIGGER_PITCHES[row], child.notes.len()
+                ))
+            });
+            diagnostics.splice(first_notice..first_notice, notices);
+        }
         // A Subtracks event can survive a switch to Single Player intact
         // while the held TRIG page shows defaults (Pitch 72, A03 T8).
         // Keep the event data available independently of the panel reading.
@@ -655,23 +683,32 @@ fn convert_sequence(
     }
     let groups = group_sources(seq);
     for group in groups.values() {
+        if seq.group_conditions.contains_key(&group.id) {
+            if tv.children().is_some() {
+                warnings.push(format!(
+                    "Sequence {} group {} has a shared condition with unknown Subtrack scope. Preserved in the source only.",
+                    seq.id, group.id
+                ));
+            }
+            continue;
+        }
         if group.velocity_raw.is_none() && group.duration_raw.is_none() && group.pan_raw.is_none() {
             warnings.push(format!(
-                "S{} group {} has opaque modifiers. Parameters kept in the source only.",
+                "Sequence {} group {} has opaque modifiers. Parameters kept in the source only.",
                 seq.id, group.id
             ));
         }
     }
     if !seq.event_modifier_ids.is_empty() {
         warnings.push(format!(
-            "Sequence {} retains {} event modifiers. Only recognized child pitches inform lane placement. Other settings stay in the source.",
+            "Sequence {} retains {} event modifiers. DRS imports recognized trig conditions and child pitches. Other settings, including parameter locks, stay in the source.",
             seq.id, seq.event_modifier_ids.len()
         ));
     }
     for event in &seq.events {
         let Some(c) = &event.candidate else {
             warnings.push(format!(
-                "S{} E{} has an opaque event layout. Source only.",
+                "Sequence {} E{} has an opaque event layout. Source only.",
                 seq.id, event.id
             ));
             coverage.retained_only += 1;
@@ -703,7 +740,7 @@ fn convert_sequence(
         if let Err(reason) = result {
             coverage.retained_only += 1;
             warnings.push(format!(
-                "S{} E{} at tick {} — {reason}. Source only.",
+                "Sequence {} E{} at tick {} — {reason}. Source only.",
                 seq.id, event.id, c.schedule_ticks
             ));
         }
@@ -730,7 +767,7 @@ fn place(
     else {
         if tv.children().is_some() {
             warnings.push(format!(
-                "S{} E{} lock trig kept on the parent. Its child scope is unresolved.",
+                "Sequence {} E{} lock trig kept on the parent. Its child scope is unresolved.",
                 seq.id, event.id
             ));
         }
@@ -743,7 +780,7 @@ fn place(
     };
     let pitch = match (explicit_pitch, event.modifier_pitch_candidate) {
         (Some(p), _) => p,
-        (None, Some(p @ (67 | 71 | 72))) if tv.children().is_some() => {
+        (None, Some(p)) if tv.children().is_some() && TRIGGER_PITCHES.contains(&p) => {
             warnings.push(format!(
                 "Sequence {} event {} uses modifier pitch {p} for child placement. Audible overrides remain unverified.",
                 seq.id, event.id
@@ -752,12 +789,35 @@ fn place(
         }
         _ => return Err("No verified pitch or child"),
     };
-    if explicit_pitch.is_some() && source.event_modifier_id.is_some() {
+    if tv.children().is_none()
+        && explicit_pitch.is_some()
+        && source.event_modifier_id.is_some()
+        && event.condition.is_none()
+    {
         warnings.push(format!(
             "Sequence {} event {} shows stored pitch {pitch}. Its event modifier is preserved without assuming precedence.",
             seq.id, event.id
         ));
     }
+    // Subtracks at the same tick share a group ID. Never copy an event's
+    // condition to its siblings. Single Player saves use the group itself.
+    let group_condition = if tv.children().is_none() {
+        source
+            .group
+            .and_then(|id| seq.group_conditions.get(&id).copied())
+    } else {
+        None
+    };
+    let condition = match (event.condition, group_condition) {
+        (Some(a), Some(b)) if a != b => {
+            warnings.push(format!(
+                "Sequence {} event {} has conflicting event and group conditions. Both stay in the source only.",
+                seq.id, event.id
+            ));
+            None
+        }
+        (event, group) => event.or(group),
+    };
     let single_player = matches!(tv.machine, TonverkMachine::SinglePlayer);
     let notes = if let Some(children) = tv.children_mut() {
         let lane = TRIGGER_PITCHES
@@ -791,6 +851,22 @@ fn place(
     };
     let micro = (f64::from(ticks) - f64::from(anchor * TICKS)) / f64::from(TICKS);
     let mut note = Note::new(f64::from(anchor), pitch, len, vel, micro);
+    if let Some(condition) = condition {
+        match condition {
+            TrigCondition::Fill(active) => note.fill = Some(active),
+            TrigCondition::Previous(on) => note.cond = Some(if on { "PRE" } else { "!PRE" }.into()),
+            TrigCondition::Neighbour(on) => {
+                note.cond = Some(if on { "NEI" } else { "!NEI" }.into())
+            }
+            TrigCondition::First(on) => note.cond = Some(if on { "1ST" } else { "!1ST" }.into()),
+            TrigCondition::Ratio { a, b, inverted } => {
+                let prefix = if inverted { "!" } else { "" };
+                note.cond = Some(format!("{prefix}{a}:{b}"));
+            }
+        }
+        coverage.fills += usize::from(note.fill.is_some());
+        coverage.conditions += usize::from(note.cond.is_some());
+    }
     note.source = Some(Arc::new(src));
     notes.push(note);
     Ok(())

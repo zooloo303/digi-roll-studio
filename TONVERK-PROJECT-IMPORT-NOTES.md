@@ -763,3 +763,35 @@ in `Decoding_A00` referenced four and five missing WAVs respectively. The
 backup run covered 21 mappings and 154 verified copies across five projects.
 These checks cover file import and draft state. Firmware identification and
 hardware playback were outside this test.
+
+## 25 December 2026 · Trig conditions and fills
+
+Two separate ProjectV19 hardware saves isolate the reported snare problem.
+The first has 662 records and the second has 693. The test fixture retains
+97 structural records from the second save, including both complete sequences.
+It excludes sample paths, mapping bodies and device settings. This test
+establishes the record layout for these saves. The firmware version was
+not independently read.
+
+| Trigs | Operator settings | Stored scope |
+| --- | --- | --- |
+| T1 S1 steps 1–3 | plain, FILL, inverted FILL | no modifier, then event modifiers 53 and 54 |
+| T1 S1 steps 4–9 | PRE, NEI and 1ST, each followed by its inverse | event modifiers 55–60 |
+| T1 S1 steps 10–14 | 1:2, 2:2, 2:4, 4:4, inverted 2:4 | event modifiers 61–65, last added in second save |
+| T2 Single Player steps 1–2 | FILL, 2:4 | group modifiers 0 and 1 for events 34 and 35 |
+
+The compact prefix `02 00 01` precedes a condition variant. Ratios use
+variant 0 with numerator, denominator and inversion flag. Variants 1, 3 and
+4 correspond to 1ST, NEI and PRE with an inversion flag. Variant 2 carries
+a 32-bit Lsb0 field. Values 1 and 257 indicate FILL and inverted FILL.
+The snare hits in the failing project use value 1, including the 56 notes
+with an additional parameter lock. The source and the operator's readback
+agree. These hits should stay visible while their sound follows FILL.
+
+Studio resolves child conditions by event ID and pitched group conditions
+by the stored group reference. It preserves original records and skips
+ambiguous or malformed condition layouts. The scheduler uses the existing
+per-child histories. See [Elektron §10.10.2](https://www.elektron.se/media/2026/11/Tonverk-User-Manual_ENG_OS1.5.0_261125.pdf#page=48)
+for PRE, NEI and cycle semantics. The exact choice of neighbour between
+Subtracks still needs an audible hardware check. The test covers four passes
+of DRS playback after import, undo, redo and save/reopen.

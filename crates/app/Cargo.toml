@@ -39,6 +39,10 @@ winresource = "0.1"
 [lints]
 workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSMenu", "NSMenuItem"] }
+
 [target.'cfg(windows)'.dependencies]
 rocksdb = { version = "0.25", default-features = false, features = ["mt_static"] }
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

@@ -49,7 +49,11 @@ impl DiskPanel {
             .is_some_and(|c| !scan.cards.contains(c))
         {
             self.selected = None;
-            if self.action.is_some() && !scan.cards.is_empty() {
+            // An empty scan between two disks must also invalidate an
+            // export. Otherwise the next disk inherits its confirmation.
+            if matches!(self.action, Some(Action::Instrument(_)))
+                || (self.action.is_some() && !scan.cards.is_empty())
+            {
                 self.action = None;
                 self.result = Some(Err(
                     "The selected disk changed. Start the transfer again.".into()
@@ -443,8 +447,39 @@ mod tests {
             );
             assert!(!panel.writing());
             panel.update(Scan::default());
-            assert!(frame(vec![], &mut panel).contains_key(WAIT));
+            if input {
+                assert!(frame(vec![], &mut panel).contains_key(WAIT));
+            } else {
+                assert!(panel.action.is_none());
+                assert!(matches!(panel.result, Some(Err(_))));
+                panel.update(Scan {
+                    cards: vec![disk(&temp.path().join("replacement"))],
+                    projects: None,
+                });
+                assert!(!frame(vec![], &mut panel).contains_key("Export to new folder"));
+            }
         }
+    }
+
+    #[test]
+    fn replacement_at_the_same_drive_root_revokes_confirmation() {
+        let temp = tempfile::tempdir().unwrap();
+        let replacement = disk(temp.path());
+        let mut original = replacement.clone();
+        original.volume_id ^= 1;
+        let mut panel = DiskPanel {
+            selected: Some(original.clone()),
+            action: Some(Action::Instrument(Export::Kit(Default::default()))),
+            ..Default::default()
+        };
+        panel.update(Scan {
+            cards: vec![replacement],
+            projects: Some((original, Ok(vec!["Old project".into()]))),
+        });
+        assert!(panel.action.is_none());
+        assert!(panel.projects.is_none());
+        assert!(matches!(panel.result, Some(Err(_))));
+        assert!(!panel.writing());
     }
 
     #[test]

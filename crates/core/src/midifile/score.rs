@@ -126,47 +126,25 @@ pub fn steps_per_bar(meter: Meter) -> f64 {
 /// mid-bar — the alternative (finishing the old bar in the new meter) is how
 /// a 7/8-after-3/4 file ends up with a phantom 15-step bar. (§3.3)
 ///
-/// The fitter slices segments on these, so it is one function, used
-/// everywhere, rather than re-walked per caller.
+/// A start exactly at the end tick is outside the file. Keep the tick-zero
+/// entry even for an empty score so the track chooser has a valid origin.
 pub fn bar_starts(score: &Score) -> Vec<(u64, Meter)> {
     let per16 = f64::from(score.division) / 4.0;
     let mut out = Vec::new();
     let mut tick = 0u64;
-    let mut meter = score
-        .meters
-        .first()
-        .map(|&(_, m)| m)
-        .unwrap_or(Meter { num: 4, den: 4 });
-    out.push((0, meter));
-    // One pass over the meter map; bars are emitted until the timeline ends.
-    let mut next_change = score.meters.iter().skip(1).peekable();
-    loop {
-        // A meter change due before this bar ends always starts a new bar,
-        // even mid-bar — the alternative (finishing the old bar in the new
-        // meter) is how a 7/8-after-3/4 file ends up with a phantom bar.
-        if let Some(&&(change, new_meter)) = next_change.peek() {
-            if change > tick {
-                tick = change;
-                meter = new_meter;
-                next_change.next();
-                if tick > score.end_tick {
-                    break;
-                }
-                out.push((tick, meter));
-                continue;
-            }
-            // Due now (or overdue): take it without emitting a duplicate bar.
+    let mut meter = Meter { num: 4, den: 4 };
+    let mut changes = score.meters.iter().copied().peekable();
+    while tick < score.end_tick || out.is_empty() {
+        while let Some((_, new_meter)) = changes.next_if(|&(at, _)| at <= tick) {
             meter = new_meter;
-            next_change.next();
-            continue;
         }
+        out.push((tick, meter));
+
+        // A change can shorten this bar, but must never skip whole bars
+        // between here and a later change.
         let bar_ticks = (steps_per_bar(meter) * per16) as u64;
         let next = tick.saturating_add(bar_ticks.max(1));
-        if next > score.end_tick {
-            break;
-        }
-        tick = next;
-        out.push((tick, meter));
+        tick = changes.peek().map_or(next, |&(at, _)| next.min(at));
     }
     out
 }
@@ -192,7 +170,8 @@ fn part_stats(ch: &ChannelParse, channel: u8, bars: &[(u64, Meter)], score: &Sco
     let last_bar = ch
         .notes
         .iter()
-        .map(|n| bar_of(bars, n.off))
+        // A note ending on a bar line belongs to the preceding bar.
+        .map(|n| bar_of(bars, n.off.saturating_sub(1).max(n.on)))
         .max()
         .unwrap_or(0);
 
@@ -627,6 +606,56 @@ mod tests {
         assert_eq!(steps_per_bar(Meter { num: 7, den: 8 }), 14.0);
         assert_eq!(steps_per_bar(Meter { num: 5, den: 4 }), 20.0);
         assert_eq!(steps_per_bar(Meter { num: 4, den: 4 }), 16.0);
+    }
+
+    #[test]
+    fn end_tick_is_exclusive_but_a_partial_last_bar_counts() {
+        for (end, count) in [(383, 1), (384, 1), (385, 2), (768, 2), (769, 3)] {
+            let mut body = Vec::new();
+            let mut t = 0;
+            note(&mut body, &mut t, 0, end, 0, 60);
+            eot(&mut body);
+            let score = score_file(&smf(0, 96, &[&body])).unwrap();
+            assert_eq!(bar_starts(&score).len(), count, "end tick {end}");
+            assert_eq!(score.parts[0].stats.last_bar as usize, count - 1);
+        }
+    }
+
+    #[test]
+    fn a_later_part_does_not_extend_a_note_ending_on_a_bar_line() {
+        let mut body = Vec::new();
+        let mut t = 0;
+        note(&mut body, &mut t, 0, 384, 0, 60);
+        note(&mut body, &mut t, 384, 408, 1, 64);
+        eot(&mut body);
+        let score = score_file(&smf(0, 96, &[&body])).unwrap();
+        assert_eq!(score.parts[0].stats.last_bar, 0);
+        assert_eq!(score.parts[1].stats.first_bar, 1);
+    }
+
+    #[test]
+    fn meter_changes_preserve_intervening_bars_and_exclude_the_end_marker() {
+        let mut body = Vec::new();
+        let mut t = 0;
+        note(&mut body, &mut t, 0, 24, 0, 60);
+        eot(&mut body);
+        let mut score = score_file(&smf(0, 96, &[&body])).unwrap();
+        let common = Meter { num: 4, den: 4 };
+        let waltz = Meter { num: 3, den: 4 };
+        score.meters = vec![(0, common), (960, waltz), (1536, common)];
+        score.end_tick = 1536;
+        assert_eq!(
+            bar_starts(&score),
+            [
+                (0, common),
+                (384, common),
+                (768, common),
+                (960, waltz),
+                (1248, waltz)
+            ]
+        );
+        score.end_tick += 1;
+        assert_eq!(bar_starts(&score).last(), Some(&(1536, common)));
     }
 
     /// A meter change mid-file always starts a new bar. (§3.3)

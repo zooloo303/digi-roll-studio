@@ -58,10 +58,14 @@ struct Review {
 }
 
 fn coverage(c: Coverage) -> String {
-    format!(
+    let mut summary = format!(
         "{} events · {} main notes · {} child notes · {} lock trigs · {} source only · {} outside loop",
         c.total(), c.pitched, c.children, c.locks, c.retained_only, c.outside_loop
-    )
+    );
+    if c.fills + c.conditions > 0 {
+        summary.push_str(&format!(" · {} FILL · {} COND", c.fills, c.conditions));
+    }
+    summary
 }
 
 fn label(id: u32) -> String {
@@ -124,16 +128,35 @@ impl Review {
             return;
         };
         let mut free = free_slots(device);
+        // Reserve exact matches first. An occupied A01 must not push A02
+        // and every subsequent pattern one slot away from the saved layout.
+        let mut displaced = Vec::new();
         for row in self.preview.patterns().values().filter(|r| r.eligible) {
-            if free.is_empty() {
-                break;
+            if let Some(index) = free.iter().position(|s| s.slot() == row.id as usize) {
+                self.slots.insert(row.id, free.remove(index));
+            } else {
+                displaced.push(row.id);
             }
-            let index = free
-                .iter()
-                .position(|s| s.slot() == row.id as usize)
-                .unwrap_or(0);
-            self.slots.insert(row.id, free.remove(index));
         }
+        self.slots.extend(displaced.into_iter().zip(free));
+    }
+
+    fn saved_pattern_notice(&self, session: &Session) -> Option<String> {
+        let source = self.preview.saved_pattern_id()?;
+        let current = session.slot_in_scene(session.current_scene, self.target?)?;
+        let name = label(source);
+        Some(match self.slots.get(&source) {
+            Some(dest) if *dest == current => format!(
+                "Tonverk saved on {name} → current scene slot {}.",
+                dest.label()
+            ),
+            Some(dest) => format!(
+                "Tonverk saved on {name} → DRS {}. The current scene stays on {}.",
+                dest.label(),
+                current.label()
+            ),
+            None => format!("Tonverk saved on {name}. This pattern is skipped."),
+        })
     }
 
     fn patterns_ui(&mut self, ui: &mut Ui, session: &Session) {
@@ -228,6 +251,9 @@ impl Review {
             egui::ScrollArea::vertical()
                 .max_height((screen.height() - 380.0).clamp(95.0, 480.0))
                 .show(ui, |ui| self.patterns_ui(ui, session));
+            if let Some(notice) = self.saved_pattern_notice(session) {
+                ui.strong(notice);
+            }
             ui.label("Only untouched slots are offered. Scenes, routing and tempo stay unchanged. Use the scene slot picker to view a pattern.");
             ui.small("Format 3 saves all source records including skipped patterns and paths. Audio files are not loaded or checked. DRS sends child trigger notes on the parent channel. Prepare a matching kit and avoid playing the same hardware pattern. Native automation and sound recall are unavailable.");
             let ready = self.ready(session, idle);
@@ -406,9 +432,13 @@ impl ImportPanel {
                 .map(PatternRef::label)
                 .collect::<Vec<_>>()
                 .join(", ");
-            let message = format!(
+            let mut message = format!(
                 "Imported Tonverk patterns into {slots}. Undo restores the previous slots."
             );
+            if let Some(notice) = review.saved_pattern_notice(session) {
+                message.push(' ');
+                message.push_str(&notice);
+            }
             super::console::post(ui.ctx(), &message);
             self.message = Some(message);
         }
@@ -423,6 +453,55 @@ impl ImportPanel {
 mod tests {
     use super::*;
     use digi_core::{Content, Device, History};
+
+    #[test]
+    fn saved_pattern_follows_the_destination_without_switching_scenes() {
+        use digi_protocol::tonverk_project::RawRecord;
+        let mut records: Vec<RawRecord> = serde_json::from_str(include_str!(
+            "../../../protocol/tests/fixtures/tonverk-os151-controlled/11-pattern-a03.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            Snapshot::from_records(records.clone())
+                .unwrap()
+                .saved_pattern_id(),
+            None
+        );
+        for (suffix, value_hex) in [
+            ("tag", "4d6173746572547261636b5632"),
+            ("data/pattern_id", "0100"),
+        ] {
+            records.push(RawRecord {
+                key: format!("/project/data/master_track/{suffix}"),
+                value_hex: value_hex.into(),
+            });
+        }
+        let mut session = Session::default();
+        let id = session.add_device(Device::new("Offline", &TONVERK, 4));
+        let mut review = Review {
+            preview: Preview::new("Copy", Arc::new(Snapshot::from_records(records).unwrap()))
+                .unwrap(),
+            source: "Copy".into(),
+            target: None,
+            slots: BTreeMap::new(),
+            error: None,
+        };
+        review.assign(&session, id);
+        assert_eq!(
+            review.saved_pattern_notice(&session).unwrap(),
+            "Tonverk saved on A02 → DRS A02. The current scene stays on A01."
+        );
+        review.slots.insert(1, PatternRef::from_slot(3));
+        assert!(review
+            .saved_pattern_notice(&session)
+            .unwrap()
+            .contains("A02 → DRS A04"));
+        review.slots.remove(&1);
+        assert!(review
+            .saved_pattern_notice(&session)
+            .unwrap()
+            .contains("skipped"));
+    }
 
     #[test]
     fn preview_requires_idle_and_apply_is_one_edit() {
@@ -447,6 +526,9 @@ mod tests {
         assert!(review.ready(&session, false).is_err());
         assert_eq!(review.slots.len(), 3);
         assert!(review.slots.values().all(|s| s.slot() != 0));
+        assert_eq!(review.slots[&0].slot(), 3);
+        assert_eq!(review.slots[&1].slot(), 1);
+        assert_eq!(review.slots[&2].slot(), 2);
         let ctx = egui::Context::default();
         let mut panel = ImportPanel {
             review: Some(review),

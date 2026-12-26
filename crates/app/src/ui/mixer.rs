@@ -148,7 +148,7 @@ impl MixerIo for ElektronDevice {
     }
 }
 
-pub fn read_mixer(device: &mut impl MixerIo, job: &ReadJob) -> Result<MixerSnapshot, String> {
+fn mixer_identity(device: &mut impl MixerIo, job: &ReadJob) -> Result<(u8, String), String> {
     let identity = device.identify()?;
     if identity.slug != job.slug {
         return Err(format!(
@@ -159,9 +159,14 @@ pub fn read_mixer(device: &mut impl MixerIo, job: &ReadJob) -> Result<MixerSnaps
     let family = identity
         .family
         .ok_or("The box did not identify its protocol.")?;
+    Ok((family, identity.version))
+}
+
+pub fn read_mixer(device: &mut impl MixerIo, job: &ReadJob) -> Result<MixerSnapshot, String> {
     if job.kind == "A4" {
-        return read_a4_mixer(device, family, identity.version);
+        return read_a4_mixer(device, job).map_err(String::from);
     }
+    let (family, version) = mixer_identity(device, job)?;
     let settings = device.project_settings(family);
     let global = settings
         .as_ref()
@@ -237,7 +242,7 @@ pub fn read_mixer(device: &mut impl MixerIo, job: &ReadJob) -> Result<MixerSnaps
     }
     Ok(MixerSnapshot {
         slot,
-        version: identity.version,
+        version,
         tracks,
         warnings,
         a4: None,
@@ -249,17 +254,58 @@ pub fn read_mixer(device: &mut impl MixerIo, job: &ReadJob) -> Result<MixerSnaps
     })
 }
 
-fn read_a4_mixer(
+enum A4ReadError {
+    Unstable(&'static str),
+    Failed(String),
+}
+
+impl From<String> for A4ReadError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl From<A4ReadError> for String {
+    fn from(error: A4ReadError) -> Self {
+        match error {
+            A4ReadError::Unstable(part) => format!("The A4 {part} changed during the read."),
+            A4ReadError::Failed(message) => message,
+        }
+    }
+}
+
+/// A CC can take effect between the two samples of a working object. Only
+/// after sending, allow one fresh, independently bracketed A4 read. The
+/// caller still verifies the full result against the original preflight.
+pub(super) fn read_after_edit(
     io: &mut impl MixerIo,
-    family: u8,
-    version: String,
+    job: &ReadJob,
+    before: &MixerSnapshot,
+    cancelled: &AtomicBool,
 ) -> Result<MixerSnapshot, String> {
+    if job.kind == "A4" {
+        match read_a4_mixer(io, job) {
+            Err(A4ReadError::Unstable(_)) => {}
+            Ok(snapshot) if &snapshot == before => {}
+            result => return result.map_err(String::from),
+        }
+        if cancelled.load(Ordering::SeqCst) {
+            return Err("Verification cancelled.".into());
+        }
+    }
+    read_mixer(io, job)
+}
+
+fn read_a4_mixer(io: &mut impl MixerIo, job: &ReadJob) -> Result<MixerSnapshot, A4ReadError> {
     use digi_protocol::{a4_kit, a4_pattern};
+    let (family, version) = mixer_identity(io, job)?;
     let settings = io.working(family, DUMP_A4_SETTINGS_WORKING_REQUEST)?;
     let mute_mask = a4_track_mute_mask(&settings.1);
     let pattern = io.working(family, a4_pattern::DUMP_A4_PATTERN_WORKING_REQUEST)?;
     if pattern.0 >= 128 || pattern.1.len() != a4_pattern::PAYLOAD_LEN {
-        return Err("Unknown A4 working pattern shape or slot.".into());
+        return Err(A4ReadError::Failed(
+            "Unknown A4 working pattern shape or slot.".into(),
+        ));
     }
     let kit = io.working(family, a4_kit::DUMP_A4_KIT_WORKING_REQUEST)?;
     let names = a4_kit::read_kit(kit.0, &kit.1)?;
@@ -280,15 +326,28 @@ fn read_a4_mixer(
     let after_kit = io.working(family, a4_kit::DUMP_A4_KIT_WORKING_REQUEST)?;
     let after_pattern = io.working(family, a4_pattern::DUMP_A4_PATTERN_WORKING_REQUEST)?;
     let after_settings = io.working(family, DUMP_A4_SETTINGS_WORKING_REQUEST)?;
-    if kit != after_kit
-        || pattern != after_pattern
-        || settings.0 != after_settings.0
-        || mute_mask != a4_track_mute_mask(&after_settings.1)
+    if kit.0 != after_kit.0 || pattern.0 != after_pattern.0 || settings.0 != after_settings.0 {
+        return Err(A4ReadError::Failed(
+            "The A4 slot changed during the read.".into(),
+        ));
+    }
+    let after_mask = a4_track_mute_mask(&after_settings.1);
+    if kit.1.len() != after_kit.1.len()
+        || pattern.1.len() != after_pattern.1.len()
+        || mute_mask.is_some() != after_mask.is_some()
     {
-        return Err(
-            "The pattern, kit or track mutes changed during the read. Keep the box steady and read again."
-                .into(),
-        );
+        return Err(A4ReadError::Failed(
+            "The A4 reply layout changed during the read.".into(),
+        ));
+    }
+    if kit.1 != after_kit.1 {
+        return Err(A4ReadError::Unstable("kit"));
+    }
+    if pattern.1 != after_pattern.1 {
+        return Err(A4ReadError::Unstable("pattern"));
+    }
+    if mute_mask != after_mask {
+        return Err(A4ReadError::Unstable("track mute state"));
     }
     let mut warnings = vec!["FX/CV mixer controls are not supported.".into()];
     if mute_mask.is_none() {
@@ -2012,6 +2071,7 @@ mod tests {
         assert_eq!(serde_json::to_value(&session).unwrap(), before);
     }
     struct A4Fake {
+        kit_replies: std::collections::VecDeque<Vec<u8>>,
         mute_change_during_read: bool,
         tempo_drift: bool,
         settings: Vec<u8>,
@@ -2035,6 +2095,7 @@ mod tests {
                     .payload
             };
             Self {
+                kit_replies: Default::default(),
                 mute_change_during_read: false,
                 tempo_drift: false,
                 settings: include_bytes!(
@@ -2090,7 +2151,12 @@ mod tests {
                     }
                     Ok((0, settings))
                 }
-                0x68 => Ok((self.kit_slot, self.kit.clone())),
+                0x68 => Ok((
+                    self.kit_slot,
+                    self.kit_replies
+                        .pop_front()
+                        .unwrap_or_else(|| self.kit.clone()),
+                )),
                 0x6a => Ok((
                     if self.change_during_read && self.calls.len() > 2 {
                         16
@@ -2168,6 +2234,120 @@ mod tests {
             .unwrap_err()
             .contains("changed during"));
     }
+    #[test]
+    fn a4_pan_accepts_a_settled_read_without_resending_the_edit() {
+        let (_, job, _, _) = desk(&digi_core::device::A4);
+        for late_replies in [1, 2] {
+            let mut io = A4Fake::new();
+            let before = read_mixer(&mut io, &job).unwrap();
+            io.calls.clear();
+            // The first two kits are the preflight. After CC10, the old
+            // value persists for one reply (split read) or the whole pair.
+            for _ in 0..2 + late_replies {
+                io.kit_replies.push_back(io.kit.clone());
+            }
+            let after = mixer_control::apply_edit(
+                &mut io,
+                &job,
+                &before,
+                &a4_routing(),
+                MixerEdit {
+                    track: 0,
+                    field: MixerField::Pan,
+                    value: 80,
+                },
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            assert_eq!(after.tracks[0].pan, Some(80));
+            assert_eq!(io.sent, [[0xbb, 10, 80]]);
+            assert_eq!(io.calls, [0x6c, 0x6a, 0x68, 0x68, 0x6a, 0x6c].repeat(3));
+        }
+    }
+
+    #[test]
+    fn a4_split_preflight_blocks_the_cc_and_unstable_readback_is_bounded() {
+        let (_, job, _, _) = desk(&digi_core::device::A4);
+        let mut io = A4Fake::new();
+        let before = read_mixer(&mut io, &job).unwrap();
+        let edit = MixerEdit {
+            track: 0,
+            field: MixerField::Pan,
+            value: 80,
+        };
+        let apply = |io: &mut A4Fake| {
+            mixer_control::apply_edit(
+                io,
+                &job,
+                &before,
+                &a4_routing(),
+                edit,
+                &AtomicBool::new(false),
+            )
+        };
+        let old = io.kit.clone();
+        let mut new = old.clone();
+        new[156] = 80;
+        io.calls.clear();
+        io.kit_replies.extend([old.clone(), new.clone()]);
+        assert!(apply(&mut io).unwrap_err().contains("kit changed during"));
+        assert!(io.sent.is_empty());
+        assert_eq!(io.calls.len(), 6);
+
+        io.calls.clear();
+        io.kit_replies
+            .extend([old.clone(), old.clone(), old.clone(), new, old]);
+        let err = apply(&mut io).unwrap_err();
+        assert!(err.contains("Change sent once") && err.contains("kit changed during"));
+        assert_eq!(io.sent, [[0xbb, 10, 80]]);
+        assert_eq!(io.calls.len(), 18);
+    }
+
+    #[test]
+    fn a4_verification_stops_on_cancellation_or_a_slot_change() {
+        let (_, job, _, _) = desk(&digi_core::device::A4);
+        let mut io = A4Fake::new();
+        let before = read_mixer(&mut io, &job).unwrap();
+        io.calls.clear();
+        let err = read_after_edit(&mut io, &job, &before, &AtomicBool::new(true)).unwrap_err();
+        assert!(err.contains("cancelled"));
+        assert_eq!(io.calls.len(), 6);
+
+        io.calls.clear();
+        io.change_during_read = true;
+        let err = read_after_edit(&mut io, &job, &before, &AtomicBool::new(false)).unwrap_err();
+        assert!(err.contains("slot changed"));
+        assert_eq!(io.calls.len(), 6);
+        assert!(io.sent.is_empty());
+    }
+
+    #[test]
+    fn a4_fresh_read_still_rejects_an_unrelated_kit_change() {
+        let (_, job, _, _) = desk(&digi_core::device::A4);
+        let mut io = A4Fake::new();
+        let before = read_mixer(&mut io, &job).unwrap();
+        io.calls.clear();
+        io.kit_replies
+            .extend([io.kit.clone(), io.kit.clone(), io.kit.clone()]);
+        io.unrelated = true;
+        let err = mixer_control::apply_edit(
+            &mut io,
+            &job,
+            &before,
+            &a4_routing(),
+            MixerEdit {
+                track: 0,
+                field: MixerField::Level,
+                value: 60,
+            },
+            &AtomicBool::new(false),
+        )
+        .unwrap_err();
+        assert!(err.contains("did not match"));
+        assert_eq!(io.sent, [[0xbb, 95, 60]]);
+        assert_eq!(io.calls.len(), 18);
+    }
+
     #[test]
     fn a4_controls_use_dedicated_channels_and_restore_the_full_baseline() {
         let (_, job, _, _) = desk(&digi_core::device::A4);

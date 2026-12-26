@@ -20,7 +20,7 @@ use digi_core::project::Project;
 use digi_core::session::PatternRef;
 use digi_core::{two_box_session, Session};
 use digi_roll_studio::ui::session::{
-    export_backup, Chooser, CloseGuard, NewGuard, SessionPanel, Status,
+    export_backup, Chooser, CloseGuard, ReplaceGuard, SessionPanel, Status,
 };
 
 // ------------------------------------------------------------- the harness
@@ -284,6 +284,99 @@ fn a_save_that_cannot_be_written_says_so_and_stays_dirty() {
 
 // ------------------------------------------------------------- opening
 
+fn click_guard(panel: &mut SessionPanel, session: &mut Session, action: &str) -> bool {
+    let ctx = egui::Context::default();
+    let mut reloaded = false;
+    let mut frame = |events| {
+        let mut output = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+            reloaded |= panel.ui(ui, session, &[], &[]).reloaded;
+        });
+        output.textures_delta.clear();
+        output
+    };
+    frame(vec![]);
+    let output = frame(vec![]);
+    let pos = output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(t) if t.galley.text() == action => Some(t.pos + t.galley.size() / 2.),
+        _ => None,
+    }).unwrap_or_else(|| panic!("missing guard action {action}"));
+    for pressed in [true, false] {
+        frame(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+    }
+    reloaded
+}
+
+#[test]
+fn dirty_open_preserves_work_until_a_valid_replacement_is_confirmed() {
+    use digi_roll_studio::ui::recovery::Recovery;
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("recovery");
+    let next = dir.path().join("next.json");
+    let replacement = Session::default();
+    std::fs::write(&next, Project::new(replacement.clone()).to_json().unwrap()).unwrap();
+    let (panel, script) = panel();
+    let mut p = panel.with_recovery(Recovery::at(&store));
+    let mut s = seeded();
+    let before = s.clone();
+    p.mark_edited(true);
+    assert!(p.autosave_now(&s));
+    assert!(!p.open(&mut s, &[], &[]));
+    assert_eq!(p.guard_replace(), ReplaceGuard::Open);
+    assert!(!p.allow_close());
+    assert!(!p.request_new(&mut s));
+    assert!(!click_guard(&mut p, &mut s, "Keep working"));
+    assert!(script.borrow().calls.is_empty());
+    assert_eq!(p.guard_replace(), ReplaceGuard::Idle);
+
+    script.borrow_mut().open_answers = vec![None, Some(dir.path().join("missing")), Some(next)];
+    for _ in 0..2 {
+        assert!(!p.open(&mut s, &[], &[]));
+        assert!(!click_guard(&mut p, &mut s, "Discard and open…"));
+        assert_eq!(s, before);
+        assert!(p.is_dirty());
+        assert!(Recovery::at(&store).find().unwrap().is_ok());
+    }
+    assert!(!p.open(&mut s, &[], &[]));
+    assert!(click_guard(&mut p, &mut s, "Discard and open…"));
+    assert_eq!(s, replacement);
+    assert!(!p.is_dirty());
+    assert!(Recovery::at(&store).find().is_none());
+}
+
+#[test]
+fn save_and_open_requires_a_successful_save_before_showing_the_open_picker() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = dir.path().join("saved.json");
+    let next = dir.path().join("next.json");
+    std::fs::write(&next, Project::new(Session::default()).to_json().unwrap()).unwrap();
+    let (mut p, script) = panel();
+    script.borrow_mut().save_answers = vec![None, Some(dir.path().to_owned()), Some(saved.clone())];
+    script.borrow_mut().open_answers.push(Some(next));
+    let mut s = seeded();
+    let before = s.clone();
+    p.mark_edited(true);
+    assert!(!p.open(&mut s, &[], &[]));
+    for _ in 0..2 {
+        assert!(!click_guard(&mut p, &mut s, "Save and open…"));
+        assert_eq!(p.guard_replace(), ReplaceGuard::Open);
+        assert_eq!(s, before);
+        assert!(p.is_dirty());
+    }
+    assert!(click_guard(&mut p, &mut s, "Save and open…"));
+    assert_eq!(script.borrow().calls, ["save", "save", "save", "open"]);
+    assert_eq!(Project::from_json(&std::fs::read_to_string(saved).unwrap()).unwrap().session, before);
+    assert_eq!(s, Session::default());
+    assert!(!p.is_dirty());
+}
+
 #[test]
 fn opening_a_session_does_not_mark_it_as_unsaved_work() {
     let dir = tmp_dir("openclean");
@@ -292,8 +385,6 @@ fn opening_a_session_does_not_mark_it_as_unsaved_work() {
 
     let (mut p, script) = panel();
     script.borrow_mut().open_answers.push(Some(path));
-    p.mark_edited(true);
-
     let mut s = two_box_session();
     assert!(p.open(&mut s, &[], &[]));
     assert!(!p.is_dirty(), "a session straight off disk is not unsaved work");
@@ -479,7 +570,7 @@ fn new_on_a_clean_session_replaces_it_immediately_and_reports_it() {
 
     assert!(p.request_new(&mut session), "a clean session needs no guard");
     assert_is_fresh_empty_session(&session);
-    assert_eq!(p.guard_new(), NewGuard::Idle);
+    assert_eq!(p.guard_replace(), ReplaceGuard::Idle);
     assert_eq!(p.status(), Some(&Status::New));
 }
 
@@ -491,7 +582,7 @@ fn new_on_a_dirty_session_waits_for_the_guard_to_be_answered() {
     let before = session.clone();
 
     assert!(!p.request_new(&mut session), "dirty work must be asked about first");
-    assert_eq!(p.guard_new(), NewGuard::Asking);
+    assert_eq!(p.guard_replace(), ReplaceGuard::New);
     assert_eq!(session, before, "nothing changes until the guard is answered");
     assert!(p.is_dirty(), "and the dirty flag itself must not move either");
 }
@@ -508,12 +599,12 @@ fn keeping_working_on_new_leaves_the_session_the_path_and_the_dirty_flag_untouch
     let path_before = p.path().map(|p| p.to_path_buf());
 
     assert!(!p.request_new(&mut session));
-    p.cancel_new();
+    p.cancel_replace();
 
     assert_eq!(session, before, "Keep working must not touch the session");
     assert_eq!(p.path().map(|p| p.to_path_buf()), path_before, "nor the adopted path");
     assert!(p.is_dirty(), "nor the dirty flag — nothing was saved or discarded");
-    assert_eq!(p.guard_new(), NewGuard::Idle);
+    assert_eq!(p.guard_replace(), ReplaceGuard::Idle);
 }
 
 #[test]
@@ -529,7 +620,7 @@ fn discarding_on_new_replaces_the_session_and_resets_the_panel() {
     assert_eq!(p.path(), None);
     assert!(!p.is_dirty());
     assert!(p.lost_ports().is_empty());
-    assert_eq!(p.guard_new(), NewGuard::Idle);
+    assert_eq!(p.guard_replace(), ReplaceGuard::Idle);
 }
 
 #[test]
@@ -542,7 +633,7 @@ fn saving_then_new_writes_first_and_only_then_replaces_the_session() {
     p.mark_edited(true);
 
     assert!(!p.request_new(&mut session));
-    assert_eq!(p.guard_new(), NewGuard::Asking);
+    assert_eq!(p.guard_replace(), ReplaceGuard::New);
 
     // The Save exit: save, and only replace the session if the save actually
     // reached the disk (mirrors the close guard's "Save and close").
@@ -552,7 +643,7 @@ fn saving_then_new_writes_first_and_only_then_replaces_the_session() {
 
     assert_is_fresh_empty_session(&session);
     assert!(!p.is_dirty());
-    assert_eq!(p.guard_new(), NewGuard::Idle);
+    assert_eq!(p.guard_replace(), ReplaceGuard::Idle);
 }
 
 #[test]
@@ -619,7 +710,7 @@ fn new_clears_a_stale_lost_ports_warning_from_whatever_was_open_before_it() {
 }
 
 // The two guards must not be able to stack a second modal over the one
-// already asking about the identical unsaved work — see `NewGuard`'s header
+// already asking about the identical unsaved work — see `ReplaceGuard`'s header
 // comment in `ui::session` for the reasoning. Both directions are tested
 // because each is a separate `if` in a different method.
 
@@ -629,7 +720,7 @@ fn a_close_request_does_not_open_its_own_modal_while_the_new_guard_is_up() {
     p.mark_edited(true);
     let mut session = seeded();
     assert!(!p.request_new(&mut session));
-    assert_eq!(p.guard_new(), NewGuard::Asking);
+    assert_eq!(p.guard_replace(), ReplaceGuard::New);
 
     assert!(!p.allow_close(), "still unsaved, so the close itself must be refused");
     assert_eq!(
@@ -637,7 +728,7 @@ fn a_close_request_does_not_open_its_own_modal_while_the_new_guard_is_up() {
         CloseGuard::Idle,
         "but the close guard must not raise its own modal over the New one"
     );
-    assert_eq!(p.guard_new(), NewGuard::Asking, "the New question must still be the one showing");
+    assert_eq!(p.guard_replace(), ReplaceGuard::New, "the New question must still be the one showing");
 }
 
 #[test]
@@ -650,7 +741,7 @@ fn a_new_request_is_refused_rather_than_stacking_while_the_close_guard_is_up() {
     let mut session = seeded();
     let before = session.clone();
     assert!(!p.request_new(&mut session), "the close guard already has the floor");
-    assert_eq!(p.guard_new(), NewGuard::Idle, "New must not raise its own modal on top");
+    assert_eq!(p.guard_replace(), ReplaceGuard::Idle, "New must not raise its own modal on top");
     assert_eq!(session, before, "and nothing about the session may change either");
 }
 

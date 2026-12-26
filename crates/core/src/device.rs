@@ -237,6 +237,10 @@ pub struct DeviceModel {
     /// How a +Drive preset gets onto one of this box's tracks, and how many of
     /// its tracks have a sound.
     pub preset_load: PresetLoad,
+    /// Pattern positions in a project. Independent of the dump address
+    /// range: DT2, DN2 and Tonverk manuals §5 all specify eight banks of
+    /// sixteen, even though the transfer routes differ.
+    pub project_slots: usize,
     /// How many slots a dump request can name on this box — what the `from`
     /// picker of a fetch and the `to` picker of a send offer. The digis' wire
     /// index spans sixteen banks of sixteen; the A4's spans eight
@@ -346,6 +350,7 @@ pub static DT2: DeviceModel = DeviceModel {
     sysex: Some(dt2_spec),
     pattern_route: PatternRoute::Request,
     preset_load: PresetLoad::KitTrackSound { slots: 16 },
+    project_slots: 128,
     wire_slots: 256,
 };
 
@@ -361,6 +366,7 @@ pub static DN2: DeviceModel = DeviceModel {
     sysex: Some(dn2_spec),
     pattern_route: PatternRoute::Request,
     preset_load: PresetLoad::KitTrackSound { slots: 16 },
+    project_slots: 128,
     wire_slots: 256,
 };
 
@@ -402,6 +408,7 @@ pub static A4: DeviceModel = DeviceModel {
     // do not. `protocol::a4_kit::NUM_SOUNDS` is the same number where the
     // offsets are.
     preset_load: PresetLoad::WorkingKitSplice { slots: 4 },
+    project_slots: 128,
     wire_slots: 128,
 };
 
@@ -442,6 +449,7 @@ pub static SYNTAKT: DeviceModel = DeviceModel {
     sysex: None,
     pattern_route: PatternRoute::RequestSyntakt,
     preset_load: PresetLoad::None,
+    project_slots: 128,
     wire_slots: 128,
 };
 
@@ -465,6 +473,7 @@ pub static TONVERK: DeviceModel = DeviceModel {
     sysex: None,
     pattern_route: PatternRoute::LiveOnly,
     preset_load: PresetLoad::None,
+    project_slots: 128,
     wire_slots: 0,
 };
 
@@ -594,19 +603,29 @@ pub struct Device {
 }
 
 impl Device {
+    pub(crate) fn blank_slot(model: &DeviceModel, index: usize) -> Arc<Pattern> {
+        let mut pattern = Pattern::for_model(model);
+        pattern.name = crate::session::PatternRef::from_slot(index).label();
+        Arc::new(pattern)
+    }
+
+    /// Existing slots with no edits, including routing, timing and the slot name.
+    /// Reuse one model template when the import preview scans a whole project.
+    pub(crate) fn untouched_slots(&self) -> impl Iterator<Item = usize> + '_ {
+        let mut empty = Pattern::for_model(self.model);
+        self.patterns.iter().enumerate().filter_map(move |(index, pattern)| {
+            empty.name = crate::session::PatternRef::from_slot(index).label();
+            (**pattern == empty).then_some(index)
+        })
+    }
+
     /// `slots` patterns, each already the right shape for the model.
     pub fn new(name: impl Into<String>, model: &'static DeviceModel, slots: usize) -> Self {
         Self {
             id: DeviceId::next(),
             name: name.into(),
             model,
-            patterns: (0..slots)
-                .map(|i| {
-                    let mut p = Pattern::for_model(model);
-                    p.name = slot_label(i / 16, (i % 16) as u8);
-                    Arc::new(p)
-                })
-                .collect(),
+            patterns: (0..slots).map(|i| Self::blank_slot(model, i)).collect(),
             io: DeviceIo {
                 // Connecting a Tonverk must not start its internal sequencer
                 // or compete with the studio's existing clock master.

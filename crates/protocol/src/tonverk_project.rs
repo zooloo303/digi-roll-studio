@@ -123,6 +123,26 @@ impl Snapshot {
         &self.records
     }
 
+    /// The master track selects the pattern that was active when saved.
+    /// A01 → A02 → A03 was observed in captures 04, 05 and 11. Structural
+    /// extracts can omit this record, so never default to the first pattern.
+    pub fn saved_pattern_id(&self) -> Option<u32> {
+        if self.records.get("/project/tag")?.as_slice() != b"ProjectV19"
+            || self
+                .records
+                .get("/project/data/master_track/tag")?
+                .as_slice()
+                != b"MasterTrackV2"
+        {
+            return None;
+        }
+        let bytes = self
+            .records
+            .get("/project/data/master_track/data/pattern_id")?;
+        let id = u16::from_le_bytes(bytes.as_slice().try_into().ok()?);
+        (id < 128).then_some(u32::from(id))
+    }
+
     /// Export the exact keys/value bytes, including unknown versions and fields.
     /// JSON whitespace, ordering and hex-letter case are not source semantics.
     pub fn to_json(&self) -> Result<String, String> {
@@ -197,6 +217,7 @@ impl Snapshot {
                         physical_index: track,
                         sequence_candidate: candidate,
                         speed_candidate: track_data.map(|(_, speed)| speed),
+                        mute_on_import: track_data.is_some() && value.is_some_and(|v| v[4] == 1),
                     });
                 }
             }
@@ -379,6 +400,7 @@ impl Snapshot {
             default_note: None,
             event_modifier_ids: Vec::new(),
             group_modifier_ids: Vec::new(),
+            group_conditions: BTreeMap::new(),
             group_pan_candidates: Vec::new(),
             group_note_candidates: Vec::new(),
             default_velocity_raw: None,
@@ -425,6 +447,9 @@ impl Snapshot {
             let Some(data) = self.records.get(&key) else {
                 continue;
             };
+            if let Some(condition) = trig_condition(data) {
+                seq.group_conditions.insert(group, condition);
+            }
             if let Some(raw_value) = single_pan_lock(data) {
                 seq.group_pan_candidates
                     .push(GroupPanCandidate { group, raw_value });
@@ -456,20 +481,21 @@ impl Snapshot {
                     None
                 }
             };
+            let modifier = self
+                .records
+                .get(&format!("{p}/data/event_modifiers/{eid:010}"));
             let modifier_pitch_candidate = match candidate.as_ref().map(|c| &c.shape) {
                 Some(EventShape::NoteCandidate {
                     explicit_pitch: None,
                     ..
-                }) => self
-                    .records
-                    .get(&format!("{p}/data/event_modifiers/{eid:010}"))
-                    .and_then(|data| event_modifier_pitch(data)),
+                }) => modifier.and_then(|data| event_modifier_pitch(data)),
                 _ => None,
             };
             seq.events.push(EventInfo {
                 id: eid,
                 candidate,
                 modifier_pitch_candidate,
+                condition: modifier.and_then(|data| trig_condition(data)),
             });
         }
         let events: BTreeMap<_, _> = seq.events.iter().map(|e| (e.id, e)).collect();
@@ -566,6 +592,9 @@ pub struct PatternTrackInfo {
     pub sequence_candidate: Option<u16>,
     /// Per-track playback rate. Stored note positions remain in source ticks.
     pub speed_candidate: Option<f32>,
+    /// A flagged track can still reference a complete sequence. Until its
+    /// playback settings are verified, expose its notes with output muted.
+    pub mute_on_import: bool,
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct KitInfo {
@@ -602,6 +631,8 @@ pub struct SequenceInfo {
     /// Keys only. Presence does not imply a pitch override or an active lock.
     pub event_modifier_ids: Vec<u32>,
     pub group_modifier_ids: Vec<u32>,
+    /// Pitched trigs refer to these by stored group ID, independent of timing.
+    pub group_conditions: BTreeMap<u32, TrigCondition>,
     pub group_pan_candidates: Vec<GroupPanCandidate>,
     pub group_note_candidates: Vec<GroupNoteCandidate>,
     pub default_velocity_raw: Option<u8>,
@@ -631,6 +662,19 @@ pub struct EventInfo {
     /// Observed on Chirp notes with absent explicit pitch. This never
     /// resolves conflicting sources or turns a lock-only event into a note.
     pub modifier_pitch_candidate: Option<u8>,
+    /// Applies only to this event, even when siblings share the same tick.
+    pub condition: Option<TrigCondition>,
+}
+
+/// Positive logic conditions require a true result, inverted ones require false.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrigCondition {
+    Fill(bool),
+    Previous(bool),
+    Neighbour(bool),
+    First(bool),
+    Ratio { a: u8, b: u8, inverted: bool },
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EventCandidate {
@@ -756,6 +800,96 @@ fn compact_tick(data: &[u8]) -> Result<Vec<u32>, &'static str> {
     Ok(ids)
 }
 
+// ProjectV19 / SequenceV3. DRS-COND and DRS-COND-2 steps 2–14 establish
+// the discriminants. All simple variants end in an inversion flag. FILL
+// uses a serialized Lsb0 field instead, with two observed values.
+fn condition_fields(data: &[u8]) -> Option<(TrigCondition, &[u8])> {
+    let rest = data.strip_prefix(&[2, 0, 1])?;
+    let (condition, tail) = match rest {
+        [0, a, b, inverted @ 0..=1, 0, 0, tail @ ..]
+            if (2..=8).contains(b) && (1..=*b).contains(a) =>
+        {
+            (
+                TrigCondition::Ratio {
+                    a: *a,
+                    b: *b,
+                    inverted: *inverted == 1,
+                },
+                tail,
+            )
+        }
+        [1, inverted @ 0..=1, 0, 0, tail @ ..] => (TrigCondition::First(*inverted == 0), tail),
+        [2, rest @ ..] => {
+            let bits = rest.strip_prefix(b"\x13bitvec::order::Lsb0\x20\x00\x20")?;
+            let (mask, tail) = bits.split_first_chunk::<4>()?;
+            let active = match u32::from_le_bytes(*mask) {
+                0x0001 => true,
+                0x0101 => false,
+                _ => return None,
+            };
+            (TrigCondition::Fill(active), tail)
+        }
+        [3, inverted @ 0..=1, 0, 0, tail @ ..] => (TrigCondition::Neighbour(*inverted == 0), tail),
+        [4, inverted @ 0..=1, 0, 0, tail @ ..] => (TrigCondition::Previous(*inverted == 0), tail),
+        _ => return None,
+    };
+    Some((condition, tail))
+}
+
+fn modifier_fields(data: &[u8]) -> Option<&[u8]> {
+    data.strip_prefix(&[2, 0, 0, 0, 0])
+        .or_else(|| condition_fields(data).map(|(_, rest)| rest))
+}
+
+fn trig_condition(data: &[u8]) -> Option<TrigCondition> {
+    let (condition, fields) = condition_fields(data)?;
+    // Trig length, child pitch and velocity can coexist with a condition.
+    // Validate the optional scalar fields using the same layout as the
+    // existing note decoder, including the seven unused option tags.
+    let (duration, fields) = modifier_scalar(fields)?;
+    let (pitch, fields) = modifier_scalar(fields)?;
+    let (velocity, locks) = modifier_scalar(fields.strip_prefix(&[0; 7])?)?;
+    if duration.is_some_and(|d| d <= 0.0)
+        || pitch.is_some_and(|p| !(0.0..=127.0).contains(&p) || p.fract() != 0.)
+        || velocity.is_some_and(|v| !(0.0..=1.0).contains(&v))
+    {
+        return None;
+    }
+    validate_parameter_locks(locks)?;
+    Some(condition)
+}
+
+// Parameter locks follow the optional note fields. Consume the bounded
+// node/parameter lists without assigning meanings to the parameters. Never
+// let an embedded float, pitch or partial lock become a trig condition.
+fn validate_parameter_locks(data: &[u8]) -> Option<()> {
+    let mut c = Cursor { data, pos: 0 };
+    let nodes = c.uint().ok()?;
+    if nodes > 128 {
+        return None;
+    }
+    for _ in 0..nodes {
+        c.uint().ok()?;
+        let count = c.uint().ok()?;
+        if !(1..=1024).contains(&count) {
+            return None;
+        }
+        for _ in 0..count {
+            c.uint().ok()?;
+            let pitch = c.optional(Cursor::byte).ok()?;
+            if pitch.is_some_and(|p| p > 127) || c.byte().ok()? != 0 {
+                return None;
+            }
+            let value = f32::from_le_bytes(data.get(c.pos..c.pos + 4)?.try_into().ok()?);
+            if !value.is_finite() {
+                return None;
+            }
+            c.pos += 4;
+        }
+    }
+    c.finish().ok()
+}
+
 fn modifier_scalar(data: &[u8]) -> Option<(Option<f32>, &[u8])> {
     match data {
         [0, rest @ ..] => Some((None, rest)),
@@ -770,7 +904,7 @@ fn modifier_scalar(data: &[u8]) -> Option<(Option<f32>, &[u8])> {
 fn event_modifier_pitch(data: &[u8]) -> Option<u8> {
     // Only the three-scalar shape seen in A02 sequence 18. A different
     // modifier layout on a lock trig also contains a pitch-like float.
-    let rest = data.strip_prefix(&[2, 0, 0, 0, 0])?;
+    let rest = modifier_fields(data)?;
     let (Some(duration), rest) = modifier_scalar(rest)? else {
         return None;
     };
@@ -792,7 +926,7 @@ fn group_note_modifier(group: u32, data: &[u8]) -> Option<GroupNoteCandidate> {
     // 22→23 adds the optional duration before the existing velocity.
     // Accept only observed tags and require full consumption, including the
     // empty parameter list. No search for floats inside unknown payloads.
-    let rest = data.strip_prefix(&[2, 0, 0, 0, 0])?;
+    let rest = modifier_fields(data)?;
     let (duration_raw, rest) = modifier_scalar(rest)?;
     let rest = rest.strip_prefix(&[0; 8])?;
     let (velocity_raw, rest) = modifier_scalar(rest)?;
@@ -868,17 +1002,19 @@ fn compact_sample_path(data: &[u8]) -> Result<String, &'static str> {
 }
 
 fn compact_track(data: &[u8]) -> Option<(u16, f32)> {
-    // A deliberately narrow shape match, not a last-byte heuristic for arbitrary
-    // future records. The 32 mask bytes and observed flag at byte 61 can vary.
-    // That flag changed during Subtracks→Single Player; its meaning is unresolved.
+    // Same 66-byte layout in the flagged T2 and T4 records of a second
+    // ProjectV19 capture. The optional setting at byte 63 was 0 or 127.
+    // Constrain the observed pairs rather than accepting arbitrary suffixes.
     if data.len() != 66
         || data[..2] != [2, 1]
-        || data[3..5] != [1, 0]
+        || data[3] != 1
+        || !matches!((data[4], data[63]), (0, 0) | (1, 0 | 127))
         || data[5] != 19
         || &data[6..25] != b"bitvec::order::Lsb0"
         || data[25..29] != [8, 0, 128, 2]
         || data[61] > 1
-        || data[62..65] != [1, 0, 120]
+        || data[62] != 1
+        || data[64] != 120
         || data[65] >= 128
     {
         return None;

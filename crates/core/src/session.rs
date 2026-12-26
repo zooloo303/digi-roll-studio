@@ -26,6 +26,8 @@ pub struct PatternRef {
 }
 
 impl PatternRef {
+    pub const BANK_SIZE: usize = 16;
+
     pub fn new(bank: u8, index: u8) -> Self {
         Self { bank, index }
     }
@@ -33,13 +35,13 @@ impl PatternRef {
     /// Position in a device's flat `patterns` vec. Sixteen slots to a bank, as
     /// on the hardware.
     pub fn slot(&self) -> usize {
-        self.bank as usize * 16 + self.index as usize
+        self.bank as usize * Self::BANK_SIZE + self.index as usize
     }
 
     pub fn from_slot(slot: usize) -> Self {
         Self {
-            bank: (slot / 16) as u8,
-            index: (slot % 16) as u8,
+            bank: (slot / Self::BANK_SIZE) as u8,
+            index: (slot % Self::BANK_SIZE) as u8,
         }
     }
 

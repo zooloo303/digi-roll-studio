@@ -135,28 +135,14 @@ pub enum CloseGuard {
     Confirmed,
 }
 
-/// What the New guard is doing.
-///
-/// A **sibling** to [`CloseGuard`] rather than a third arm bolted onto it, and
-/// that is the whole of how the two stay out of each other's way: they are
-/// different fields, so answering one can never overwrite what the other
-/// remembers. There is no `Confirmed` arm here the way there is on
-/// `CloseGuard` — nothing outside this file retries a "New" request the way
-/// the OS retries a close, so once the modal resolves there is nothing left
-/// to remember.
-///
-/// The two can still both want the floor in the same frame — the OS can send
-/// a close request while this modal is up, or (in principle) the reverse —
-/// and [`SessionPanel::allow_close`] and [`SessionPanel::request_new`] each
-/// check the *other's* state before opening their own modal, so at most one
-/// of the two is ever `Asking` at once rather than stacking two questions
-/// about the same unsaved work.
+/// New and Open both replace the current session. Only one replacement
+/// or close question may be active at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum NewGuard {
+pub enum ReplaceGuard {
     #[default]
     Idle,
-    /// The modal is up and the New request has been held for now.
-    Asking,
+    New,
+    Open,
 }
 
 /// What one frame of the panel did, reported to the app shell.
@@ -187,9 +173,9 @@ pub struct SessionPanel {
     /// that silently stopped playing.
     lost_ports: Vec<String>,
     guard: CloseGuard,
-    /// The New button's own guard — see [`NewGuard`] for why this is a
+    /// The New and Open buttons' guard — see [`ReplaceGuard`] for why this is a
     /// separate field rather than a state shared with `guard`.
-    new_guard: NewGuard,
+    replace_guard: ReplaceGuard,
     /// Whether the `?` in the title bar has this panel's reference prose open —
     /// the "WHAT THIS IS NOT" and "PATTERNS" paragraphs that used to sit
     /// permanently in the body. Persisted on the struct rather than threaded
@@ -238,7 +224,7 @@ impl SessionPanel {
             status: None,
             lost_ports: Vec::new(),
             guard: CloseGuard::default(),
-            new_guard: NewGuard::default(),
+            replace_guard: ReplaceGuard::default(),
             reference_visible: false,
             recovery: None,
             cadence: Cadence::default(),
@@ -279,8 +265,8 @@ impl SessionPanel {
         self.guard
     }
 
-    pub fn guard_new(&self) -> NewGuard {
-        self.new_guard
+    pub fn guard_replace(&self) -> ReplaceGuard {
+        self.replace_guard
     }
 
     /// Fold this frame's edit flag in. Called once per frame from the shell with
@@ -322,7 +308,7 @@ impl SessionPanel {
     ///
     /// [`recovery::QUIET`]: super::recovery::QUIET
     pub fn autosave(&mut self, session: &Session) -> bool {
-        if !self.dirty || !self.cadence.due(std::time::Instant::now()) {
+        if self.offer.is_some() || !self.dirty || !self.cadence.due(std::time::Instant::now()) {
             return false;
         }
         self.autosave_now(session)
@@ -578,8 +564,24 @@ impl SessionPanel {
         }
     }
 
-    /// Ask for a file, then open it over `session`.
+    /// Guard unsaved work before asking for a file to open over `session`.
     pub fn open(
+        &mut self,
+        session: &mut Session,
+        available_in: &[PortRef],
+        available_out: &[PortRef],
+    ) -> bool {
+        if self.guard != CloseGuard::Idle || self.replace_guard != ReplaceGuard::Idle {
+            return false;
+        }
+        if self.dirty {
+            self.replace_guard = ReplaceGuard::Open;
+            return false;
+        }
+        self.choose_and_open(session, available_in, available_out)
+    }
+
+    fn choose_and_open(
         &mut self,
         session: &mut Session,
         available_in: &[PortRef],
@@ -644,6 +646,10 @@ impl SessionPanel {
     /// arm is what stops the guard asking again about a close the user has
     /// already agreed to.
     pub fn allow_close(&mut self) -> bool {
+        // Closing the launch prompt must leave the offer for next launch.
+        if self.offer.is_some() {
+            return true;
+        }
         match self.guard {
             CloseGuard::Confirmed => true,
             _ if !self.dirty => {
@@ -655,13 +661,13 @@ impl SessionPanel {
                 self.clear_recovery();
                 true
             }
-            // The New modal is already asking the identical question — "keep
+            // The replacement modal is already asking the identical question — "keep
             // this unsaved work or not?" — from a different button. Refusing
             // here without touching `self.guard` leaves that modal as the one
             // and only thing on screen; a close tried again after it resolves
             // re-enters this function fresh and asks properly if the work is
             // still unsaved.
-            _ if self.new_guard != NewGuard::Idle => false,
+            _ if self.replace_guard != ReplaceGuard::Idle => false,
             _ => {
                 self.guard = CloseGuard::Asking;
                 false
@@ -692,16 +698,16 @@ impl SessionPanel {
     /// way [`SessionPanel::open`]'s return value does.
     ///
     /// Refuses even to raise its own modal while the close guard already has
-    /// one up — see [`NewGuard`]'s header for why, and [`allow_close`] for the
+    /// one up — see [`ReplaceGuard`]'s header for why, and [`allow_close`] for the
     /// other half of the same rule.
     ///
     /// [`allow_close`]: SessionPanel::allow_close
     pub fn request_new(&mut self, session: &mut Session) -> bool {
-        if self.guard != CloseGuard::Idle {
+        if self.guard != CloseGuard::Idle || self.replace_guard != ReplaceGuard::Idle {
             return false;
         }
         if self.dirty {
-            self.new_guard = NewGuard::Asking;
+            self.replace_guard = ReplaceGuard::New;
             false
         } else {
             self.confirm_new(session);
@@ -724,12 +730,12 @@ impl SessionPanel {
         self.lost_ports.clear();
         self.clear_recovery();
         self.status = Some(Status::New);
-        self.new_guard = NewGuard::Idle;
+        self.replace_guard = ReplaceGuard::Idle;
     }
 
     /// `Keep working`: stay on the session in hand, untouched.
-    pub fn cancel_new(&mut self) {
-        self.new_guard = NewGuard::Idle;
+    pub fn cancel_replace(&mut self) {
+        self.replace_guard = ReplaceGuard::Idle;
     }
 
     // --- drawing ---------------------------------------------------------------
@@ -860,21 +866,22 @@ impl SessionPanel {
         close_now
     }
 
-    /// The New modal, drawn from inside [`ui`](SessionPanel::ui) rather than
-    /// from the shell the way [`guard_ui`](SessionPanel::guard_ui) is.
-    ///
-    /// The close guard has to live in the shell because a window close can
-    /// arrive while the Session panel is not even showing; a `New` request
-    /// cannot arrive except by way of the button drawn a few lines above this
-    /// call, in the same frame, so there is no seam here to hand to
-    /// `main.rs` in the first place. Returns whether the session was just
-    /// replaced, which `ui` folds into `Outcome::reloaded`.
-    fn new_guard_ui(&mut self, ui: &mut Ui, session: &mut Session) -> bool {
-        if self.new_guard != NewGuard::Asking {
-            return false;
-        }
-        let mut did_reset = false;
-        egui::Modal::new(egui::Id::new("session-new-guard")).show(ui.ctx(), |ui| {
+    /// Resolve a replacement only after consent. Opening a cancelled or
+    /// unreadable file must retain unsaved changes and their crash copy.
+    fn replace_guard_ui(
+        &mut self,
+        ui: &mut Ui,
+        session: &mut Session,
+        available_in: &[PortRef],
+        available_out: &[PortRef],
+    ) -> bool {
+        let (discard, save) = match self.replace_guard {
+            ReplaceGuard::Idle => return false,
+            ReplaceGuard::New => ("Discard", "Save"),
+            ReplaceGuard::Open => ("Discard and open…", "Save and open…"),
+        };
+        let mut proceed = false;
+        egui::Modal::new(egui::Id::new("session-replace-guard")).show(ui.ctx(), |ui| {
             ui.set_max_width(480.0);
             ui.label(egui::RichText::new("This session has not been saved").strong());
             ui.separator();
@@ -883,36 +890,31 @@ impl SessionPanel {
                     "There are changes since it was last saved to {}.",
                     path.display()
                 )),
-                None => ui.label(
-                    "It has never been saved, so starting a new one loses every \
-                     pattern, scene and port binding in it.",
-                ),
+                None => ui.label("Replacing this session will lose its unsaved changes."),
             };
-            ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new(
-                    "Nothing on a box changes either way — a session file is not a backup.",
-                )
-                .weak(),
-            );
+            if self.replace_guard == ReplaceGuard::Open {
+                ui.label("Cancelling the file picker keeps this session open.");
+            }
             ui.separator();
             ui.horizontal(|ui| {
-                // Same order as the close guard's modal, for the same reason:
-                // cancel first and leftmost.
                 if ui.button("Keep working").clicked() {
-                    self.cancel_new();
+                    self.cancel_replace();
                 }
-                if ui.button("Discard").clicked() {
-                    self.confirm_new(session);
-                    did_reset = true;
-                }
-                if ui.button("Save").clicked() && self.save(session) {
-                    self.confirm_new(session);
-                    did_reset = true;
-                }
+                proceed = ui.button(discard).clicked()
+                    || (ui.button(save).clicked() && self.save(session));
             });
         });
-        did_reset
+        if !proceed {
+            return false;
+        }
+        match std::mem::take(&mut self.replace_guard) {
+            ReplaceGuard::Open => self.choose_and_open(session, available_in, available_out),
+            ReplaceGuard::New => {
+                self.confirm_new(session);
+                true
+            }
+            ReplaceGuard::Idle => false,
+        }
     }
 
     /// The panel body, drawn when the rail's Session tool is showing.
@@ -1006,7 +1008,7 @@ impl SessionPanel {
 
                 self.tonverk.launcher(ui, session);
 
-                if self.new_guard_ui(ui, session) {
+                if self.replace_guard_ui(ui, session, available_in, available_out) {
                     outcome.reloaded = true;
                 }
 

@@ -107,7 +107,32 @@ struct App {
     recorder: Recorder,
 }
 
+impl App {
+    // Both Song and Scenes can open this modal. Apply already owns the
+    // history step and publishes the session before selecting its new row.
+    fn song_import_dialog(&mut self, ui: &mut egui::Ui) {
+        if self.song.import_mut().dialog_ui(
+            ui,
+            &mut self.session,
+            &mut self.history,
+            &mut self.engine,
+        ) {
+            self.session_file.mark_edited(true);
+            self.roll.clear_selection();
+            self.workspace.cancel_gesture();
+        }
+    }
+}
+
 impl eframe::App for App {
+    fn on_exit(&mut self) {
+        // A platform shutdown may bypass the window close request. Flush
+        // edits still inside the debounce interval, never a declined copy.
+        if self.session_file.autosave_pending() && self.session_file.recovery_offer().is_none() {
+            self.session_file.autosave_now(&self.session);
+        }
+    }
+
     // egui 0.36 replaced `App::update(&Context)` with `App::ui(&mut Ui)`, and
     // folded `SidePanel` into `Panel`. Panels now nest inside a Ui rather than
     // being hung off the Context.
@@ -446,6 +471,7 @@ impl eframe::App for App {
             setup_open &= !close;
         }
         self.bars.setup_open = setup_open;
+        self.song_import_dialog(ui);
         edited |= self.setup.tonverk_dialogs(
             ui,
             &mut self.session,
@@ -571,7 +597,9 @@ impl eframe::App for App {
             self.history.commit(&self.session);
         }
 
-        if edited || reconnected || reloaded || stepped {
+        if reloaded {
+            self.engine.sync_loaded(&self.session);
+        } else if edited || reconnected || stepped {
             // Also picks up a routing change — identifying a box gives it an out
             // port, and the engine has to be rebuilt around the new connection.
             self.engine.sync(&self.session);
@@ -635,6 +663,31 @@ fn icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(PNG).expect("icons/windows/icon-256.png is not a valid PNG")
 }
 
+/// Winit's macOS Quit menu sends terminate: directly to AppKit, bypassing
+/// the window close request. Route it through our single window so Cmd+Q
+/// gets the same unsaved-work and transfer guards as the close button.
+#[cfg(target_os = "macos")]
+fn guard_quit_menu() {
+    use objc2::{sel, MainThreadMarker};
+    use objc2_app_kit::NSApplication;
+
+    let Some(main) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(main);
+    let Some(menu) = app.mainMenu().and_then(|m| m.itemAtIndex(0)).and_then(|i| i.submenu()) else {
+        return;
+    };
+    for index in 0..menu.numberOfItems() {
+        if let Some(item) = menu.itemAtIndex(index) {
+            if item.action() == Some(sel!(terminate:)) {
+                // SAFETY: performClose: is an NSWindow action with the same
+                // single sender argument. AppKit resolves the responder.
+                unsafe { item.setAction(Some(sel!(performClose:))) };
+                break;
+            }
+        }
+    }
+}
+
 fn main() -> eframe::Result<()> {
     // A reader child must never open the UI, recovery files or MIDI ports.
     digi_roll_studio::ui::tonverk_project::initialize_reader();
@@ -657,6 +710,8 @@ fn main() -> eframe::Result<()> {
         "Digi Roll Studio",
         options,
         Box::new(|cc| {
+            #[cfg(target_os = "macos")]
+            guard_quit_menu();
             // The app's one global style change, and it has to be made before
             // the first frame: egui's labels are selectable by default, which
             // silently ate the click on every custom-painted row in this UI.
@@ -669,6 +724,88 @@ fn main() -> eframe::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn song_import_with_sidebar_closed_protects_unsaved_work_and_selects_the_new_row() {
+        use super::*;
+        use digi_core::{midifile::track_to_midi_file, Note, Track, TrackKind};
+        use std::time::{Duration, Instant};
+
+        struct Sink;
+        impl digi_engine::transport::PortSink for Sink {
+            fn send(&mut self, _: digi_engine::event::PortId, _: &[u8]) {}
+        }
+        let mut app = App {
+            engine: EngineLink::with_sinks(Box::new(|_| (Box::new(Sink), Vec::new()))),
+            session_file: SessionPanel::with_chooser(Box::new(
+                digi_roll_studio::ui::session::NativeChooser,
+            )),
+            session: digi_core::two_box_session(),
+            ..Default::default()
+        };
+        app.bars.tool_open = false;
+        app.session.add_song_row(0).unwrap();
+        app.engine.sync(&app.session);
+        app.engine.set_song_mode(&app.session, true);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Lead.mid");
+        let mut lead = Track::new(0, TrackKind::Audio);
+        lead.notes.push(Note::new(0.0, 72, 1.0, 100, 0.0));
+        std::fs::write(&path, track_to_midi_file(&lead, "Lead", 50, 120.0)).unwrap();
+        assert!(app.song.import_mut().begin_import_from(&path, &app.session));
+
+        let ctx = egui::Context::default();
+        let frame = |app: &mut App, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.song_import_dialog(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        frame(&mut app, vec![]);
+        let output = frame(&mut app, vec![]);
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if t.galley.text() == "IMPORT" => {
+                    Some(t.pos + t.galley.size() / 2.)
+                }
+                _ => None,
+            })
+            .expect("the import modal is visible without the Song panel");
+        assert!(!app.session_file.is_dirty());
+        for pressed in [true, false] {
+            frame(
+                &mut app,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert!(app.session_file.is_dirty());
+        assert!(app.session_file.autosave_pending());
+        assert!(!app.session_file.allow_close());
+        assert_eq!(app.history.depth(), (1, 0));
+        let until = Instant::now() + Duration::from_secs(2);
+        while app.engine.song_position() != Some((1, 0)) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.engine.song_position(), Some((1, 0)));
+        assert_eq!(app.engine.playing_scene(), 1);
+    }
+
     /// The icon decodes, and to the size the name claims.
     ///
     /// `icon()` panics on a bad PNG and is called before the first frame, so

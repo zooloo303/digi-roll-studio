@@ -1278,6 +1278,96 @@ fn song_mode(session: &Session) -> (Scheduler, PortTable) {
 }
 
 #[test]
+fn imported_rows_follow_the_midi_bar_after_repeats_and_reopen() {
+    use digi_core::midifile::score::{score_file, Meter};
+    use digi_core::{
+        apply_import, fit, track_to_midi_file, Mapping, MidiImportOptions, Overflow, PartMapping,
+        Project, Track, TrackKind,
+    };
+    use TrackScale::{Half, One, Two};
+
+    // Three bars in AAB form. The unmapped TV keeps its own pattern and rate.
+    for (beats, length, scale, explicit) in [
+        (4, 256, One, Some(16)),
+        (3, 16, One, Some(12)),
+        (4, 16, Half, Some(16)),
+        (4, 32, Two, None),
+        (4, 16, One, None),
+    ] {
+        let (mut session, dt2) = one_box(&DT2, "DT2");
+        let tv = session.add_device(Device::new("TV", &digi_core::device::TONVERK, 16));
+        let track = session
+            .device_mut(tv)
+            .unwrap()
+            .pattern_mut(0)
+            .unwrap()
+            .track_mut(0)
+            .unwrap();
+        track.length_steps = length;
+        track.scale = scale;
+        session.add_song_row(0).unwrap();
+        session.song_mut().row_mut(0).unwrap().length_steps = Some(7);
+        let bar = f64::from(beats) * 4.0;
+        let mut source = Track::new(0, TrackKind::Audio);
+        source.notes = vec![note_at(0.0, 60), note_at(bar, 60), note_at(2.0 * bar, 72)];
+        let mut score = score_file(&track_to_midi_file(&source, "AAB", 50, BPM)).unwrap();
+        score.meters = vec![(0, Meter { num: beats, den: 4 })];
+        let mapping = Mapping {
+            parts: vec![PartMapping::Track {
+                device: dt2.id,
+                track: 0,
+                overflow: Overflow::KeepLowest,
+                scale: One,
+            }],
+        };
+        let options = MidiImportOptions {
+            pattern_bars: 1,
+            trim_leading_silence: false,
+            start_slot: Default::default(),
+            overwrite_occupied: false,
+            apply_tempo: false,
+            label_rows_from_markers: false,
+        };
+        let plan = fit(&score, &mapping, &options, "AAB", &session).unwrap();
+        let applied = apply_import(&mut session, plan, false);
+        let json = Project::new(session).to_json().unwrap();
+        let reopened = Project::from_json(&json).unwrap().session;
+        assert_eq!(reopened.song_row(0).unwrap().length_steps, Some(7));
+        let first = reopened.song_row(applied.first_row).unwrap();
+        assert_eq!(first.repeats, 2);
+        assert_eq!(first.length_steps, explicit);
+        let (mut scheduler, _) = prepared(&reopened);
+        scheduler.set_song_mode(&reopened, true, applied.first_row, 0.0);
+        let events = run(&mut scheduler, &reopened, (2.0 * bar + 1.0) * STEP);
+        assert_eq!(
+            note_ons(&events),
+            [(0.0, 0, 60), (bar * STEP, 0, 60), (2.0 * bar * STEP, 0, 72)]
+        );
+    }
+}
+
+#[test]
+fn dt2_song_crosses_from_a16_to_b01_and_loops_after_reopen() {
+    let mut session = Session { tempo_bpm: BPM, ..Session::default() };
+    let mut device = Device::new("DT2", &DT2, 32);
+    device.io.output = Some(port("DT2"));
+    let id = session.add_device(device);
+    let second = session.add_scene("B01", Some(0));
+    // Populate absolute slots independently of the bank/index conversion under test.
+    shape_slot(&mut session, id, 15, 16, vec![note_at(0.0, 60)]);
+    shape_slot(&mut session, id, 16, 16, vec![note_at(0.0, 72)]);
+    assert!(session.set_slot_in_scene(0, id, digi_core::PatternRef::new(0, 15)));
+    assert!(session.set_slot_in_scene(second, id, digi_core::PatternRef::new(1, 0)));
+    session.add_song_row(0).unwrap();
+    session.add_song_row(second).unwrap();
+    let json = digi_core::Project::new(session).to_json().unwrap();
+    let reopened = digi_core::Project::from_json(&json).unwrap().session;
+    let (mut sched, _) = song_mode(&reopened);
+    let events = run(&mut sched, &reopened, 33.0 * STEP);
+    assert_eq!(note_ons(&events), [(0.0, 0, 60), (16.0 * STEP, 0, 72), (32.0 * STEP, 0, 60)]);
+}
+
+#[test]
 fn a_song_walks_its_rows_in_order() {
     let (mut session, _) = two_scenes();
     session.add_song_row(0).unwrap();
@@ -1875,9 +1965,10 @@ mod tonverk_children {
         t.notes.push(note_at(0.0, 45));
         let (mut scheduler, _) = prepared(&s);
         let first = run(&mut scheduler, &s, STEP * 2.0);
+        // T8 S1 has no neighbour. It cannot follow T1 S8 or default to true.
         assert_eq!(
             note_ons(&first).iter().map(|e| e.2).collect::<Vec<_>>(),
-            [62, 60, 62, 64]
+            [62, 62, 64]
         );
         scheduler.commit_scene(&s, scene);
         let next = run(&mut scheduler, &s, STEP * 3.0);
@@ -1885,6 +1976,37 @@ mod tonverk_children {
         assert!(next
             .iter()
             .any(|e| matches!(e.msg, MidiMsg::NoteOn { channel: 9, .. })));
+    }
+
+    #[test]
+    fn fill_feeds_pre_and_nei_without_inverted_pre_rewriting_history() {
+        let (mut s, id) = desk();
+        let mut first = note_at(0., 60);
+        first.fill = Some(true);
+        let conditional = |step, key: &str| {
+            let mut note = note_at(step, 60);
+            note.cond = Some(key.into());
+            note
+        };
+        hits(
+            &mut s,
+            address(id, 0, 0),
+            vec![first, conditional(1., "!PRE"), conditional(2., "PRE")],
+        );
+        hits(
+            &mut s,
+            address(id, 0, 1),
+            vec![conditional(2., "NEI"), conditional(3., "!NEI")],
+        );
+        let (mut scheduler, _) = prepared(&s);
+        let off = run(&mut scheduler, &s, STEP * 4.);
+        assert_eq!(note_ons(&off), [(STEP, 0, 60), (STEP * 3., 0, 62)]);
+        scheduler.fill_active = true;
+        let on = run(&mut scheduler, &s, STEP * 260.);
+        assert_eq!(
+            note_ons(&on),
+            [(STEP * 256., 0, 60), (STEP * 258., 0, 60), (STEP * 258., 0, 62)]
+        );
     }
 
     #[test]

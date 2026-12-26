@@ -198,15 +198,26 @@ impl SongImport {
                 .device(*device)
                 .map(|d| d.name.as_str())
                 .unwrap_or("?");
-            s.push_str(&format!("{count} unique patterns on {name}"));
+            let noun = if *count == 1 { "pattern" } else { "patterns" };
+            s.push_str(&format!("{count} unique {noun} on {name}"));
+            if let Some(&size) = report.expanded_slots.get(device) {
+                let last = PatternRef::from_slot(size - 1);
+                s.push_str(&format!(" (extends session to {})", last.label()));
+            }
         }
         if report.unique_patterns.is_empty() {
             s.push_str("no patterns");
         }
         s.push_str(&format!(
-            " · {} scenes · {} rows · {} notes placed",
+            " · {} {} · {} {} · {} notes placed",
             plan.scenes.len(),
+            if plan.scenes.len() == 1 {
+                "scene"
+            } else {
+                "scenes"
+            },
             plan.rows.len(),
+            if plan.rows.len() == 1 { "row" } else { "rows" },
             report.notes_placed
         ));
         if report.clamped_at_boundary > 0 {
@@ -225,6 +236,12 @@ impl SongImport {
             s.push_str(&format!(
                 " · {} drum pitches dropped",
                 report.drum_pitches_dropped
+            ));
+        }
+        if report.same_step_duplicates > 0 {
+            s.push_str(&format!(
+                " · {} duplicate hits merged",
+                report.same_step_duplicates
             ));
         }
         if report.cc_dropped > 0 {
@@ -345,6 +362,7 @@ pub fn auto_map(score: &Score, session: &Session) -> Vec<PartState> {
                     .map(|p| p.tracks())
                     .unwrap_or(&[])
                     .iter()
+                    .take(device.model.note_tracks)
                     .enumerate()
                 {
                     if !track.name.is_empty()
@@ -550,15 +568,12 @@ impl MidiImportPanel {
         let applied = apply_import(session, plan, apply_tempo);
         history.commit(session);
 
-        // The engine half of the tempo path (§5.5): the same call the
-        // transport bar makes, outside the history step because the tempo is
-        // not in `history::Content` at all.
-        if apply_tempo {
-            engine.set_tempo(session.tempo_bpm);
-        }
+        // The transport rejects scene and row indices it hasn't seen yet.
+        // Publish the new patterns, rows and tempo before selecting them.
+        engine.sync(session);
         engine.select_scene(session, applied.first_scene);
         engine.select_row(applied.first_row);
-        if applied.rows > 0 && !engine.song_mode() {
+        if applied.rows > 0 {
             engine.set_song_mode(session, true);
         }
         crate::ui::console::post(ctx, report_line(&name, &report, &applied));
@@ -603,7 +618,7 @@ impl MidiImportPanel {
                 }
                 ui.label(format!("meter {}", meters.join(" then ")));
                 ui.separator();
-                ui.label(format!("{} bars", bars.len()));
+                ui.label(bar_label(bars.len()));
                 ui.separator();
                 ui.label(format!("{} markers", score.markers.len()));
             });
@@ -629,7 +644,7 @@ impl MidiImportPanel {
                 Ok(plan) => {
                     if !plan.report.replacing.is_empty() {
                         let mut body = String::from(
-                            "This import writes into slots that already hold patterns:",
+                            "This import will replace these patterns and their settings.",
                         );
                         for (device, slot, old_name, old_notes) in &plan.report.replacing {
                             let name = session
@@ -641,7 +656,12 @@ impl MidiImportPanel {
                                 slot.label()
                             ));
                         }
-                        super::destructive_note(ui, "OVERWRITES OCCUPIED SLOTS", &body);
+                        egui::ScrollArea::vertical()
+                            .id_salt("midi-import-replacements")
+                            .max_height(110.0)
+                            .show(ui, |ui| {
+                                super::destructive_note(ui, "OVERWRITES OCCUPIED SLOTS", &body);
+                            });
                         ui.add_space(4.0);
                     }
                     ui.label(SongImport::summary(plan, session));
@@ -736,6 +756,8 @@ fn part_row(ui: &mut Ui, session: &Session, import: &mut SongImport, index: usiz
                     );
                     if ui.selectable_label(is, &label).clicked() {
                         let overflow = match &state.mapping {
+                            PartMapping::Track { overflow: Overflow::SplitTo { device: d, track }, .. }
+                                if *d != device.id || *track == t => Overflow::KeepLowest,
                             PartMapping::Track { overflow, .. } => *overflow,
                             _ => Overflow::KeepLowest,
                         };
@@ -797,9 +819,9 @@ fn part_row(ui: &mut Ui, session: &Session, import: &mut SongImport, index: usiz
                 .show_ui(ui, |ui| {
                     ui.selectable_value(overflow, Overflow::KeepLowest, "keep lowest");
                     ui.selectable_value(overflow, Overflow::KeepHighest, "keep highest");
-                    for device in &session.devices {
+                    if let Some(device) = session.device(this_device) {
                         for t in 0..device.model.note_tracks {
-                            if device.id == this_device && t == this_track {
+                            if t == this_track {
                                 continue;
                             }
                             ui.selectable_value(
@@ -877,6 +899,14 @@ fn default_fan_out(part: &Part, device: DeviceId, session: &Session) -> Vec<Drum
         .collect()
 }
 
+fn bar_label(count: usize) -> String {
+    if count == 1 {
+        "1 bar".into()
+    } else {
+        format!("{count} bars")
+    }
+}
+
 /// The options row (§5.2): pattern length, a start slot per destination box,
 /// trim, overwrite.
 fn options_row(ui: &mut Ui, session: &Session, import: &mut SongImport) {
@@ -889,7 +919,7 @@ fn options_row(ui: &mut Ui, session: &Session, import: &mut SongImport) {
             ui.selectable_value(
                 &mut import.options.pattern_bars,
                 bars,
-                format!("{bars} bars"),
+                bar_label(usize::from(bars)),
             );
         }
         ui.separator();
@@ -903,8 +933,8 @@ fn options_row(ui: &mut Ui, session: &Session, import: &mut SongImport) {
         );
     });
 
-    // One slot picker per box any part lands on, in device order — the
-    // scenes.rs picker idiom: `from_slot` over the device's slot count.
+    // Offer later banks even before they exist locally. Selecting a start
+    // slot only changes the preview until the user accepts the plan.
     let mut destinations: Vec<DeviceId> = import
         .parts
         .iter()
@@ -915,7 +945,7 @@ fn options_row(ui: &mut Ui, session: &Session, import: &mut SongImport) {
         .collect();
     destinations.sort();
     destinations.dedup();
-    if destinations.len() > 1 {
+    if !destinations.is_empty() {
         ui.horizontal_wrapped(|ui| {
             for device in destinations {
                 let Some(dev) = session.device(device) else {
@@ -932,7 +962,7 @@ fn options_row(ui: &mut Ui, session: &Session, import: &mut SongImport) {
                     .selected_text(chosen.label())
                     .width(52.0)
                     .show_ui(ui, |ui| {
-                        for slot in 0..dev.patterns.len() {
+                        for slot in 0..dev.model.project_slots {
                             let candidate = PatternRef::from_slot(slot);
                             ui.selectable_value(&mut chosen, candidate, candidate.label());
                         }
@@ -1005,6 +1035,12 @@ fn report_line(
         drops.push(format!(
             "{} drum pitches dropped",
             report.drum_pitches_dropped
+        ));
+    }
+    if report.same_step_duplicates > 0 {
+        drops.push(format!(
+            "{} duplicate hits merged",
+            report.same_step_duplicates
         ));
     }
     if report.cc_dropped > 0 {
@@ -1128,6 +1164,28 @@ mod tests {
     }
 
     // ---- §5.3 rule 2: name match, through the synonym list ----
+
+    #[test]
+    fn name_match_never_routes_notes_to_a_tonverk_bus() {
+        let mut session = Session::default();
+        session.add_device(digi_core::Device::new(
+            "TV",
+            &digi_core::device::TONVERK,
+            16,
+        ));
+        session.devices[0]
+            .pattern_mut(0)
+            .unwrap()
+            .track_mut(8)
+            .unwrap()
+            .name = "Lead".into();
+        let score = score_of(vec![part("Lead", 0, &four_notes(60), false)], 4 * BAR);
+        let states = auto_map(&score, &session);
+        assert!(matches!(
+            states[0].mapping,
+            PartMapping::Track { track: 0..8, .. }
+        ));
+    }
 
     #[test]
     fn a_part_named_kick_takes_the_track_named_bd_909() {
@@ -1279,34 +1337,86 @@ mod tests {
         let import = song_import(&session);
         let plan = import.plan(&session).expect("a plan");
         let summary = SongImport::summary(&plan, &session);
-        assert!(summary.contains("1 unique patterns on DT2"), "{summary}");
-        assert!(summary.contains("1 scenes"), "{summary}");
-        assert!(summary.contains("1 rows"), "{summary}");
+        assert!(summary.contains("1 unique pattern on DT2"), "{summary}");
+        assert!(summary.contains("1 scene ·"), "{summary}");
+        assert!(summary.contains("1 row ·"), "{summary}");
         assert!(summary.contains("4 notes placed"), "{summary}");
+    }
+
+    #[test]
+    fn mapping_two_crashes_to_one_track_reports_merged_hits() {
+        let session = two_box_session();
+        let drums = part(
+            "Drums",
+            9,
+            &[(0, 24, 49), (0, 24, 57), (96, 120, 49), (96, 120, 57)],
+            true,
+        );
+        let mut import =
+            SongImport::from_score("drums.mid".into(), score_of(vec![drums], BAR), &session);
+        let fan_out = import.parts[0].fan_out.as_mut().unwrap();
+        fan_out[1].track = fan_out[0].track;
+        let plan = import.plan(&session).unwrap();
+        assert!(SongImport::summary(&plan, &session).contains("2 duplicate hits merged"));
+    }
+
+    #[test]
+    fn long_song_preview_names_the_bank_or_explains_the_full_shortage() {
+        let session = two_box_session();
+        let dt2 = session.devices[0].id;
+        let notes: Vec<_> = (0..19)
+            .map(|i| (i * 8 * BAR, i * 8 * BAR + 24, 60 + i as u8))
+            .collect();
+        let score = score_of(vec![part("Lead", 0, &notes, false)], 152 * BAR);
+        let mut import = SongImport::from_score("long.mid".into(), score, &session);
+        let plan = import.plan(&session).unwrap();
+        assert_eq!(plan.patterns[18].1.label(), "B03");
+        let summary = SongImport::summary(&plan, &session);
+        assert!(
+            summary.contains("19 unique patterns on DT2 (extends session to B16)"),
+            "{summary}"
+        );
+        assert_eq!(session.devices[0].patterns.len(), 16);
+        import.options.start_slot.insert(dt2, PatternRef::new(7, 0));
+        let message = import.plan(&session).unwrap_err().to_string();
+        assert!(
+            message.contains("DT2 needs 19 pattern slots, but 16 are available from H01"),
+            "{message}"
+        );
+        assert!(message.contains("earlier start slot"));
+        assert!(!message.contains("DeviceId"));
     }
 
     #[test]
     fn a_plan_with_nowhere_to_go_is_an_error_not_a_summary() {
         let mut session = Session::default();
-        // One slot, already holding music, no overwrite: NoFreeSlots.
-        session.add_device(digi_core::Device::new("DT2", &digi_core::DT2, 1));
+        // Start at the very last slot, with music already there.
+        let capacity = digi_core::DT2.project_slots;
+        session.add_device(digi_core::Device::new(
+            "Live kit",
+            &digi_core::DT2,
+            capacity,
+        ));
         let dt2 = session.devices[0].id;
         session
             .device_mut(dt2)
             .unwrap()
-            .pattern_mut(0)
+            .pattern_mut(capacity - 1)
             .unwrap()
             .track_mut(0)
             .unwrap()
             .notes = vec![Note::new(0.0, 60, 1.0, 100, 0.0)];
 
         let mut import = song_import(&session);
-        // Aim at the DT2 by hand: the auto-map took T1 fine, the slot is the
-        // problem.
-        import.options.overwrite_occupied = false;
+        import
+            .options
+            .start_slot
+            .insert(dt2, PatternRef::from_slot(capacity - 1));
         let err = import.plan(&session).expect_err("no free slots");
         let text = err.to_string();
-        assert!(text.contains("needs 1 pattern slots"), "{text}");
+        assert!(text.contains("Live kit needs 1 pattern slot,"), "{text}");
+        assert!(text.contains("0 are available from H16"), "{text}");
+        assert!(!text.contains("DeviceId"), "{text}");
     }
 
     #[test]
@@ -1369,6 +1479,38 @@ mod tests {
                 Vec::new(),
             )
         }))
+    }
+
+    #[test]
+    fn import_header_and_pattern_options_show_the_exact_bar_count() {
+        let ctx = egui::Context::default();
+        let mut session = two_box_session();
+        let mut engine = engine();
+        let mut history = History::default();
+        let mut panel = MidiImportPanel::default();
+        for (end, label) in [(BAR, "1 bar"), (2 * BAR, "2 bars"), (2 * BAR + 1, "3 bars")] {
+            let score = score_of(vec![part("Test", 0, &[(0, 24, 60)], false)], end);
+            panel.import = Some(SongImport::from_score("test.mid".into(), score, &session));
+            let mut frame = || {
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    panel.dialog_ui(ui, &mut session, &mut history, &mut engine);
+                });
+                out.textures_delta.clear();
+                out.shapes
+                    .into_iter()
+                    .filter_map(|shape| match shape.shape {
+                        egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            frame();
+            let labels = frame();
+            let header = labels.iter().position(|s| s == "meter 4/4").unwrap();
+            assert_eq!(labels[header + 1], label);
+            let options = labels.iter().position(|s| s == "pattern length").unwrap();
+            assert_eq!(labels[options + 1], "1 bar");
+        }
     }
 
     #[test]
@@ -1469,8 +1611,12 @@ mod tests {
 
         // The plan branch, with the fan-out sub-table open.
         frame(&ctx, &mut panel, &mut session, &mut history, &mut engine);
-        // The refusal branch: every slot occupied, no overwrite.
+        // The refusal branch: every project slot occupied, no overwrite.
         for d in 0..session.devices.len() {
+            let device = &mut session.devices[d];
+            device
+                .patterns
+                .resize(device.model.project_slots, device.patterns[0].clone());
             let id = session.devices[d].id;
             for slot in 0..session.device(id).unwrap().patterns.len() {
                 session
