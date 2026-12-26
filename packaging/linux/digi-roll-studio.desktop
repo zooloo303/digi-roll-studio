@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Digi-Roll Studio
-Comment=Native Rust desktop sequencer for the Elektron Digitakt II, Digitone II and Analog Four
+Comment=MIDI sequencer for Elektron Digitakt II, Digitone II, Analog Four, Syntakt and Tonverk
 Exec=digi_roll_studio
 Icon=digi-roll-studio
 Terminal=false

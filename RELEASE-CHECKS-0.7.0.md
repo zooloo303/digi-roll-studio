@@ -1,6 +1,6 @@
 # v0.7.0 release checks
 
-**Feature freeze in effect.** Limit edits to bug fixes, tests, packaging and documentation. The [draft notes](RELEASE-NOTES-0.7.0.md) define the scope. Native Tonverk project writing stays disabled. Live project transfer, automatic assignment and a standalone catalog scanner remain outside this release.
+**Feature freeze in effect.** Limit edits to bug fixes, tests, packaging and documentation. The [release notes](RELEASE-NOTES-0.7.0.md) define the scope. Native Tonverk project writing stays disabled. Live project transfer, automatic assignment and a standalone catalog scanner remain outside this release.
 
 ## Review on 23 December 2026
 
@@ -156,6 +156,25 @@ The isolated 11F replay clicked **Save and close**. The resulting file matched t
 
 Evidence is in `local/tonverk-rc-0.7.0/rc8/`. The `smoke/` folder contains the disposable session copy and two-bar MIDI fixture used for these checks.
 
+## RC8 packaging rehearsal
+
+[GitHub Actions run 52002127525](https://github.com/zooloo303/digi-roll-studio/actions/runs/52002127525) built [2e08295](https://github.com/zooloo303/digi-roll-studio/commit/2e0829543fd5694f6d16e842342dd1ab6eec8673) on 26 December 2026. All four jobs passed the built-in reader check and uploaded one package each. The manual branch run skipped the draft release.
+
+| Download | Workspace tests | Package verification |
+| --- | --- | --- |
+| macOS Apple Silicon | 2,542 passed | Mounted the CI DMG read-only. Verified arm64, version 0.7.0 and ad-hoc signature. The reader matched the Test 8 snapshot byte for byte across all 4,700 records. |
+| Windows x64 | 2,540 passed | The runner checked the reader before packaging. Verified the downloaded Inno Setup executable and 0.7.0 version resource. |
+| Portable Linux x86_64 | 2,542 passed | Verified the ELF binary, glibc ceiling of 2.35, shell script syntax, desktop entry, icon, licence and credits. |
+| Arch Linux x86_64 | Separate package build | Verified the ELF binary, 0.7.0-1 metadata, ALSA dependency, desktop entry, icon, licence and credits. |
+
+Each workspace run had zero failures and 17 ignored tests. Two symlink tests compile only on Unix. All four ZIPs matched the SHA-256 digests from GitHub. The extracted packages and `SHA256SUMS` are in `dist/rehearsal-0.7.0-52002127525/`. Local evidence is in `local/tonverk-rc-0.7.0/rc8/rehearsal/`. These checksums apply to the rehearsal downloads only.
+
+The Windows installer and Linux packages still need interactive launch checks. The rehearsed Linux downloads omitted Syntakt and Tonverk from their descriptions. GitHub warned that checkout and upload-artifact v4 target Node.js 20 and ran them under Node.js 24.
+
+## Release housekeeping
+
+The Linux desktop entry and Arch package description now list all five devices. GLib parsed the desktop entry, its comment matched the Bash package description, and both packaging destinations were checked in temporary staging folders. The Arch version stamp resolved to 0.7.0. The README and release notes match the workspace version. Local links, headings and Markdown table structure passed validation. No application code changed after the RC8 rehearsal.
+
 ## Before publication
 
 - [x] Apple Silicon session compatibility and recovery passed on an isolated profile. See the RC4 and RC5 checks above.
@@ -164,8 +183,11 @@ Evidence is in `local/tonverk-rc-0.7.0/rc8/`. The `smoke/` folder contains the d
 - [x] Review the RC6 candidate against master, including the local fixes. Findings are listed above.
 - [x] Resolve the four RC6 findings and rerun the regression checks.
 - [x] Include the new `crates/protocol/tests/fixtures/tonverk-v19-trig-conditions.json` fixture referenced by three test suites in the release commit.
-- [ ] Run the [untagged four-platform rehearsal](packaging/README.md#cutting-a-release) on the final commit. The [previous rehearsal](https://github.com/zooloo303/digi-roll-studio/actions/runs/50531002882) predates the import and disconnect fixes.
+- [x] Run the [untagged four-platform rehearsal](packaging/README.md#cutting-a-release) on RC8. All four packages passed on `2e08295`. Repeat the affected checks if the release inputs change.
+- [x] Update the device descriptions in `packaging/linux/digi-roll-studio.desktop` and `packaging/linux/PKGBUILD` before the final build.
+- [x] Finalise the [release notes](RELEASE-NOTES-0.7.0.md) and [README](README.md) version entry.
 - [ ] Launch each package and check the built-in reader with a copied project. Test USB Disk Mode on Windows and Linux where available and record any untested hardware combinations. Check preview behaviour with and without the external player.
-- [ ] Finalise release notes and the README version entry. Verify the tag matches the workspace version and review all four download assets before publishing.
+- [ ] Verify the tag matches the workspace version. Review all four final downloads, including the desktop entry in both Linux packages and `.PKGINFO` in the Arch package.
+- [ ] Replace the workflow-generated draft text with the [v0.7.0 release notes](RELEASE-NOTES-0.7.0.md) before publishing.
 
 The automated checks used saved captures, temporary directories and simulated outputs. They do not establish how the new build sounds on a physical device.

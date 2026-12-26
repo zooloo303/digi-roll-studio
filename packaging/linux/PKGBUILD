@@ -10,7 +10,7 @@
 pkgname=digi-roll-studio
 pkgver=0.3.4
 pkgrel=1
-pkgdesc="Native Rust desktop sequencer for the Elektron Digitakt II, Digitone II and Analog Four"
+pkgdesc="MIDI sequencer for Elektron Digitakt II, Digitone II, Analog Four, Syntakt and Tonverk"
 arch=('x86_64')
 url="https://github.com/zooloo303/digi-roll-studio"
 license=('GPL-3.0-or-later')
