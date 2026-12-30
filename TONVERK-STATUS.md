@@ -1,4 +1,53 @@
-# Tonverk checkpoint — 2026-12-19
+# Tonverk checkpoint — 2026-12-30
+
+**Local import build** in `dist/tonverk-velocity-20261230/`. ProjectV19
+note overrides and sequence defaults use the upper seven bits of the
+velocity byte. The conversion matches all recorded held-TRIG byte pairs.
+Bytes 0 and 1 would produce MIDI velocity zero and still trigger a warning.
+Group overrides retain their separate handling. The original bytes remain
+in the session and the offline writer's restrictions are unchanged.
+
+The condition reader consumes all seven optional scalar fields between pitch
+and velocity and checks the complete lock list. A05 T1 S3 step 30 has two
+such fields alongside a 3:4 condition. Studio keeps those extra values in
+the embedded records. Offline playback fired step 30 on pass three and
+the adjacent 4:4 hit on pass four.
+
+The operator confirmed these three A05 T1 held-TRIG values on the device.
+
+| Subtrack | Step | ProjectV19 record | Hardware and Studio |
+| --- | ---: | --- | --- |
+| S4 | 13 | Event 13, velocity byte 170 | VEL 85 |
+| S5 | 8 | Event 54, velocity byte 149 | VEL 74 |
+| S3 | 30 | Event 38, ratio with two additional scalars | COND 3:4 |
+
+Comparing the five-pattern import with its earlier session showed exactly
+102 corrected velocities and one recovered condition. All 258 event times,
+70 FILL flags and 5,588 source records matched. Reimport to apply the new
+decoder to an existing session. Native audio playback remains unverified.
+
+## 2026-12-29
+
+**Local import build** in `dist/tonverk-128-20261229/`. The preview offers
+checkboxes, selection across banks and a bank filter. Studio reserves matching
+slots before displacing occupied ones. Apply can extend the selected Tonverk
+through H16. Undo leaves blank slots available for scene references.
+
+Two hardware saves confirmed H16 T1 at sequence 2032. With default settings
+the save had one step-1 event and a KitV2 shell but no H16 pattern object.
+With per-track settings the save contained all 16 compact track links, ending
+in `f0 0f` through `ff 0f` (2032–2047). T1 was half speed with events on
+steps 1 and 17 of 32. Both imports kept the track muted because the kit had
+no machine selector. Both passed H16-only import, undo, redo and reopen.
+The first layout uses inferred default positions only for unclaimed sequences
+with events and a matching kit when the pattern object is absent.
+
+A synthetic native database exercised all 128 patterns together, 2,048
+sequence references and 271,875 records. The reader, preview, apply, undo,
+redo and session round trip passed. The 44-save archive check passed.
+The full bank sweep is synthetic. Hardware write-back remains disabled.
+
+## 2026-12-19
 
 **Build 31 includes the native project reader.** Setup IN, Session and Kit
 Builder use the same built-in RocksDB and Snappy reader. The packaged Mac
@@ -623,12 +672,19 @@ optional Python dependency for folders. JSON and embedded sources work without i
   stay external. Reopen verifies checksums and source references. Undo, redo
   and recovery carry the source along with the editable music. Save As keeps
   the older session file available to earlier builds.
-- The importer follows compact track references and the verified A01–A03 kit
-  associations. It uses explicit machine selectors 0/1/2 and only the active
+- The importer follows compact track references and looks up a matching
+  KitV2 by source slot within A01–H16. Hardware captures cover A01–A03 and
+  a sparse A05 with a distinct T1 Subtracks mapping. The importer uses
+  explicit machine selectors 0/1/2 and only the active
   mapping field (86 for Multi Player, 168 for Subtracks). Zero is valid.
   Missing mapping bodies are flagged. Single Player sample assignment remains
-  unknown. Other slots keep their source without guessing kit allocation.
+  unknown. Missing kit links keep their source and use muted unknown tracks.
   Bus, send and mix sequences retain timing and raw records only.
+- ProjectV19 stores swing once per pattern in `PatternMetadataV2`. A05
+  changed from `32` to `3c` hex when set to 60%, with no event changes.
+  Studio applies this at playback across tracks and children, preserving
+  source ticks and microtiming. Missing data defaults to 50%. Values outside
+  50–80% or with the wrong byte count also produce a warning.
 - Source ticks use the observed 120-tick grid. Speed 1× or ½× stays separate.
   Notes use a grid anchor plus signed microtiming. A03 T8 event 20 keeps
   tick 245, group 2 and a +5/120 offset. Lock trigs stay distinct, even without

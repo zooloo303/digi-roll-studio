@@ -51,6 +51,66 @@ fn every_structural_subset_is_accounted_for_including_empty_tracks() {
 }
 
 #[test]
+fn absent_or_invalid_swing_keeps_the_pattern_straight() {
+    assert_eq!(preview(LAST).patterns()[&1].pattern.swing, 50);
+    for hex in ["31", "51", "3c00", ""] {
+        let p = modified(LAST, |rows| {
+            rows.push(RawRecord {
+                key: "/project/data/patterns/00001/data/metadata/data/swing".into(),
+                value_hex: hex.into(),
+            });
+        });
+        assert_eq!(p.patterns()[&1].pattern.swing, 50);
+        assert!(p.diagnostics.iter().any(|d| d.contains("/data/swing")));
+    }
+}
+
+#[test]
+fn sparse_later_slots_use_the_matching_kit_and_keep_the_sequence_reference() {
+    // Relocate the pattern and kit independently of the fixture's T8 sequence.
+    // A missing kit must never borrow another slot's Subtracks selector.
+    for (slot, kit, linked) in [
+        (4, 4, true),
+        (127, 127, true),
+        (4, 1, false),
+        (128, 128, false),
+    ] {
+        let p = modified(LAST, |rows| {
+            for row in rows {
+                row.key = row
+                    .key
+                    .replace("/patterns/00001/", &format!("/patterns/{slot:05}/"))
+                    .replace("/kits/00001/", &format!("/kits/{kit:05}/"));
+            }
+        });
+        let row = &p.patterns()[&slot];
+        let track = row.pattern.track(7).unwrap();
+        let tv = track.tonverk.as_ref().unwrap();
+        assert_eq!(tv.source.as_ref().unwrap().sequence_id, 23);
+        assert_eq!(tv.kit_id, linked.then_some(kit), "slot {slot}");
+        if linked {
+            assert!(matches!(
+                tv.machine,
+                TonverkMachine::Subtracks {
+                    mapping: Some(0),
+                    ..
+                }
+            ));
+            assert!(track.notes.is_empty());
+            assert_eq!(row.coverage.children, 22);
+            assert!(track
+                .children()
+                .unwrap()
+                .iter()
+                .all(|c| !c.notes.is_empty()));
+        } else {
+            assert!(track.mute);
+            assert!(track.children().is_none());
+        }
+    }
+}
+
+#[test]
 fn late_steps_independent_overrides_and_mapping_zero_belong_to_the_right_parent() {
     let p = preview(LAST);
     let row = &p.patterns()[&1];
@@ -380,7 +440,7 @@ fn finite_length_does_not_infer_a_machine_or_convert_a_lock_into_a_note() {
 }
 
 #[test]
-fn unmeasured_neighbors_keep_raw_values_and_flag_both_placeholders() {
+fn neighboring_velocity_decodes_while_unknown_duration_still_warns() {
     let p = modified(LEN64, |rows| {
         for r in rows {
             match r.key.as_str() {
@@ -394,12 +454,12 @@ fn unmeasured_neighbors_keep_raw_values_and_flag_both_placeholders() {
             }
         }
     });
-    assert_eq!(p.coverage.velocity_placeholders, 1);
+    assert_eq!(p.coverage.velocity_placeholders, 0);
     assert_eq!(p.coverage.duration_placeholders, 1);
     let row = &p.patterns()[&0];
     let notes = &row.pattern.track(0).unwrap().children().unwrap()[2].notes;
     let n = notes.iter().find(|n| n.step == 0.0).unwrap();
-    assert_eq!(n.velocity, 100);
+    assert_eq!(n.velocity, 86);
     assert_eq!(n.source.as_ref().unwrap().velocity_raw, Some(173));
     let n = &row.pattern.track(3).unwrap().notes[0];
     assert_eq!(n.len, 1.0);
@@ -418,7 +478,49 @@ fn unmeasured_neighbors_keep_raw_values_and_flag_both_placeholders() {
         .diagnostics
         .iter()
         .any(|d| d.contains("unresolved duration")));
-    assert!(row.diagnostics.iter().any(|d| d.contains("raw byte 173")));
+}
+
+#[test]
+fn velocity_defaults_and_overrides_preserve_both_encodings_and_reject_zero() {
+    for (raw, expected) in [
+        (0, None),
+        (1, None),
+        (2, Some(1)),
+        (3, Some(1)),
+        (149, Some(74)),
+        (170, Some(85)),
+        (181, Some(90)),
+        (182, Some(91)),
+        (192, Some(96)),
+        (254, Some(127)),
+        (255, Some(127)),
+    ] {
+        let p = modified(BASELINE, |rows| {
+            for r in rows {
+                match r.key.as_str() {
+                    "/project/data/sequences/00000/data/default_velocity" => {
+                        r.value_hex = "96".into();
+                    }
+                    "/project/data/sequences/00000/data/events/0000000027" => {
+                        r.value_hex.replace_range(12..14, &format!("{raw:02x}"));
+                    }
+                    _ => {}
+                }
+            }
+        });
+        let track = p.patterns()[&0].pattern.track(0).unwrap();
+        let children = track.children().unwrap();
+        let note = children[2].notes.iter().find(|n| n.step == 0.).unwrap();
+        assert_eq!(note.source.as_ref().unwrap().velocity_raw, Some(raw));
+        assert_eq!(note.velocity, expected.unwrap_or(100));
+        assert_eq!(
+            p.coverage.velocity_placeholders,
+            usize::from(expected.is_none())
+        );
+        let inherited = &children[0].notes[0];
+        assert_eq!(inherited.source.as_ref().unwrap().velocity_raw, None);
+        assert_eq!(inherited.velocity, 75);
+    }
 }
 
 #[test]
@@ -558,8 +660,7 @@ fn fill_with_a_parameter_lock_preserves_the_lock_and_rejects_malformed_layouts()
 
 #[test]
 fn pitched_conditions_follow_native_groups_and_never_spread_to_sibling_drums() {
-    let fixture =
-        include_str!("../../../protocol/tests/fixtures/tonverk-v19-trig-conditions.json");
+    let fixture = include_str!("../../../protocol/tests/fixtures/tonverk-v19-trig-conditions.json");
     let p = modified(fixture, |rows| {
         // Keep the tick at zero but change group 0 to group 1. The pitched
         // notes now both use 2:4, regardless of their independent ticks.
@@ -720,7 +821,8 @@ fn validation_catches_stale_targets_and_preserves_every_other_slot_and_device() 
     for (device, bad) in [
         (id, slots),
         (id, BTreeMap::from([(0, dest(0)), (1, dest(0))])),
-        (id, BTreeMap::from([(0, dest(9))])),
+        (id, BTreeMap::from([(0, PatternRef::from_slot(128))])),
+        (id, BTreeMap::from([(0, dest(16))])),
         (s.devices[0].id, BTreeMap::from([(0, dest(1))])),
     ] {
         assert!(p.apply(&mut s, device, &bad).is_err());
@@ -817,4 +919,205 @@ fn unknown_kit_and_unrepresentable_positions_remain_distinct_from_an_empty_patte
     assert_eq!(t.tonverk.as_ref().unwrap().kit_id, None);
     assert!(t.children().is_none());
     assert_eq!(t.notes.len(), 21);
+}
+
+#[test]
+fn all_eight_banks_import_from_one_bank_and_survive_undo_redo_and_reopen() {
+    use digi_core::{Content, History};
+    // Synthetic full project. Each pattern has all 16 sequence links and
+    // the captured T8 Subtracks sequence, with IDs spanning 0 to 2047.
+    let template: Vec<RawRecord> = serde_json::from_str(LAST).unwrap();
+    let mut rows = vec![
+        RawRecord {
+            key: "/project/tag".into(),
+            value_hex: "50726f6a656374563139".into(),
+        },
+        RawRecord {
+            key: "/project/data/master_track/tag".into(),
+            value_hex: "4d6173746572547261636b5632".into(),
+        },
+        RawRecord {
+            key: "/project/data/master_track/data/pattern_id".into(),
+            value_hex: "7f00".into(),
+        },
+    ];
+    for slot in 0..128 {
+        rows.push(RawRecord {
+            key: format!("/project/data/patterns/{slot:05}/data/metadata/data/swing"),
+            value_hex: format!("{:02x}", 50 + slot % 31),
+        });
+        for item in &template {
+            if item.key == "/project/tag" {
+                continue;
+            }
+            if item.key.ends_with("/tracks/00007") {
+                for track in 0..16 {
+                    let seq = slot * 16 + track;
+                    let mut value_hex = item.value_hex[..130].to_owned();
+                    if seq < 128 {
+                        value_hex.push_str(&format!("{seq:02x}"));
+                    } else {
+                        value_hex.push_str(&format!("{:02x}{:02x}", 128 | (seq & 127), seq >> 7));
+                    }
+                    rows.push(RawRecord {
+                        key: format!("/project/data/patterns/{slot:05}/data/tracks/{track:05}"),
+                        value_hex,
+                    });
+                    if track != 7 {
+                        for (field, value) in
+                            [("tag", "53657175656e63655633"), ("data/length", "80070000")]
+                        {
+                            rows.push(RawRecord {
+                                key: format!("/project/data/sequences/{seq:05}/{field}"),
+                                value_hex: value.into(),
+                            });
+                        }
+                    }
+                }
+            } else {
+                rows.push(RawRecord {
+                    key: item
+                        .key
+                        .replace("/patterns/00001/", &format!("/patterns/{slot:05}/"))
+                        .replace("/kits/00001/", &format!("/kits/{slot:05}/"))
+                        .replace(
+                            "/sequences/00023/",
+                            &format!("/sequences/{:05}/", slot * 16 + 7),
+                        ),
+                    value_hex: item.value_hex.clone(),
+                });
+            }
+        }
+    }
+    let source = Arc::new(Snapshot::from_records(rows).unwrap());
+    let inv = source.inspect();
+    assert_eq!(inv.sequences.len(), 2048);
+    assert_eq!(inv.patterns.len(), 128);
+    for pattern in &inv.patterns {
+        assert_eq!(pattern.tracks.len(), 16);
+        for track in &pattern.tracks {
+            assert_eq!(
+                track.sequence_candidate,
+                Some((pattern.id * 16 + track.physical_index) as u16)
+            );
+        }
+    }
+    let preview = Preview::new("Banks", source).unwrap();
+    assert_eq!(preview.saved_pattern_id(), Some(127));
+    assert_eq!(preview.coverage.children, 128 * 22);
+    let mut session = Session::default();
+    let id = session.add_device(Device::new("TV", &TONVERK, 16));
+    let free = free_slots(session.device(id).unwrap());
+    assert_eq!(free.len(), 128);
+    let slots = (0..128).zip(free).collect();
+    preview.validate(&session, id, &slots).unwrap();
+    assert_eq!(session.device(id).unwrap().patterns.len(), 16);
+    let mut history = History::default();
+    history.begin(Content::of(&session));
+    preview.apply(&mut session, id, &slots).unwrap();
+    assert!(history.commit(&session));
+    assert!(free_slots(session.device(id).unwrap()).is_empty());
+    let h16 = PatternRef::new(7, 15);
+    session.set_slot_in_scene(0, id, h16);
+    assert!(history.undo(&mut session));
+    assert!(session.current_pattern(id).unwrap().is_blank());
+    assert_eq!(free_slots(session.device(id).unwrap()).len(), 128);
+    assert!(session.tonverk_sources.is_empty());
+    assert!(history.redo(&mut session));
+    let json = Project::new(session).to_json().unwrap();
+    let reopened = Project::from_json(&json).unwrap().session;
+    assert_eq!(reopened.slot_in_scene(0, id), Some(h16));
+    for (slot, pattern) in reopened.device(id).unwrap().patterns.iter().enumerate() {
+        assert_eq!(pattern.swing, 50 + (slot % 31) as u8);
+        let t = pattern.track(7).unwrap();
+        assert_eq!(t.tonverk.as_ref().unwrap().kit_id, Some(slot as u32));
+        assert_eq!(t.note_count(), 22);
+        assert!(t.children().is_some());
+    }
+}
+
+#[test]
+fn compact_sequence_references_reject_overlong_truncated_and_overflowing_tails() {
+    for tail in ["", "80", "8000", "1700", "808004", "ffffffff1f"] {
+        let p = modified(LAST, |rows| {
+            let link = rows
+                .iter_mut()
+                .find(|r| r.key.ends_with("/tracks/00007"))
+                .unwrap();
+            link.value_hex.replace_range(130.., tail);
+        });
+        assert!(!p.patterns()[&1].eligible, "{tail}");
+        assert_eq!(p.coverage.retained_only, 22);
+    }
+}
+
+#[test]
+fn h16_with_only_a_sequence_and_empty_kit_imports_once_without_guessing_a_machine() {
+    // Structural subset of a one-trig H16 save. No /patterns/00127 record.
+    let snapshot = Snapshot::from_records(
+        [
+            ("tag", "50726f6a656374563139"),
+            ("data/master_track/tag", "4d6173746572547261636b5632"),
+            ("data/master_track/data/pattern_id", "7f00"),
+            ("data/kits/00127/tag", "4b69745632"),
+            ("data/sequences/02032/tag", "53657175656e63655633"),
+            ("data/sequences/02032/data/length", "80070000"),
+            (
+                "data/sequences/02032/data/events/0000000000",
+                "020200013c00010000",
+            ),
+            ("data/sequences/02032/data/ticks/0000000000", "020100"),
+        ]
+        .into_iter()
+        .map(|(k, v)| RawRecord {
+            key: format!("/project/{k}"),
+            value_hex: v.into(),
+        })
+        .collect(),
+    )
+    .unwrap();
+    let p = Preview::new("Default", Arc::new(snapshot)).unwrap();
+    assert_eq!(p.saved_pattern_id(), Some(127));
+    assert_eq!(p.coverage.total(), 1);
+    assert_eq!(p.coverage.pitched, 1);
+    let row = &p.patterns()[&127];
+    assert!(
+        row.eligible
+            && row
+                .diagnostics
+                .iter()
+                .any(|m| m.contains("inferred from sequence IDs"))
+    );
+    let t = row.pattern.track(0).unwrap();
+    assert!(t.mute);
+    assert_eq!((t.notes[0].pitch, t.notes[0].step), (60, 0.));
+    assert_eq!(
+        t.tonverk
+            .as_ref()
+            .unwrap()
+            .source
+            .as_ref()
+            .unwrap()
+            .sequence_id,
+        2032
+    );
+}
+
+#[test]
+fn implicit_slots_never_duplicate_explicit_links_or_rescue_bad_pattern_tags() {
+    let p = modified(LAST, |rows| {
+        for row in rows.iter_mut() {
+            row.key = row.key.replace("/patterns/00001/", "/patterns/00004/");
+        }
+    });
+    assert_eq!(p.patterns().keys().copied().collect::<Vec<_>>(), [4]);
+    assert_eq!(p.coverage.total(), 22);
+    let bad = modified(LAST, |rows| {
+        rows.iter_mut()
+            .find(|r| r.key.ends_with("/patterns/00001/tag"))
+            .unwrap()
+            .value_hex = "ff".into();
+    });
+    assert!(!bad.patterns()[&1].eligible);
+    assert_eq!(bad.coverage.retained_only, 22);
 }

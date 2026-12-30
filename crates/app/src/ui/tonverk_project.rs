@@ -1,7 +1,7 @@
 //! Offline import only. The worker builds an immutable preview and has no
 //! reference to the session. The UI rechecks explicit destinations on Apply.
 use digi_core::{
-    device::TONVERK,
+    device::{bank_letter, TONVERK},
     tonverk_import::{free_slots, Coverage, PatternPreview, Preview},
     DeviceId, PatternRef, Session, TonverkMachine,
 };
@@ -54,6 +54,7 @@ struct Review {
     source: String,
     target: Option<DeviceId>,
     slots: BTreeMap<u32, PatternRef>,
+    bank: Option<usize>,
     error: Option<String>,
 }
 
@@ -121,24 +122,45 @@ fn details(ui: &mut Ui, row: &PatternPreview) {
 
 impl Review {
     fn assign(&mut self, session: &Session, target: DeviceId) {
+        let sources = self
+            .preview
+            .patterns()
+            .values()
+            .filter(|r| r.eligible && (self.target.is_none() || self.slots.contains_key(&r.id)))
+            .map(|r| r.id)
+            .collect::<Vec<_>>();
         self.target = Some(target);
         self.slots.clear();
         self.error = None;
-        let Some(device) = session.device(target) else {
-            return;
-        };
-        let mut free = free_slots(device);
-        // Reserve exact matches first. An occupied A01 must not push A02
-        // and every subsequent pattern one slot away from the saved layout.
+        if let Some(device) = session.device(target) {
+            Self::select(&mut self.slots, &free_slots(device), sources);
+        }
+    }
+
+    // Keep existing choices, including manual destinations. Reserve exact
+    // matches before relocating sources whose original slots are occupied.
+    fn select(
+        slots: &mut BTreeMap<u32, PatternRef>,
+        available: &[PatternRef],
+        sources: impl IntoIterator<Item = u32>,
+    ) {
+        let mut free: Vec<_> = available
+            .iter()
+            .copied()
+            .filter(|s| !slots.values().any(|dest| dest == s))
+            .collect();
         let mut displaced = Vec::new();
-        for row in self.preview.patterns().values().filter(|r| r.eligible) {
-            if let Some(index) = free.iter().position(|s| s.slot() == row.id as usize) {
-                self.slots.insert(row.id, free.remove(index));
+        for id in sources {
+            if slots.contains_key(&id) {
+                continue;
+            }
+            if let Some(index) = free.iter().position(|s| s.slot() == id as usize) {
+                slots.insert(id, free.remove(index));
             } else {
-                displaced.push(row.id);
+                displaced.push(id);
             }
         }
-        self.slots.extend(displaced.into_iter().zip(free));
+        slots.extend(displaced.into_iter().zip(free));
     }
 
     fn saved_pattern_notice(&self, session: &Session) -> Option<String> {
@@ -147,11 +169,11 @@ impl Review {
         let name = label(source);
         Some(match self.slots.get(&source) {
             Some(dest) if *dest == current => format!(
-                "Tonverk saved on {name} → current scene slot {}.",
+                "Tonverk saved on {name}, current scene slot {}.",
                 dest.label()
             ),
             Some(dest) => format!(
-                "Tonverk saved on {name} → DRS {}. The current scene stays on {}.",
+                "Tonverk saved on {name}, mapped to DRS {}. The current scene stays on {}.",
                 dest.label(),
                 current.label()
             ),
@@ -159,35 +181,140 @@ impl Review {
         })
     }
 
-    fn patterns_ui(&mut self, ui: &mut Ui, session: &Session) {
-        let device = self.target.and_then(|id| session.device(id));
-        let available = device.map(free_slots).unwrap_or_default();
-        if device.is_some() && available.is_empty() {
+    fn selection_ui(&mut self, ui: &mut Ui, available: &[PatternRef]) {
+        let eligible = self
+            .preview
+            .patterns()
+            .values()
+            .filter(|r| r.eligible)
+            .count();
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(
+                    self.slots.len() < eligible.min(available.len()),
+                    egui::Button::new("Select all"),
+                )
+                .clicked()
+            {
+                Self::select(
+                    &mut self.slots,
+                    available,
+                    self.preview
+                        .patterns()
+                        .values()
+                        .filter(|r| r.eligible)
+                        .map(|r| r.id),
+                );
+                self.error = None;
+            }
+            if ui
+                .add_enabled(!self.slots.is_empty(), egui::Button::new("Clear all"))
+                .clicked()
+            {
+                self.slots.clear();
+                self.error = None;
+            }
+            ui.label(format!("{} of {eligible} selected", self.slots.len()));
+            if self.preview.patterns().len() > PatternRef::BANK_SIZE {
+                ui.separator();
+                ui.label("Show");
+                egui::ComboBox::from_id_salt("source-bank")
+                    .selected_text(self.bank.map_or_else(
+                        || "All banks".into(),
+                        |b| format!("Bank {}", bank_letter(b)),
+                    ))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.bank, None, "All banks");
+                        for bank in 0..TONVERK.project_slots / PatternRef::BANK_SIZE {
+                            let start = (bank * PatternRef::BANK_SIZE) as u32;
+                            if self
+                                .preview
+                                .patterns()
+                                .range(start..start + PatternRef::BANK_SIZE as u32)
+                                .next()
+                                .is_some()
+                            {
+                                ui.selectable_value(
+                                    &mut self.bank,
+                                    Some(bank),
+                                    format!("Bank {}", bank_letter(bank)),
+                                );
+                            }
+                        }
+                    });
+            }
+        });
+        if self.target.is_some() && available.is_empty() {
             ui.colored_label(super::WARN_AMBER_BODY, "No untouched slots on this device.");
+        } else if !available.is_empty() && available.len() < eligible {
+            ui.colored_label(
+                super::WARN_AMBER_BODY,
+                format!(
+                    "Only {} untouched slots. Uncheck a pattern to free its destination.",
+                    available.len()
+                ),
+            );
         }
-        for row in self.preview.patterns().values() {
+    }
+
+    fn patterns_ui(&mut self, ui: &mut Ui, available: &[PatternRef]) {
+        let bank = self.bank;
+        for row in self
+            .preview
+            .patterns()
+            .values()
+            .filter(|row| bank.is_none_or(|b| row.id as usize / PatternRef::BANK_SIZE == b))
+        {
             ui.push_id(row.id, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    let mut slot = self.slots.get(&row.id).copied();
-                    ui.strong(label(row.id));
-                    ui.label(&row.pattern.name);
-                    ui.add_enabled_ui(row.eligible, |ui| {
-                        let text =
-                            slot.map_or_else(|| "Skip".into(), |s| format!("→ {}", s.label()));
+                    let mut checked = self.slots.contains_key(&row.id);
+                    let enabled = row.eligible && (checked || self.slots.len() < available.len());
+                    let toggle = egui::Checkbox::new(
+                        &mut checked,
+                        egui::RichText::new(label(row.id)).strong(),
+                    );
+                    if ui
+                        .add_enabled(enabled, toggle)
+                        .on_disabled_hover_text(if row.eligible {
+                            "Free a destination by unchecking another pattern."
+                        } else {
+                            "No supported track references. See diagnostics below."
+                        })
+                        .changed()
+                    {
+                        self.error = None;
+                        if checked {
+                            Self::select(&mut self.slots, available, [row.id]);
+                        } else {
+                            self.slots.remove(&row.id);
+                        }
+                    }
+                    if let Some(&current) = self.slots.get(&row.id) {
+                        let mut slot = current;
+                        ui.label("to");
                         egui::ComboBox::from_id_salt("destination")
-                            .selected_text(text)
+                            .width(64.0)
+                            .selected_text(current.label())
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut slot, None, "Skip");
-                                for &dest in &available {
-                                    ui.selectable_value(&mut slot, Some(dest), dest.label());
+                                for &dest in available {
+                                    if dest == current || !self.slots.values().any(|&s| s == dest) {
+                                        ui.selectable_value(&mut slot, dest, dest.label());
+                                    }
                                 }
                             });
-                    });
-                    if let Some(s) = slot {
-                        self.slots.insert(row.id, s);
+                        if slot != current {
+                            self.slots.insert(row.id, slot);
+                            self.error = None;
+                        }
                     } else {
-                        self.slots.remove(&row.id);
+                        ui.weak(if row.eligible {
+                            "Skipped"
+                        } else {
+                            "Unavailable"
+                        });
                     }
+                    ui.label(&row.pattern.name);
+                    ui.weak(format!("Swing {}%", row.pattern.swing));
                 });
                 let summary = format!(
                     "Tracks and diagnostics · {} events · {} source only · {} notices",
@@ -231,7 +358,7 @@ impl Review {
                 self.preview.record_count(), self.preview.mappings, self.preview.samples
             ));
             let c = self.preview.coverage;
-            ui.label(coverage(c));
+            ui.label(format!("Full project · {}", coverage(c)));
             if c.velocity_placeholders + c.duration_placeholders > 0 {
                 ui.colored_label(super::WARN_AMBER_BODY, format!(
                     "Unverified values use placeholders for {} velocities and {} durations. Raw values are saved.",
@@ -243,19 +370,22 @@ impl Review {
                 ui.label("Destination");
                 for d in session.devices.iter().filter(|d| d.model == &TONVERK) {
                     let name = format!("{} (#{})", d.name, d.id.0);
-                    if ui.selectable_label(self.target == Some(d.id), name).clicked() {
+                    if ui.selectable_label(self.target == Some(d.id), name).clicked() && self.target != Some(d.id) {
                         self.assign(session, d.id);
                     }
                 }
             });
+            let available = self.target.and_then(|id| session.device(id)).map(free_slots).unwrap_or_default();
+            self.selection_ui(ui, &available);
             egui::ScrollArea::vertical()
-                .max_height((screen.height() - 380.0).clamp(95.0, 480.0))
-                .show(ui, |ui| self.patterns_ui(ui, session));
+                .id_salt(("source-patterns", self.bank))
+                .max_height((screen.height() - 415.0).clamp(95.0, 480.0))
+                .show(ui, |ui| self.patterns_ui(ui, &available));
             if let Some(notice) = self.saved_pattern_notice(session) {
                 ui.strong(notice);
             }
-            ui.label("Only untouched slots are offered. Scenes, routing and tempo stay unchanged. Use the scene slot picker to view a pattern.");
-            ui.small("Format 3 saves all source records including skipped patterns and paths. Audio files are not loaded or checked. DRS sends child trigger notes on the parent channel. Prepare a matching kit and avoid playing the same hardware pattern. Native automation and sound recall are unavailable.");
+            ui.label("Only checked patterns fill untouched slots. Later banks are added as needed. Scenes, routing and tempo stay unchanged.");
+            ui.small("The session embeds the full source, including unchecked patterns and paths. Audio files are not loaded or checked. DRS sends child trigger notes on the parent channel. Prepare a matching kit and avoid playing the same hardware pattern. Native automation and sound recall are unavailable.");
             let ready = self.ready(session, idle);
             if let Some(message) = ready.as_ref().err().or(self.error.as_ref()) {
                 ui.colored_label(super::WARN_AMBER_BODY, message);
@@ -303,6 +433,7 @@ impl ImportPanel {
                     source,
                     target,
                     slots: BTreeMap::new(),
+                    bank: None,
                     error: None,
                 });
             let _ = tx.send(result);
@@ -390,7 +521,7 @@ impl ImportPanel {
         if let Some(worker) = &self.worker {
             match worker.try_recv() {
                 Ok(Ok(mut review)) => {
-                    if let Some(id) = review.target {
+                    if let Some(id) = review.target.take() {
                         review.assign(session, id);
                     }
                     self.review = Some(review);
@@ -432,9 +563,14 @@ impl ImportPanel {
                 .map(PatternRef::label)
                 .collect::<Vec<_>>()
                 .join(", ");
-            let mut message = format!(
-                "Imported Tonverk patterns into {slots}. Undo restores the previous slots."
-            );
+            let mut message = if review.slots.len() > PatternRef::BANK_SIZE {
+                format!(
+                    "Imported {} Tonverk patterns. Undo restores the previous slots.",
+                    review.slots.len()
+                )
+            } else {
+                format!("Imported Tonverk patterns into {slots}. Undo restores the previous slots.")
+            };
             if let Some(notice) = review.saved_pattern_notice(session) {
                 message.push(' ');
                 message.push_str(&notice);
@@ -453,6 +589,25 @@ impl ImportPanel {
 mod tests {
     use super::*;
     use digi_core::{Content, Device, History};
+
+    #[test]
+    fn bulk_selection_preserves_manual_slots_and_reserves_h16_before_relocating() {
+        let mut session = Session::default();
+        let id = session.add_device(Device::new("TV", &TONVERK, 16));
+        session.device_mut(id).unwrap().pattern_mut(0).unwrap().name = "Keep".into();
+        let available = free_slots(session.device(id).unwrap());
+        let mut slots = BTreeMap::from([(1, PatternRef::from_slot(16))]);
+        Review::select(&mut slots, &available, 0..128);
+        assert_eq!(slots.len(), 127);
+        assert_eq!(slots[&1].label(), "B01");
+        assert_eq!(slots[&127].label(), "H16");
+        assert_eq!(slots[&0].label(), "A02");
+        assert!(!slots.contains_key(&16));
+        slots.remove(&127);
+        Review::select(&mut slots, &available, [16]);
+        assert_eq!(slots[&16].label(), "H16");
+        assert_eq!(session.device(id).unwrap().patterns.len(), 16);
+    }
 
     #[test]
     fn saved_pattern_follows_the_destination_without_switching_scenes() {
@@ -484,18 +639,19 @@ mod tests {
             source: "Copy".into(),
             target: None,
             slots: BTreeMap::new(),
+            bank: None,
             error: None,
         };
         review.assign(&session, id);
         assert_eq!(
             review.saved_pattern_notice(&session).unwrap(),
-            "Tonverk saved on A02 → DRS A02. The current scene stays on A01."
+            "Tonverk saved on A02, mapped to DRS A02. The current scene stays on A01."
         );
         review.slots.insert(1, PatternRef::from_slot(3));
         assert!(review
             .saved_pattern_notice(&session)
             .unwrap()
-            .contains("A02 → DRS A04"));
+            .contains("A02, mapped to DRS A04"));
         review.slots.remove(&1);
         assert!(review
             .saved_pattern_notice(&session)
@@ -519,6 +675,7 @@ mod tests {
             source: "Copy".into(),
             target: None,
             slots: BTreeMap::new(),
+            bank: None,
             error: None,
         };
         assert!(review.ready(&session, true).is_err());
@@ -535,7 +692,7 @@ mod tests {
             ..Default::default()
         };
         let mut history = History::default();
-        let mut frame = |events, session: &mut Session| {
+        let mut frame = |events, session: &mut Session, label: &str| {
             let mut changed = false;
             let prior = Content::of(session);
             let mut output = ctx.run_ui(
@@ -555,27 +712,50 @@ mod tests {
                 assert!(history.commit(session));
             }
             output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.text() == "Import selected (3)" => {
+                egui::Shape::Text(text) if text.galley.text() == label => {
                     Some(text.pos + text.galley.size() / 2.0)
                 }
                 _ => None,
             })
         };
-        frame(vec![], &mut session);
-        let pos = frame(vec![], &mut session).unwrap();
+        let mut click = |label: &str, session: &mut Session| {
+            // The modal recentres after the validation message changes.
+            frame(vec![], session, label);
+            let pos = frame(vec![], session, label).unwrap_or_else(|| panic!("Missing {label}"));
+            for pressed in [true, false] {
+                frame(
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    session,
+                    label,
+                );
+            }
+        };
+        click("Clear all", &mut session);
+        click("Import selected (0)", &mut session);
+        click("A02", &mut session);
+        click("Select all", &mut session);
+        click("A02", &mut session);
         assert_eq!(session, before);
-        for pressed in [true, false] {
-            frame(
-                vec![
-                    egui::Event::PointerMoved(pos),
-                    egui::Event::PointerButton {
-                        pos,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-                &mut session,
+        click("Import selected (2)", &mut session);
+        assert!(session.devices[0].pattern(1).unwrap().is_blank());
+        for (slot, source) in [(2, 2), (3, 0)] {
+            assert_eq!(
+                session.devices[0]
+                    .pattern(slot)
+                    .unwrap()
+                    .tonverk_origin
+                    .as_ref()
+                    .unwrap()
+                    .pattern_id,
+                source
             );
         }
         assert_eq!(session.devices[0].pattern(0).unwrap().name, "Keep");

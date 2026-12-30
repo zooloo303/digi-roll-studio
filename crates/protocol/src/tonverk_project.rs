@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
-const MAX_RECORDS: usize = 250_000;
+// A populated eight-bank project can exceed 250k small records. Keep the
+// separate byte budget as well as a bound on per-record allocation overhead.
+const MAX_RECORDS: usize = 500_000;
 const MAX_VALUE_BYTES: usize = 4 * 1024 * 1024;
 const BASE: &str = "/project/data";
 
@@ -177,6 +179,7 @@ impl Snapshot {
             let mut pattern = PatternInfo {
                 id,
                 name: None,
+                swing: None,
                 length_ticks: None,
                 kit_candidate: None,
                 tracks: Vec::new(),
@@ -185,15 +188,30 @@ impl Snapshot {
                 let meta = format!("{p}/data/metadata");
                 if self.tag_is(&meta, "PatternMetadataV2", &mut out) {
                     pattern.name = self.text(&format!("{meta}/data/name"));
+                    // ProjectV19 saves the displayed percentage directly (50 = 0x32,
+                    // 60 = 0x3c), once for the whole pattern.
+                    let key = format!("{meta}/data/swing");
+                    if let Some(bytes) = self.records.get(&key) {
+                        match bytes.as_slice() {
+                            [percent @ 50..=80] => pattern.swing = Some(*percent),
+                            _ => out.warn(
+                                &key,
+                                "invalid_swing",
+                                "Expected one swing byte in 50–80%. Using 50% for playback.",
+                            ),
+                        }
+                    }
                     pattern.length_ticks =
                         self.scalar_u32(&format!("{meta}/data/pattern_length"), &mut out);
                 }
-                // Observed for A01–A03; a general positional binding is still provisional.
-                pattern.kit_candidate = (self
-                    .records
-                    .get(&format!("{BASE}/kits/{id:05}/tag"))
-                    .map(Vec::as_slice)
-                    == Some(b"KitV2"))
+                // ProjectV19 uses the source slot, not the ordinal among
+                // populated patterns (observed on A01–A03 and sparse A05).
+                pattern.kit_candidate = (id < 128
+                    && self
+                        .records
+                        .get(&format!("{BASE}/kits/{id:05}/tag"))
+                        .map(Vec::as_slice)
+                        == Some(b"KitV2"))
                 .then_some(id);
                 for track in self.ids(&format!("{p}/data/tracks"), 5) {
                     let key = format!("{p}/data/tracks/{track:05}");
@@ -582,6 +600,7 @@ impl Diagnostic {
 pub struct PatternInfo {
     pub id: u32,
     pub name: Option<String>,
+    pub swing: Option<u8>,
     pub length_ticks: Option<u32>,
     pub kit_candidate: Option<u32>,
     pub tracks: Vec<PatternTrackInfo>,
@@ -843,12 +862,15 @@ fn modifier_fields(data: &[u8]) -> Option<&[u8]> {
 
 fn trig_condition(data: &[u8]) -> Option<TrigCondition> {
     let (condition, fields) = condition_fields(data)?;
-    // Trig length, child pitch and velocity can coexist with a condition.
-    // Validate the optional scalar fields using the same layout as the
-    // existing note decoder, including the seven unused option tags.
+    // The seven slots between pitch and velocity are optional scalars.
+    // A05 T1 S3 step 30 carries two of them alongside its 3:4 condition.
+    // Consume their complete encodings without assigning playback meanings.
     let (duration, fields) = modifier_scalar(fields)?;
-    let (pitch, fields) = modifier_scalar(fields)?;
-    let (velocity, locks) = modifier_scalar(fields.strip_prefix(&[0; 7])?)?;
+    let (pitch, mut fields) = modifier_scalar(fields)?;
+    for _ in 0..7 {
+        (_, fields) = modifier_scalar(fields)?;
+    }
+    let (velocity, locks) = modifier_scalar(fields)?;
     if duration.is_some_and(|d| d <= 0.0)
         || pitch.is_some_and(|p| !(0.0..=127.0).contains(&p) || p.fract() != 0.)
         || velocity.is_some_and(|v| !(0.0..=1.0).contains(&v))
@@ -1002,10 +1024,9 @@ fn compact_sample_path(data: &[u8]) -> Result<String, &'static str> {
 }
 
 fn compact_track(data: &[u8]) -> Option<(u16, f32)> {
-    // Same 66-byte layout in the flagged T2 and T4 records of a second
-    // ProjectV19 capture. The optional setting at byte 63 was 0 or 127.
-    // Constrain the observed pairs rather than accepting arbitrary suffixes.
-    if data.len() != 66
+    // The trailing sequence reference is a compact integer. Its size
+    // changes at 128 even though the pattern ID still fits in one byte.
+    if data.len() < 66
         || data[..2] != [2, 1]
         || data[3] != 1
         || !matches!((data[4], data[63]), (0, 0) | (1, 0 | 127))
@@ -1015,7 +1036,6 @@ fn compact_track(data: &[u8]) -> Option<(u16, f32)> {
         || data[61] > 1
         || data[62] != 1
         || data[64] != 120
-        || data[65] >= 128
     {
         return None;
     }
@@ -1025,7 +1045,10 @@ fn compact_track(data: &[u8]) -> Option<(u16, f32)> {
         2 => 0.5,
         _ => return None,
     };
-    Some((u16::from(data[65]), speed))
+    let mut tail = Cursor { data, pos: 65 };
+    let sequence = u16::try_from(tail.uint().ok()?).ok()?;
+    tail.finish().ok()?;
+    Some((sequence, speed))
 }
 
 fn put_uint(out: &mut Vec<u8>, mut n: u32) {

@@ -60,6 +60,7 @@ mod tests {
         history: History,
         position: Option<f64>,
         duplicate_button: Option<Pos2>,
+        swing_button: Option<Pos2>,
     }
 
     impl Harness {
@@ -73,6 +74,7 @@ mod tests {
                 history: History::default(),
                 position: None,
                 duplicate_button: None,
+                swing_button: None,
             };
             this.frame(vec![], egui::Modifiers::NONE);
             this
@@ -101,6 +103,12 @@ mod tests {
                 },
             );
             output.textures_delta.clear();
+            self.swing_button = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if t.galley.text() == "50" => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            });
             self.duplicate_button = output.shapes.iter().find_map(|shape| match &shape.shape {
                 egui::Shape::Text(t) if t.galley.text() == "Duplicate bar" => {
                     Some(t.pos + t.galley.size() * 0.5)
@@ -526,6 +534,28 @@ mod tests {
     }
 
     #[test]
+    fn swing_drag_edits_only_the_pattern_even_on_an_unassigned_tv_track() {
+        for track in [7, 1] {
+            let mut h = nested_grid();
+            h.selection.track = track;
+            h.frame(vec![], egui::Modifiers::NONE);
+            let before = h.session.clone();
+            let start = h.swing_button.expect("Tonverk pattern swing");
+            let end = start + Vec2::new(40.0, 0.0);
+            h.button(start, true, false, false);
+            assert!(h.frame(vec![egui::Event::PointerMoved(end)], egui::Modifiers::NONE));
+            h.button(end, false, false, false);
+            let mut expected = before.clone();
+            expected.devices[2].pattern_mut(0).unwrap().swing = 60;
+            assert_eq!(h.session, expected);
+            assert!(h.history.undo(&mut h.session));
+            assert_eq!(h.session, before);
+            assert!(h.history.redo(&mut h.session));
+            assert_eq!(h.session, expected);
+        }
+    }
+
+    #[test]
     fn audition_only_on_explicit_enabled_labels_and_repeated_clicks() {
         for mut h in [Harness::new(), nested_grid()] {
             let saved = h.session.clone();
@@ -923,6 +953,30 @@ fn play_step(track: &Track, position: f64) -> usize {
         as usize
 }
 
+fn tonverk_swing(ui: &mut Ui, session: &mut Session, selection: Selection) -> bool {
+    use digi_engine::time::{SWING_MAX, SWING_MIN};
+
+    let Some(pattern) = session
+        .devices
+        .get(selection.device)
+        .filter(|device| device.model == &TONVERK)
+        .and_then(|device| session.current_pattern(device.id))
+    else {
+        return false;
+    };
+    let mut swing = pattern.swing;
+    ui.separator();
+    ui.label("PATTERN SWING");
+    ui.add(
+        egui::DragValue::new(&mut swing)
+            .range(SWING_MIN..=SWING_MAX)
+            .suffix("%"),
+    )
+    .on_hover_text("Applies to all tracks and subtracks in this Tonverk pattern. 50% is straight.")
+    .changed()
+        && super::edit::set_swing(session, selection, swing)
+}
+
 /// Only unassigned audio tracks with an unambiguous row for every hit
 /// can be projected. Imported machines and pitched material stay intact.
 fn drum_preview(
@@ -990,7 +1044,16 @@ impl DrumSequencer {
         position: Option<f64>,
         recording: bool,
     ) -> bool {
-        if super::device_focus::ui(ui, session, selection) {
+        // Edit the real pattern before drum_preview projects an unassigned
+        // track. Adjusting swing alone must never commit a Subtracks machine.
+        let before = *selection;
+        let swing_edited = ui
+            .horizontal_wrapped(|ui| {
+                super::device_focus::buttons(ui, session, selection, true);
+                tonverk_swing(ui, session, *selection)
+            })
+            .inner;
+        if *selection != before {
             self.cancel_gesture();
             roll.clear_selection();
             if let Some(d) = session.devices.get(selection.device) {
@@ -1013,7 +1076,7 @@ impl DrumSequencer {
                 session.devices[device_index].patterns[slot] = original;
             }
         }
-        edited
+        edited || swing_edited
     }
 
     // The track strip can select a parent above the grid. Check the actual

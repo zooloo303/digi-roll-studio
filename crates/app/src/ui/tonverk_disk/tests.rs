@@ -8,6 +8,30 @@ pub(super) fn disk(path: &Path) -> Card {
 }
 
 #[test]
+fn binary_current_reports_the_project_and_recovery_steps_even_when_copies_match() {
+    let temp = tempfile::tempdir().unwrap();
+    let card = disk(temp.path());
+    let path = card.root.join(PROJECTS).join("Saved");
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("MANIFEST-000005"), [0xff; 16]).unwrap();
+    fs::write(path.join("000009.sst"), [0xff; 16]).unwrap();
+    for bad in [[0xff; 16], [0; 16]] {
+        fs::write(path.join("CURRENT"), bad).unwrap();
+        let error = card.snapshot("Saved").unwrap_err();
+        for detail in [
+            "Saved",
+            "CURRENT",
+            "MANIFEST",
+            "safely eject",
+            "SD card reader",
+        ] {
+            assert!(error.contains(detail), "{error}");
+        }
+        assert_eq!(fs::read(path.join("CURRENT")).unwrap(), bad);
+    }
+}
+
+#[test]
 fn layout_beats_label_and_only_named_projects_are_listed() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("Tonverk");

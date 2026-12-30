@@ -10,8 +10,8 @@ use crate::{
     TrackScale,
 };
 use digi_protocol::tonverk_project::{
-    EventInfo, EventShape, Inventory, PatternInfo, SequenceInfo, Snapshot, SrcMachineCandidate,
-    SrcNodeInfo, TrigCondition,
+    EventInfo, EventShape, Inventory, PatternInfo, PatternTrackInfo, SequenceInfo, Snapshot,
+    SrcMachineCandidate, SrcNodeInfo, TrigCondition,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -148,11 +148,59 @@ pub fn free_slots(device: &crate::Device) -> Vec<PatternRef> {
     if device.model != &TONVERK {
         return vec![];
     }
+    // A new Studio box starts with one bank. Offer later banks without
+    // allocating or modifying anything until the user confirms.
     device
         .untouched_slots()
-        .take_while(|&i| i < 256)
+        .chain(device.patterns.len()..device.model.project_slots)
+        .take_while(|&i| i < device.model.project_slots)
         .map(PatternRef::from_slot)
         .collect()
+}
+
+// With default track settings Tonverk can save a trig without writing a
+// PatternV2 object at all (H16 T1 was sequence 2032). Only infer a slot for
+// an unclaimed, nonempty sequence with a matching KitV2 shell. Never patch
+// a malformed or partially decoded pattern, or change the embedded records.
+fn implicit_patterns(snapshot: &Snapshot, inv: &Inventory) -> BTreeMap<u32, PatternInfo> {
+    let explicit: BTreeSet<_> = inv.patterns.iter().map(|p| p.id).collect();
+    let claimed: BTreeSet<_> = inv
+        .patterns
+        .iter()
+        .flat_map(|p| &p.tracks)
+        .filter_map(|t| t.sequence_candidate.map(u32::from))
+        .collect();
+    let mut inferred = BTreeMap::new();
+    for seq in &inv.sequences {
+        let id = seq.id / TONVERK.num_tracks as u32;
+        if id >= TONVERK.project_slots as u32
+            || seq.events.is_empty()
+            || explicit.contains(&id)
+            || claimed.contains(&seq.id)
+            || snapshot
+                .records()
+                .get(&format!("/project/data/kits/{id:05}/tag"))
+                .map(Vec::as_slice)
+                != Some(b"KitV2")
+        {
+            continue;
+        }
+        let pattern = inferred.entry(id).or_insert_with(|| PatternInfo {
+            id,
+            name: None,
+            swing: None,
+            length_ticks: None,
+            kit_candidate: Some(id),
+            tracks: Vec::new(),
+        });
+        pattern.tracks.push(PatternTrackInfo {
+            physical_index: seq.id % TONVERK.num_tracks as u32,
+            sequence_candidate: Some(seq.id as u16),
+            speed_candidate: Some(1.0),
+            mute_on_import: false,
+        });
+    }
+    inferred
 }
 
 impl Preview {
@@ -164,12 +212,13 @@ impl Preview {
                 inv.schema.as_deref().unwrap_or("no schema tag")
             ));
         }
-        if inv.patterns.is_empty() {
+        let inferred = implicit_patterns(&snapshot, &inv);
+        if inv.patterns.is_empty() && inferred.is_empty() {
             return Err("No stored patterns in this project.".into());
         }
         // Bound allocations of full 16-track studio patterns independently
         // of the size limit on compact records.
-        if inv.patterns.len() > 256 {
+        if inv.patterns.len() + inferred.len() > 256 {
             return Err(
                 "More than 256 pattern objects. Cannot safely preview this project.".into(),
             );
@@ -181,10 +230,11 @@ impl Preview {
             .filter(|d| d.code != "partial_decoder")
             .map(|d| format!("{} — {}", d.key, d.message))
             .collect();
-        // A compact track contains a reference. Never compute it from the
-        // pattern number. Ambiguous aliases must not multiply source events.
+        // Explicit references always win. Ambiguous aliases must not
+        // multiply source events.
         let mut refs = BTreeMap::<u32, usize>::new();
-        for t in inv.patterns.iter().flat_map(|p| &p.tracks) {
+        let sources = inv.patterns.iter().chain(inferred.values());
+        for t in sources.clone().flat_map(|p| &p.tracks) {
             if let Some(seq) = t.sequence_candidate {
                 *refs.entry(u32::from(seq)).or_default() += 1;
             }
@@ -206,14 +256,17 @@ impl Preview {
             }
         }
         let mut patterns = BTreeMap::new();
-        for p in &inv.patterns {
+        for p in sources {
             let origin = Origin {
                 snapshot_id: id.clone(),
                 project: project.into(),
                 pattern_id: p.id,
                 length_ticks: p.length_ticks,
             };
-            let row = convert_pattern(&inv, p, origin, &sequences);
+            let mut row = convert_pattern(&inv, p, origin, &sequences);
+            if inferred.contains_key(&p.id) {
+                row.diagnostics.insert(0, "No saved pattern settings. Track positions inferred from sequence IDs at default 1× speed. Check before playback.".into());
+            }
             coverage.pitched += row.coverage.pitched;
             coverage.children += row.coverage.children;
             coverage.fills += row.coverage.fills;
@@ -275,7 +328,9 @@ impl Preview {
                     "Pattern {source} has no supported track references."
                 ));
             }
-            if dest.index >= 16 || d.pattern(dest.slot()).is_none() {
+            if usize::from(dest.index) >= PatternRef::BANK_SIZE
+                || dest.slot() >= d.model.project_slots
+            {
                 return Err("Destination slot is unavailable.".into());
             }
             if !taken.insert(dest.slot()) {
@@ -304,6 +359,14 @@ impl Preview {
             .entry(self.id.clone())
             .or_insert_with(|| self.snapshot.clone());
         let d = next.device_mut(target).ok_or("Tonverk was removed.")?;
+        let needed = slots.values().map(|s| s.slot() + 1).max().unwrap_or(0);
+        if needed > d.patterns.len() {
+            let size = needed
+                .next_multiple_of(PatternRef::BANK_SIZE)
+                .min(d.model.project_slots);
+            d.patterns
+                .extend((d.patterns.len()..size).map(|i| crate::Device::blank_slot(&TONVERK, i)));
+        }
         for (source, dest) in slots {
             let mut pattern = self.patterns[source].pattern.clone();
             for i in 0..TONVERK.note_tracks {
@@ -349,6 +412,9 @@ fn convert_pattern(
     sequences: &BTreeMap<u32, &SequenceInfo>,
 ) -> PatternPreview {
     let mut pattern = Pattern::for_model(&TONVERK);
+    if let Some(swing) = p.swing {
+        pattern.swing = swing;
+    }
     let mut diagnostics = vec![];
     let mut coverage = Coverage::default();
     let mut eligible = false;
@@ -367,10 +433,10 @@ fn convert_pattern(
                 format!("{} · Pattern {}", origin.project, p.id)
             }
         });
-    // Only A01–A03 were verified by independent copies / mapping changes.
+    // Resolve the source kit before assigning a destination. A sparse A05
+    // can use a different mapping from the same track in A01–A03.
     let kit = p
         .kit_candidate
-        .filter(|id| *id <= 2)
         .and_then(|id| inv.kits.iter().find(|k| k.id == id));
     if kit.is_none() {
         diagnostics.push(
@@ -543,8 +609,17 @@ pub(crate) fn isolated_trig(seq: &SequenceInfo, src: &NoteSource) -> bool {
         })
 }
 
-// Discrete readbacks only. Preserve both layers and avoid inferring a
-// general precedence rule from a measured held TRIG display.
+// ProjectV19 stores eight bits for a note velocity. The upper seven give
+// the displayed value (128/129 both show 64, 174/175 both show 87).
+// Preserve the original byte in the source. A zero MIDI velocity would
+// mean note-off, so keep that case on the diagnostic path.
+fn note_velocity(raw: u8) -> Option<u8> {
+    let velocity = raw >> 1;
+    (velocity != 0).then_some(velocity)
+}
+
+// Event and group overrides are separate layers. Only resolve conflicts
+// for which we have a measured held TRIG display.
 fn expression(
     seq: &SequenceInfo,
     src: &NoteSource,
@@ -578,32 +653,24 @@ fn expression(
         return (63, length);
     }
     let velocity = match (src.velocity_raw, group_velocity) {
-        (Some(2), None) => 1,
-        (Some(126 | 127), None) | (None, Some(0x3efeff01 | 0x3efcfcff)) => 63,
-        (Some(128 | 129), None) | (None, Some(0x3f008082)) => 64,
-        (Some(131), None) => 65,
-        (Some(133), None) => 66,
-        (Some(145), None) => 72,
-        (Some(172), None) => 86,
-        (Some(174 | 175), None) => 87,
-        (Some(177), None) => 88,
-        (Some(201), None) => 100,
-        (Some(255), None) => 127,
-        (None, None) if seq.default_velocity_raw == Some(201) => 100,
-        (raw, bits) => {
-            coverage.velocity_placeholders += 1;
-            let reason = match (raw, bits) {
-                (Some(v), None) => format!("raw byte {v}"),
-                (None, Some(bits)) => format!("group value {}", f32::from_bits(bits)),
-                (Some(_), Some(_)) => "both group and event overrides".into(),
-                (None, None) => "unknown default".into(),
-            };
-            warnings.push(format!(
-                "{event} has unresolved velocity ({reason}). DRS uses 100 as a placeholder."
-            ));
-            100
-        }
-    };
+        (raw, None) => raw.or(seq.default_velocity_raw).and_then(note_velocity),
+        (None, Some(0x3efeff01 | 0x3efcfcff)) => Some(63),
+        (None, Some(0x3f008082)) => Some(64),
+        _ => None,
+    }
+    .unwrap_or_else(|| {
+        coverage.velocity_placeholders += 1;
+        let reason = match (src.velocity_raw, group_velocity) {
+            (Some(v), None) => format!("raw byte {v}"),
+            (None, Some(bits)) => format!("group value {}", f32::from_bits(bits)),
+            (Some(_), Some(_)) => "both group and event overrides".into(),
+            (None, None) => "unknown default".into(),
+        };
+        warnings.push(format!(
+            "{event} has unresolved velocity ({reason}). DRS uses 100 as a placeholder."
+        ));
+        100
+    });
     let length = match (
         src.duration_ticks,
         group_duration,

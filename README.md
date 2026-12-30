@@ -4,9 +4,10 @@ Sequence several Elektron devices from one desktop app. Edit notes in Piano Roll
 or Drum Steps, record from a MIDI keyboard, then arrange patterns into scenes
 and songs. Each device can play its own pattern on a shared clock.
 
-**v0.7.0** adds [Tonverk sequencing and instrument export](#tonverk-saved-projects),
-a [working mixer](#working-mixer) and [MIDI song imports](#importing-midi-files)
-that span multiple pattern banks. See the [v0.7.0 release notes](RELEASE-NOTES-0.7.0.md).
+**v0.7.1** fixes [Tonverk project import](#tonverk-saved-projects) across
+A01–H16, including Subtracks, velocities, swing and conditional trigs.
+You can now choose individual patterns. See the
+[v0.7.1 release notes](RELEASE-NOTES-0.7.1.md) for reimport instructions.
 
 [Download the latest published release](https://github.com/zooloo303/digi-roll-studio/releases/latest)
 for macOS Apple Silicon, Windows x64, Linux x86_64 or Arch Linux.
@@ -93,7 +94,7 @@ the next launch offers to recover it. Closing the recovery prompt by quitting
 leaves that choice available next time. In stopped pattern mode, opening or
 recovering a session restores the selected scene.
 
-v0.7.0 reads session formats 1–4. A Tonverk kit needs at least format 2,
+v0.7.1 reads session formats 1–4. A Tonverk kit needs at least format 2,
 imported projects, Subtracks and loops over 128 steps need at least format 3,
 and a Multi Player draft needs format 4. Keep the original WAV files for preview and export.
 
@@ -172,20 +173,40 @@ to keep them. Studio’s local mute and solo controls remain independent.
 Studio includes a project reader on every platform. No Python installation
 is required. Start with a saved **ProjectV19** project.
 
+**Already imported in v0.7.0?** Existing sessions keep your edits. Use
+**Session → Import Tonverk Project…** and choose the **Embedded** copy
+to reimport selected patterns into untouched slots without reconnecting.
+
 1. **Save on Tonverk.** Stop playback and save the project before entering
    **Settings → USB Disk Mode**. Unsaved changes stay on the device.
 2. **Preview patterns.** In **Setup → Data Transfer → IN → Import project…**,
    check the disk and choose a project. For a local copy or an embedded
    source, use **Session → Import Tonverk Project…**. Studio reads a verified
    private copy of the database and offers untouched destination slots.
-3. **Check the import.** Review any velocity or duration placeholders in the
-   preview. Choose the patterns to import, then select the destination slot
-   in your scene. For pattern imports you can safely eject the disk once the
+3. **Choose patterns.** Uncheck any rows to skip, or click **Clear all** and
+   check just the patterns you want. **Select all** and **Clear all** work
+   across banks, even when the bank filter is active. Check the destination
+   beside each pattern and review any placeholder or mute warnings. Studio
+   offers A01–H16 and adds banks only as needed when you confirm. Select
+   the destination slot in your scene to view it.
+   For pattern imports you can safely eject the disk once the
    preview is ready. After ejecting, press **No** on Tonverk.
 4. **Play the pattern.** Match the kit and receive channels on Tonverk.
-   Keep its own pattern stopped to avoid doubled notes. In **Drum Steps**,
+   Keep its own pattern stopped to avoid doubled notes. Studio imports the
+   saved swing percentage. Adjust **Pattern Swing** in **Drum Steps** or
+   **Swing** in **Edit** for all tracks and subtracks in that pattern.
+   In **Drum Steps**,
    select a Subtrack to see **COND** and **FILL**. Fill-only hits stay visible
    on the grid. Turn on **FILL** in Studio’s transport to hear them.
+
+If Studio reports an invalid `CURRENT` file, a checksum failure or a UTF-8
+error while reading a saved folder, leave the original save intact. Safely
+eject the disk, press **No** on Tonverk and retry USB Disk Mode. If the
+error persists, power down after ejecting and leaving USB Disk Mode. Use an
+SD card reader to copy the whole folder from `User/Projects` to your
+computer. Choose **Session → Import Tonverk Project… → Copied project folder…**
+and select that fresh copy. A second copy from the same USB connection can
+contain the same incorrect bytes even when both copies match.
 
 Studio sends Subtrack trigger notes on the parent channel. Native parameter
 locks and sound recall are unavailable during MIDI playback. Saved sessions

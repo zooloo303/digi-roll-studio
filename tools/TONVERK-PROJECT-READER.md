@@ -52,7 +52,9 @@ the WAV copies to finish before ejecting the disk.
 A separate Studio process opens a verified private copy read-only, checks
 database checksums and compares SHA-256 inventories of the source and
 private files before and after reading. The reader accepts flat local saves
-up to 4,096 files and 512 MiB. The resulting snapshot is limited to 64 MiB.
+up to 4,096 files and 512 MiB. Studio limits each snapshot to 500,000
+records and 64 MiB. Earlier readers may reject sessions with a snapshot
+above their 250,000-record limit.
 Extracted JSON and embedded sources bypass the database process.
 
 The preview covers the whole source. Skipping a pattern omits it from the
@@ -61,13 +63,39 @@ paths. See [P2 results and fidelity limits](../TONVERK-STATUS.md) before
 sharing or playing an imported session. The older inspector notes below
 describe the history of the decoder.
 
-### Trig conditions
+### Pattern selection and later banks
+
+Use **Clear all**, then check the source rows to import. The bank filter
+only changes which rows are visible. The count includes checked rows in
+other banks. The destination menu offers untouched slots through H16 and
+excludes slots assigned to other rows. To release a destination, uncheck
+its row. The preview reserves matching slots first. On confirmation, Studio
+adds any required banks on the selected Tonverk only. Undo clears imported
+content and leaves added slots available to scenes.
+
+In ProjectV19, a compact track can reference a sequence above 127. Studio
+reads the complete variable-length reference. A default-settings save can
+also contain events without a pattern object. In that case Studio can
+infer track positions from unclaimed sequences in the matching 16-track
+block with a KitV2 shell. The preview reports this assumption. Check the
+default 1× rate and any muted tracks before playing. Explicit references
+take priority. Unknown machine selectors remain muted.
+
+### Velocity and trig conditions
+
+Studio reads note velocity from the event or, if absent, from the sequence
+default. Each pair of adjacent bytes starting at an even value gives the same
+MIDI velocity. For example, 174 and 175 both give 87. The raw byte stays in
+the source. Zero-velocity results and unresolved conflicts with group
+settings still produce a warning in the preview.
 
 Select a Subtrack in Drum Steps. A conditional note stays visible even on
 passes where it is silent. **FILL ON** plays while the transport’s FILL button
 is active. **FILL OFF** plays when it is inactive. A blank FILL cell has no
 fill restriction. **COND** shows PRE, NEI, 1ST, their inverses and supported
 loop ratios. A ratio such as 2:4 fires on the second of four passes.
+Studio also reads conditions accompanied by other scalar modifiers. Those
+additional settings remain in the embedded source.
 
 The preview counts FILL and COND as subsets of the notes. Unknown modifiers
 and native parameter locks remain in the saved source records. DRS does not

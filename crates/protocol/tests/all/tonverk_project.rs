@@ -1492,6 +1492,45 @@ fn tonverk_project_event_modifier_never_overrides_explicit_pitch_or_adds_notes()
 }
 
 #[test]
+fn tonverk_condition_with_two_additional_scalars_requires_a_complete_record() {
+    use digi_protocol::tonverk_project::TrigCondition;
+    let mut rows: Vec<RawRecord> =
+        serde_json::from_str(include_str!("../fixtures/tonverk-v19-trig-conditions.json")).unwrap();
+    let key = "/project/data/sequences/00000/data/event_modifiers/0000000053";
+    // ProjectV19, A05 T1 S3 step 30. One positive and one negative scalar.
+    let valid = "020001000304000000000000000100000000803f000000010000068341be0000";
+    let mut decode = |value: &str| {
+        set(&mut rows, key, value);
+        Snapshot::from_records(rows.clone())
+            .unwrap()
+            .inspect()
+            .sequences[0]
+            .events[1]
+            .condition
+    };
+    assert_eq!(
+        decode(valid),
+        Some(TrigCondition::Ratio {
+            a: 3,
+            b: 4,
+            inverted: false
+        })
+    );
+    for bad in [
+        valid.replace("068341be", "0000807f"),             // infinity
+        valid.replace("0000803f", "0000c07f"),             // NaN
+        valid.replace("010000068341be", "020000068341be"), // unsupported option
+        valid.replace("010000068341be", "010001068341be"), // unsupported scalar
+        format!("{valid}00"),
+    ]
+    .into_iter()
+    .chain((0..valid.len()).step_by(2).map(|i| valid[..i].to_owned()))
+    {
+        assert_eq!(decode(&bad), None, "{bad}");
+    }
+}
+
+#[test]
 fn tonverk_project_invalid_condition_fields_do_not_gate_plain_trigs() {
     const SOURCE: &str = include_str!("../fixtures/tonverk-v19-trig-conditions.json");
     let mut rows: Vec<RawRecord> = serde_json::from_str(SOURCE).unwrap();

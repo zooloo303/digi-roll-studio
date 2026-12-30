@@ -101,22 +101,24 @@ fn inventory(path: &Path) -> Result<Inventory, String> {
 }
 
 fn manifest_name(source: &Path) -> Result<String, String> {
+    const INVALID: &str = "CURRENT does not name a valid MANIFEST. The project was left unchanged. If using USB Disk Mode, safely eject the disk and reconnect. If it still fails, try a fresh copy from an SD card reader.";
     let current = source.join("CURRENT");
     if !fs::symlink_metadata(&current).is_ok_and(|m| m.is_file() && m.len() <= 256) {
         return Err("Not a complete Tonverk project. Missing or invalid CURRENT.".into());
     }
-    let mut manifest = String::new();
+    // A bad USB read can return the same binary bytes on every pass, even
+    // when the copy hashes match. Never guess a manifest from the listing.
+    let mut bytes = Vec::new();
     fs::File::open(current)
-        .map_err(message)?
-        .take(257)
-        .read_to_string(&mut manifest)
-        .map_err(message)?;
+        .and_then(|file| file.take(257).read_to_end(&mut bytes))
+        .map_err(|e| format!("Could not read CURRENT. {e}"))?;
+    let manifest = std::str::from_utf8(&bytes).map_err(|_| INVALID)?;
     let id = manifest
         .trim()
         .strip_prefix("MANIFEST-")
         .unwrap_or_default();
     if id.is_empty() || !id.bytes().all(|c| c.is_ascii_digit()) || manifest.len() > 256 {
-        return Err("CURRENT does not name a saved MANIFEST.".into());
+        return Err(INVALID.into());
     }
     Ok(manifest.trim().to_owned())
 }

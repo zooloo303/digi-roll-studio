@@ -107,19 +107,42 @@ fn tonverk_project_json_picker_import_recovers_the_complete_source_and_edited_pa
 }
 
 #[test]
-fn tonverk_trig_conditions_survive_import_history_reopen_and_playback() {
+fn tonverk_swing_and_trig_conditions_survive_import_history_reopen_and_playback() {
     use digi_core::device::PortRef;
     use digi_engine::{
         event::{MidiMsg, PortTable},
         rng::ScriptedRng,
         scheduler::{NoPLocks, Scheduler},
     };
-    let snapshot = Snapshot::from_json(include_str!(
+    use digi_protocol::tonverk_project::RawRecord;
+    let mut rows: Vec<RawRecord> = serde_json::from_str(include_str!(
         "../../../protocol/tests/fixtures/tonverk-v19-trig-conditions.json"
     ))
     .unwrap();
-    let mut session = round_trip(snapshot);
+    rows.push(RawRecord {
+        key: "/project/data/patterns/00000/data/metadata/data/swing".into(),
+        value_hex: "3c".into(),
+    });
+    // Synthetic final two steps on separate children. Only S3 carries
+    // the multi-scalar 3:4 modifier from A05.
+    for (suffix, value) in [
+        ("events/0000000066", "02020001400195010e900d"),
+        ("ticks/0000001680", "020142"),
+        (
+            "event_modifiers/0000000066",
+            "020001000304000000000000000100000000803f000000010000068341be0000",
+        ),
+        ("events/0000000067", "020200014101aa010f880e"),
+        ("ticks/0000001800", "020143"),
+    ] {
+        rows.push(RawRecord {
+            key: format!("/project/data/sequences/00000/data/{suffix}"),
+            value_hex: value.into(),
+        });
+    }
+    let mut session = round_trip(Snapshot::from_records(rows).unwrap());
     let tv = &mut session.devices[2];
+    assert_eq!(tv.pattern(0).unwrap().swing, 60);
     let track = tv.pattern(0).unwrap().track(0).unwrap();
     let notes = &track.children().unwrap()[0].notes;
     assert_eq!(notes.len(), 14);
@@ -174,11 +197,34 @@ fn tonverk_trig_conditions_survive_import_history_reopen_and_playback() {
             &NoPLocks,
             &mut out,
         );
+        let extra: Vec<_> = out
+            .iter()
+            .filter_map(|e| match e.msg {
+                MidiMsg::NoteOn {
+                    channel: 0,
+                    pitch: pitch @ (64 | 65),
+                    velocity,
+                } => Some((pitch, velocity)),
+                _ => None,
+            })
+            .collect();
+        if pass == 2 {
+            assert_eq!(extra, [(64, 74), (65, 85)]);
+        } else {
+            assert_eq!(extra, [(65, 85)]);
+        }
         for (ch, expected) in [(0, drums), (1, pitched)] {
             let hits = out
                 .iter()
                 .filter(|e| matches!(e.msg, MidiMsg::NoteOn { channel, pitch: 60, .. } if channel == ch))
-                .map(|e| (e.at * 8.).round() as usize % 16 + 1)
+                .map(|e| {
+                    // At 120 BPM a 60% pair hits at 0 and 150 ms, with the
+                    // same offset on the child and the pitched track.
+                    let step = (e.at * 8.).round() as usize;
+                    let delay = if step % 2 == 1 { 0.025 } else { 0.0 };
+                    assert!((e.at - step as f64 * 0.125 - delay).abs() < 1e-9);
+                    step % 16 + 1
+                })
                 .collect::<Vec<_>>();
             assert_eq!(hits, expected, "channel {ch}, pass {}", pass + 1);
         }

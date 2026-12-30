@@ -642,6 +642,11 @@ impl EditPanel {
             return out;
         };
         if ctx.track.children().is_some() {
+            let swing = ctx.swing;
+            super::section_header(ui, "PATTERN", None);
+            out.edited |= swing_row(ui, session, selection, swing);
+            ui.weak("Swing applies to all tracks and subtracks in this pattern.");
+            ui.add_space(10.0);
             ui.weak("In Drum Steps, Shift-click hits for velocity, length and timing. Use Clear to empty one row or all eight.");
             ui.add_space(10.0);
             out.stepped |= self.history_group(ui, session, roll, history);
@@ -856,31 +861,7 @@ impl EditPanel {
         current_swing: u8,
     ) -> bool {
         super::section_header(ui, "PATTERN", None);
-        let mut changed = false;
-
-        let mut swing_f = f32::from(current_swing);
-        // The thing that matters about swing, kept where `js/main.js` keeps it: it
-        // is a per-pattern byte, so it is sent with the pattern and re-times every
-        // track in the slot rather than the one you wrote.
-        let swing_hover = "50 is straight and 66 is a triplet feel. One byte per pattern on \
-             the box, so it is sent with the pattern and re-times all sixteen tracks \
-             in the slot — not just the track you wrote.";
-        if tooltip_slider_row(
-            ui,
-            "Swing",
-            &mut swing_f,
-            50.0..=80.0,
-            |v| format!("{}", v.round() as i32),
-            swing_hover,
-        ) {
-            let swing = swing_f.round().clamp(50.0, 80.0) as u8;
-            if let Some(pattern) = pattern_mut(session, selection) {
-                if pattern.swing != swing {
-                    pattern.swing = swing;
-                    changed = true;
-                }
-            }
-        }
+        let mut changed = swing_row(ui, session, selection, current_swing);
 
         ui.add_space(8.0);
         let (length, notes) = crate::ui::tracks::track(session, selection)
@@ -1451,6 +1432,29 @@ fn lane_row((index, lane): (usize, &PLockLane)) -> LaneRow {
         steps: lane.values.iter().filter(|v| v.is_some()).count(),
         summary: describe_lane(lane),
     }
+}
+
+fn swing_row(ui: &mut Ui, session: &mut Session, selection: Selection, current: u8) -> bool {
+    use digi_engine::time::{SWING_MAX, SWING_MIN};
+
+    let mut value = f32::from(current);
+    tooltip_slider_row(
+        ui,
+        "Swing",
+        &mut value,
+        f32::from(SWING_MIN)..=f32::from(SWING_MAX),
+        |v| format!("{}%", v.round() as u8),
+        "50% is straight. 66% gives a triplet feel. Swing affects every track in this pattern.",
+    ) && value.round() as u8 != current
+        && set_swing(session, selection, value.round() as u8)
+}
+
+pub(super) fn set_swing(session: &mut Session, selection: Selection, swing: u8) -> bool {
+    let Some(pattern) = pattern_mut(session, selection) else {
+        return false;
+    };
+    pattern.swing = swing;
+    true
 }
 
 /// PATTERN's transpose row: the whole track, an octave or a semitone at a time.

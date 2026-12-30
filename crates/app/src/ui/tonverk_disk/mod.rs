@@ -178,7 +178,7 @@ impl Card {
         let temp = tempfile::tempdir().map_err(error)?;
         self.copy_project(name, temp.path())?;
         // Only the verified local copy goes to the reader process.
-        tonverk_project::read_snapshot(temp.path())
+        tonverk_project::read_snapshot(temp.path()).map_err(|e| format!("{name} — {e}"))
     }
 }
 
